@@ -4,6 +4,7 @@ import path from 'node:path';
 import { backup } from 'node:sqlite';
 import { db, DATA_DIR, transaction, getSetting, setSetting } from './lib/db.js';
 import { renderMarkdown, normTitle } from './lib/content.js';
+import { renderWechat } from './lib/wechat-format.js';
 import { publicNet } from './lib/net.js';
 import { chat, publicConfig } from './lib/llm.js';
 import { publicImage, generateCover, coverHistory } from './lib/image.js';
@@ -214,7 +215,9 @@ app.post('/api/articles/:id/archive', (req, res) => {
 });
 
 app.post('/api/render', (req, res) => {
-  res.json({ html: renderMarkdown((req.body || {}).markdown) });
+  const { markdown = '', format = '' } = req.body || {};
+  // format=wechat：按账号定稿排版渲染（含底部签名块），预览与推草稿箱同一份样式
+  res.json({ html: format === 'wechat' ? renderWechat(markdown) : renderMarkdown(markdown) });
 });
 
 /* ---------------- overview / metrics ---------------- */

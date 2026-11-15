@@ -10,6 +10,7 @@ import { FormData as UndiciFormData } from 'undici';
 import { db, DATA_DIR, getSetting } from './db.js';
 import { externalFetch, fetchJson } from './net.js';
 import { normTitle, renderMarkdown, plainText } from './content.js';
+import { renderWechat } from './wechat-format.js';
 
 const API = 'https://api.weixin.qq.com';
 let tokenCache = { token: '', expiresAt: 0 };
@@ -157,7 +158,8 @@ export function buildDraftArticle(row, { author, thumb_media_id, content_html, s
     title: String(row.title || '').slice(0, 64),
     author: String(author || getSetting('wechat.author', '') || '千智启源').slice(0, 16),
     digest,
-    content: content_html || renderMarkdown(row.content_md),
+    // 草稿箱正文走账号定稿排版（含底部签名块），与本地 `排版终版.html` 同一份样式
+    content: content_html || renderWechat(row.content_md),
     content_source_url: source_url || '',
     thumb_media_id,
     need_open_comment: 0,
@@ -175,7 +177,7 @@ export async function pushDraft(articleId, { update_media_id = '', author = '', 
   const cover = localFile(id, row.cover_path);
   if (!cover) throw new Error('这篇还没有本地封面，先点「生成封面」');
   const material = await uploadPermanentImage(cover);
-  const inlined = await inlineImages(renderMarkdown(row.content_md), id);
+  const inlined = await inlineImages(renderWechat(row.content_md), id);
   const article = buildDraftArticle(row, {
     author, thumb_media_id: material.media_id,
     content_html: inlined.html, source_url

@@ -3,6 +3,8 @@ import { esc, fmt, shortDate, statusLabel, statusTone, platformLabel } from '../
 import { badge, openModal, toast, empty } from '../ui.js';
 import { runTask, runPipeline } from '../agentui.js';
 
+const previewPayload = md => ({ markdown: md, format: S.detail?.platform === 'wechat' ? 'wechat' : '' });
+
 const S = { items: [], detail: null, edit: false, platform: 'all', previewHtml: '', gate: { checks: [], manual: [] } };
 
 function visibleItems() {
@@ -122,7 +124,7 @@ function bind(root) {
       S.detail.title = title;
       S.detail.content_md = md;
       try {
-        const r = await api.post('/render', { markdown: md });
+        const r = await api.post('/render', previewPayload(md));
         S.previewHtml = r.html;
       } catch { S.previewHtml = ''; }
       S.edit = false;
@@ -134,7 +136,7 @@ function bind(root) {
   const previewNow = root.querySelector('#preview-now');
   if (previewNow) previewNow.addEventListener('click', async () => {
     const md = root.querySelector('#ed-md').value;
-    const r = await api.post('/render', { markdown: md });
+    const r = await api.post('/render', previewPayload(md));
     S.previewHtml = r.html;
     S.edit = false;
     paint(root);
