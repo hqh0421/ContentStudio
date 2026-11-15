@@ -1,0 +1,13 @@
+node_modules
+app/node_modules
+app/data
+.git
+.gitignore
+docs
+*.md
+!app/README.md
+!app/config/skills/*.md
+screenshots
+*.png
+*.jpg
+*.jpeg

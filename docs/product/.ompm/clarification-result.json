@@ -1,0 +1,53 @@
+{
+  "scenario": "split_from_v1_new_product",
+  "project": "ContentStudio",
+  "project_root": "D:/AI/ContentStudio",
+  "date": "2026-11-14",
+  "trigger": "用户看完 v1 全链路原型后提出「geo 优化平台和自媒体运营创作平台是不是得分开俩」，并要求再做一个自媒体运营创作平台一直到原型图",
+  "user_decisions_this_round": [
+    { "item": "拆分范围", "value": "俩都拆干净（GEO-Scope 与 ContentStudio 各成独立产品），但保留联动", "status": "已确认 ✅" },
+    { "item": "联动方向", "value": "内容创作最后可以反哺 GEO 优化", "status": "已确认 ✅（用户主动补充）" },
+    { "item": "创作平台范围", "value": "完整运营工作台：账号矩阵 / 选题库 / 内容日历 / 素材库 / 多维数据看板 + 创作流水线", "status": "已确认 ✅" },
+    { "item": "目录形态", "value": "两个平级新目录；原 v1 混合版归档后已合并清理（证据留档见 ContentOS-Shared/research/v1-legacy/）", "status": "已确认 ✅" }
+  ],
+  "architectural_decision": {
+    "decision": "新增 D:/AI/ContentOS-Shared 作为组织级共享契约层（非产品），阶段 / 状态 / 闸门 / 配色 / 交接单 / 演示种子单一真源",
+    "reason": "拆成两个产品后若各写一份口径，联动必然字段漂移；两个产品 contracts/README.md 只写一行引用。",
+    "status": "由 WorkBuddy 依复用优先铁律判定并显式告知用户"
+  },
+  "inherited_from_v1": {
+    "geo_definition": "生成式引擎优化（归 GEO-Scope，本产品不计算可见度）",
+    "product_form": "首版自用内部工具",
+    "platforms_v1": ["微信公众号", "小红书"],
+    "prototype_scope": "全链路可交互原型（本轮升级为完整运营工作台）",
+    "sop_reuse": "平台无关引擎 + 双适配包 + 配置外置；账号数据不进产品包",
+    "reference_products": "v1 竞品清单 + 本轮共享层补充调研（新榜矩阵通 / 小豆芽等）",
+    "success_criteria": "定性验收跑通 1 条完整闭环；量化指标与基线【待确认】",
+    "strategic_omissions": ["不自建 AI 平台采集引擎", "不自动发布 / 不上传草稿 / 不改后台设置", "回流结论不回写技能正文 / 内核定义"],
+    "sop_baseline": "本机 wx-article-pipeline / wx-content-rules 与 D:/AI/agent-assets 下 6 份参数化方法论真源"
+  },
+  "perception_data": "D:/AI/ContentOS-Shared/market-analysis-v2.json + 感知层补充调研.md（带 URL / confidence / Unknown / 搜索记录）",
+  "prd_plan": {
+    "chapters_planned": ["第0章 行业对标", "第1章 项目概述", "第2章 业务分析", "第3章 功能需求", "第4章 非功能性需求", "第5章 用户体验流程", "第6章 项目风险", "第7章 合规建议", "第8章 原型设计", "第9章 成功指标"],
+    "key_decisions": [
+      "完整运营工作台补齐账号矩阵 / 选题库 / 内容日历 / 素材库 / 多维数据看板",
+      "明确排除一键发布、任务派发与积分考核、多租户权限、IP 管理",
+      "创作内核只在共享层定义一次；新增平台只加适配包",
+      "发布由用户手工完成，manual_publish=confirmed_by_user 才允许登记资产并导出 up 单",
+      "反哺粒度是段落：up 单携带 content_features 与 paragraph_candidates",
+      "reflex 建议默认未决定，采纳只写外部配置，不回写内核",
+      "小红书全部规则标【待验证】，不填默认值"
+    ],
+    "user_approved": true,
+    "approval_note": "用户一次确认三项关键决策后要求「一直到原型图」；沿用 v1 的 Explicit-Skip Protocol，PRD 开头写完整假设声明，中途不再打断"
+  },
+  "pending_items": [
+    { "field": "xiaohongshu_platform_rules", "status": "未验证 ❓" },
+    { "field": "xiaohongshu_reflux_fields", "status": "待确认 ⚠️" },
+    { "field": "quantitative_metrics_baseline", "status": "待确认 ⚠️" },
+    { "field": "cn_ai_platform_source_preference", "status": "未验证 ❓（归 GEO-Scope）" },
+    { "field": "prototype_style_primary_color", "status": "假设声明 ⚠️（靛蓝 #4F46E5，改共享层一处即可）" }
+  ],
+  "workflow_next": ["product-strategy", "prd-gen", "prototype-design"],
+  "last_updated": "2026-11-14"
+}

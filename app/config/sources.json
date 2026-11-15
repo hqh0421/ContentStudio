@@ -1,0 +1,22 @@
+[
+  { "id": "DS-01", "name": "微信公众号后台", "short": "公", "color": "#07C160", "category": "平台内", "access": "后台导出 · 人工", "cadence": "按周导入", "status": "已导入", "note": "文章累计、单篇明细、阅读来源、关注来源 CSV" },
+  { "id": "DS-02", "name": "微信指数", "short": "微", "color": "#12B886", "category": "平台内", "access": "未接入", "cadence": "—", "status": "未接入", "note": "需登录态或商业数据服务" },
+  { "id": "DS-03", "name": "搜一搜 / 看一看", "short": "搜", "color": "#16A34A", "category": "平台内", "access": "未接入", "cadence": "—", "status": "未接入", "note": "无公开内容 API，需人工采样" },
+  { "id": "DS-04", "name": "新榜 · 低粉爆文榜", "short": "新", "color": "#E8590C", "category": "第三方情报", "access": "商业 API", "cadence": "—", "status": "未接入", "note": "按套餐授权，需采购" },
+  { "id": "DS-05", "name": "知乎 / 微博热榜", "short": "热", "color": "#F08C00", "category": "第三方情报", "access": "半自动采样", "cadence": "—", "status": "未接入", "note": "热点保质期通常 48–72 小时" },
+  { "id": "DS-06", "name": "对标账号库", "short": "对", "color": "#7C5CC4", "category": "第三方情报", "access": "待配置", "cadence": "—", "status": "未配置", "note": "先在选题页登记账号，再谈监测" },
+  { "id": "DS-07", "name": "行业站点 / RSS", "short": "RSS", "color": "#B26A00", "category": "第三方情报", "access": "RSS 订阅", "cadence": "—", "status": "未接入", "note": "只取公开摘要" },
+  { "id": "DS-11", "name": "X / Twitter", "short": "X", "color": "#111111", "category": "海外社区", "access": "官方 API · 按量计费", "cadence": "—", "status": "需密钥", "note": "近 7 天检索；免费档几乎无读权限" },
+  { "id": "DS-12", "name": "Reddit", "short": "R", "color": "#FF4500", "category": "海外社区", "access": "官方 API · 需审批", "cadence": "—", "status": "需审批", "note": "OAuth 100 次/分；自助注册已关闭" },
+  { "id": "DS-13", "name": "Discord 社群", "short": "D", "color": "#5865F2", "category": "海外社区", "access": "Bot API · 需授权", "cadence": "—", "status": "需授权", "note": "需建 Bot 入群；读正文需特权意图" },
+  { "id": "DS-14", "name": "YouTube", "short": "YT", "color": "#FF0033", "category": "海外社区", "access": "官方 API · 配额", "cadence": "—", "status": "未接入", "note": "每天 100 次搜索配额" },
+  { "id": "DS-15", "name": "Hacker News", "short": "HN", "color": "#FF6600", "category": "海外社区", "access": "公开 API · 免鉴权", "cadence": "—", "status": "未接入", "note": "Algolia 全文检索 + Firebase" },
+  { "id": "DS-16", "name": "Product Hunt", "short": "PH", "color": "#DA552F", "category": "海外社区", "access": "官方 GraphQL", "cadence": "—", "status": "未接入", "note": "需 OAuth 应用" },
+  { "id": "DS-17", "name": "Threads", "short": "T", "color": "#000000", "category": "海外社区", "access": "官方 API · 需审核", "cadence": "—", "status": "需审批", "note": "关键词检索需应用审核" },
+  { "id": "DS-18", "name": "Bluesky", "short": "B", "color": "#0085FF", "category": "海外社区", "access": "公开协议 · 免鉴权", "cadence": "—", "status": "未接入", "note": "AT Protocol 公开检索" },
+  { "id": "DS-19", "name": "Substack / Medium", "short": "SS", "color": "#FF6719", "category": "海外社区", "access": "RSS 订阅", "cadence": "—", "status": "未接入", "note": "约 20 条，无互动数据" },
+  { "id": "DS-20", "name": "Google Trends", "short": "GT", "color": "#4285F4", "category": "海外社区", "access": "第三方接口", "cadence": "—", "status": "未接入", "note": "无官方 API" },
+  { "id": "DS-08", "name": "自有历史文章库", "short": "库", "color": "#17795E", "category": "自有资产", "access": "本地导入", "cadence": "按周导入", "status": "已导入", "note": "正文、封面、插图、阅读指标" },
+  { "id": "DS-09", "name": "评论 / 私信 / 社群", "short": "评", "color": "#B08968", "category": "自有资产", "access": "人工录入", "cadence": "—", "status": "未接入", "note": "只登记问题句，不留用户身份" },
+  { "id": "DS-10", "name": "GEO-Scope down 单", "short": "GEO", "color": "#6E6155", "category": "跨产品", "access": "交接单", "cadence": "事件驱动", "status": "未接入", "note": "MVP 暂未接 GEO-Scope" }
+]

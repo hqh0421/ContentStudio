@@ -1,0 +1,184 @@
+import { api } from '../api.js';
+import { esc } from '../format.js';
+import { card, badge, empty, srcTile, openModal, toast } from '../ui.js';
+import { runTask } from '../agentui.js';
+
+const state = { tab: 'pool', section: 'all', sourceCat: 'all' };
+
+function topicTone(s) {
+  return s === 'adopted' ? 'b-green' : s === 'rejected' ? 'b-rose' : 'b-amber';
+}
+function topicLabel(s) {
+  return s === 'adopted' ? '已采纳' : s === 'rejected' ? '已弃用' : '待拍板';
+}
+function sourceTone(s) {
+  if (s === '已导入') return 'b-green';
+  if (s.startsWith('需')) return 'b-amber';
+  return 'b-neutral';
+}
+
+async function startDraft(topic) {
+  try {
+    const article = await api.post('/articles', {
+      title: topic.title,
+      platform: 'wechat',
+      content_md: `# ${topic.title}\n\n`,
+      summary: topic.angle || '',
+      type: '选题转化',
+      topic: topic.title
+    });
+    toast('已创建草稿');
+    location.hash = `#/create?id=${article.id}`;
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+export async function render(root, params, ctx) {
+  const [res, cfg] = await Promise.all([api.get('/topics'), api.get('/sources')]);
+  const topics = res.items;
+  ctx.setContext(`${topics.filter(t => t.status === 'undecided').length} 张待拍板 · ${cfg.imported.articles} 篇素材`);
+
+  const sections = cfg.sections;
+  const pending = topics.filter(t => t.status === 'undecided').length;
+
+  const tabs = `<div class="tabs">
+    ${[['pool', '选题库'], ['sources', '数据源'], ['accounts', '对标账号']].map(([k, v]) =>
+      `<button class="tab ${state.tab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}
+  </div>`;
+
+  let body = '';
+  if (state.tab === 'pool') {
+    const filtered = topics.filter(t => state.section === 'all' || t.section === state.section);
+    const cur = sections.find(s => s.code === state.section);
+    body = `
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="tabs" style="margin:0;border:0">
+            <button class="tab ${state.section === 'all' ? 'active' : ''}" data-section="all">全部</button>
+            ${sections.map(s => `<button class="tab ${state.section === s.code ? 'active' : ''}" data-section="${s.code}">${s.code} · ${esc(s.name)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="toolbar-right"><button class="btn btn-sm" id="new-topic">新增选题</button></div>
+      </div>
+      <div class="view-note" style="margin-bottom:14px">${esc(cur ? cur.rule : `六分区按状态流转 · 待拍板 ${pending} 张`)}</div>
+      <div class="topic-grid">
+        ${filtered.length ? filtered.map(t => `
+          <div class="topic-card ${t.status === 'adopted' ? 'done' : ''}">
+            <div class="topic-head"><span class="topic-letter">${esc(t.section)}</span><div class="topic-title">${esc(t.title)}</div></div>
+            <div class="topic-meta">${esc(t.angle || '手动录入')}</div>
+            <div class="topic-refs">
+              ${t.article_title ? `<a class="src-inline" href="#/create?id=${t.source_article_id}" style="color:inherit">${esc(t.article_title.slice(0, 22))}${t.article_title.length > 22 ? '…' : ''}</a>` : '<span class="muted">无来源文章</span>'}
+            </div>
+            <div class="topic-foot">
+              <span class="dims">${(t.five_dim || []).map(v => `<i style="opacity:${(0.16 + v * 0.168).toFixed(2)}"></i>`).join('')}<span>${(t.five_dim || []).join('/')}</span></span>
+              <span class="btn-row">${badge(topicLabel(t.status), topicTone(t.status))}
+                ${t.status === 'undecided' ? `<button class="btn btn-sm" data-adopt="${t.id}">拍板</button><button class="btn btn-sm" data-reject="${t.id}">弃用</button>` : ''}
+                ${t.status === 'adopted' ? `<button class="btn btn-sm" data-draft="${t.id}">开始创作</button>` : ''}
+                ${t.status === 'rejected' ? `<button class="btn btn-sm" data-restore="${t.id}">恢复</button>` : ''}
+              </span>
+            </div>
+            <div class="hr-text">${esc(t.risk || '')}</div>
+          </div>`).join('') : empty('该分区暂无选题')}
+      </div>`;
+  }
+
+  if (state.tab === 'sources') {
+    const counts = {};
+    cfg.sources.forEach(s => { counts[s.category] = (counts[s.category] || 0) + 1; });
+    const list = cfg.sources.filter(s => state.sourceCat === 'all' || s.category === state.sourceCat);
+    const imported = cfg.sources.filter(s => s.status === '已导入').length;
+    body = `
+      <div class="chips" style="margin-bottom:14px">
+        <button class="chip ${state.sourceCat === 'all' ? 'active' : ''}" data-cat="all">全部<span class="n">${cfg.sources.length}</span></button>
+        ${Object.keys(counts).map(c => `<button class="chip ${state.sourceCat === c ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}<span class="n">${counts[c]}</span></button>`).join('')}
+      </div>
+      ${card('数据源', `${list.length} 个 · 已导入 ${imported} 个`, `
+        <div class="scroll-x"><table>
+          <thead><tr><th>来源</th><th>类别</th><th>接入方式</th><th>更新</th><th>状态</th><th>说明</th></tr></thead>
+          <tbody>${list.map(s => `<tr>
+            <td><div class="src-inline">${srcTile(s, 'lg')}<span><b>${esc(s.name)}</b></span></div></td>
+            <td>${esc(s.category)}</td><td>${esc(s.access)}</td><td>${esc(s.cadence)}</td>
+            <td>${badge(s.status, sourceTone(s.status))}</td><td class="muted">${esc(s.note)}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>`, `<span class="muted">${cfg.imported.withContent} 篇有全文 · ${cfg.imported.withMetrics} 篇有指标</span>`)}`;
+  }
+
+  if (state.tab === 'accounts') {
+    body = `<div class="grid g3">${cfg.accountTypes.map(t => card(esc(t.label), '', `
+      <div class="view-note">${esc(t.why)}</div>
+      <div class="empty-state" style="padding:18px 0 4px">尚未配置账号</div>`)).join('')}</div>
+      <div class="view-note" style="margin-top:12px">对标账号需要你提供账号名与监测范围；MVP 先保留类型位，不虚构账号数据。</div>`;
+  }
+
+  root.innerHTML = `
+    <div class="card" style="padding:18px 22px;margin-bottom:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <div>
+          <div class="section-title" style="margin:0 0 4px">选题库 · A–F</div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <b style="font-size:20px;letter-spacing:-.03em">${topics.length} 张选题</b>
+            <span class="muted">${pending} 张待拍板 · ${topics.filter(t => t.status === 'adopted').length} 张已采纳</span>
+            <button class="btn btn-primary btn-sm" id="gen-topic">生成选题</button>
+          </div>
+        </div>
+        <div class="view-note">按方法论生成，或手动新增</div>
+      </div>
+    </div>
+    ${tabs}
+    ${body}`;
+
+  root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.tab; render(root, params, ctx); }));
+  root.querySelectorAll('[data-section]').forEach(el => el.addEventListener('click', () => { state.section = el.dataset.section; render(root, params, ctx); }));
+  root.querySelectorAll('[data-cat]').forEach(el => el.addEventListener('click', () => { state.sourceCat = el.dataset.cat; render(root, params, ctx); }));
+  root.querySelectorAll('[data-adopt]').forEach(el => el.addEventListener('click', async () => {
+    await api.patch('/topics/' + el.dataset.adopt, { status: 'adopted' });
+    toast('已拍板'); render(root, params, ctx);
+  }));
+  root.querySelectorAll('[data-reject]').forEach(el => el.addEventListener('click', async () => {
+    await api.patch('/topics/' + el.dataset.reject, { status: 'rejected' });
+    toast('已弃用'); render(root, params, ctx);
+  }));
+  root.querySelectorAll('[data-restore]').forEach(el => el.addEventListener('click', async () => {
+    await api.patch('/topics/' + el.dataset.restore, { status: 'undecided' });
+    toast('已恢复'); render(root, params, ctx);
+  }));
+  root.querySelectorAll('[data-draft]').forEach(el => el.addEventListener('click', () => {
+    const t = topics.find(x => String(x.id) === el.dataset.draft);
+    if (t) startDraft(t);
+  }));
+  const genBtn = root.querySelector('#gen-topic');
+  if (genBtn) genBtn.addEventListener('click', () => {
+    runTask({
+      skill: 'topic',
+      task: '按 wx-topic-scout 方法论，先读本账号已发文章与表现数据，再结合当前热点，产出 3 张可直接开写的选题卡，写入选题库等待拍板。',
+      onDone: () => render(root, params, ctx)
+    });
+  });
+
+  const newBtn = root.querySelector('#new-topic');
+  if (newBtn) newBtn.addEventListener('click', () => {
+    const opts = sections.map(s => `<option value="${s.code}">${s.code} · ${esc(s.name)}</option>`).join('');
+    const modal = openModal({
+      title: '新增选题',
+      sub: '先记下来，状态为待拍板；拍板后再进创作。',
+      okText: '创建',
+      body: `<div class="field"><label>标题</label><input type="text" id="t-title" placeholder="一句话说清这篇要回答什么"></div>
+        <div class="field"><label>分区</label><select id="t-section">${opts}</select></div>
+        <div class="field"><label>角度</label><input type="text" id="t-angle" placeholder="钩子 / 借壳 / 目标受众"></div>
+        <div class="field"><label>风险</label><input type="text" id="t-risk" placeholder="同质化、口径、受众面"></div>`,
+      onOk: async (wrap) => {
+        const title = wrap.querySelector('#t-title').value.trim();
+        if (!title) { toast('标题不能为空', 'err'); return false; }
+        await api.post('/topics', {
+          title, section: wrap.querySelector('#t-section').value,
+          angle: wrap.querySelector('#t-angle').value.trim(),
+          risk: wrap.querySelector('#t-risk').value.trim()
+        });
+        toast('选题已创建');
+        render(root, params, ctx);
+      }
+    });
+    setTimeout(() => modal.wrap.querySelector('#t-title')?.focus(), 50);
+  });
+}

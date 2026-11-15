@@ -1,0 +1,68 @@
+const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:8787';
+
+let failed = 0;
+function check(name, ok, detail = '') {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`);
+  if (!ok) failed++;
+}
+async function get(path) {
+  const res = await fetch(BASE + path);
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data };
+}
+
+const health = await get('/api/health');
+check('health', health.status === 200 && health.data.ok, `v${health.data?.version} articles=${health.data?.articles}`);
+
+const overview = await get('/api/overview');
+check('overview 有数据', overview.status === 200 && overview.data.totals.total > 0,
+  `${overview.data?.totals?.published} published / ${overview.data?.totals?.reads} reads`);
+check('overview 指标覆盖', typeof overview.data?.coverage === 'number', `${overview.data?.coverage}%`);
+
+const articles = await get('/api/articles?limit=500');
+check('articles 列表', articles.status === 200 && articles.data.total >= 70, `${articles.data?.total} 篇`);
+const first = articles.data.items.find(a => a.status === 'published');
+check('articles 有已发布稿', !!first, first && `#${first.id}`);
+
+const detail = await get('/api/articles/' + first.id);
+check('文章详情含正文与 HTML', detail.status === 200 && (detail.data.content_md || '').length > 0 && (detail.data.html || '').length > 0,
+  `${(detail.data?.content_md || '').length} 字符`);
+check('正文不重复 H1', !/^\s*<h1/i.test(detail.data.html || ''));
+
+const topics = await get('/api/topics');
+check('topics', topics.status === 200 && topics.data.items.length >= 1, `${topics.data?.items?.length} 条`);
+
+const sources = await get('/api/sources');
+check('sources 20 个', sources.status === 200 && sources.data.sources.length === 20,
+  `导入 ${sources.data?.imported?.articles} 篇 · 指标 ${sources.data?.imported?.withMetrics} 篇`);
+check('闸门 10 + 3 已下发', sources.data?.gate?.checks?.length === 10 && sources.data?.gate?.manual?.length === 3);
+
+const insights = await get('/api/insights');
+check('insights', insights.status === 200 && insights.data.items.length >= 3, `${insights.data?.items?.length} 条`);
+
+const metrics = await get('/api/metrics');
+check('metrics 来源与关注', metrics.status === 200 && metrics.data.sources.length > 0 && metrics.data.followers.length > 0,
+  `来源 ${metrics.data?.sources?.length} 行 · 关注 ${metrics.data?.followers?.length} 行`);
+
+const agentCfg = await get('/api/agent/config');
+check('agent 配置接口', agentCfg.status === 200 && agentCfg.data.config.providers.length >= 4,
+  `${agentCfg.data?.config?.label} · ready=${agentCfg.data?.config?.ready}`);
+check('skill 已装载', agentCfg.status === 200 && agentCfg.data.skills.length === 4,
+  (agentCfg.data?.skills || []).map(s => s.id).join(', '));
+
+const runs = await get('/api/agent/runs');
+check('agent 任务记录可读', runs.status === 200 && Array.isArray(runs.data.items), `${runs.data?.items?.length} 条`);
+
+const renderRes = await fetch(BASE + '/api/render', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ markdown: '# 标题\n\n正文 **加粗**' })
+});
+const render = await renderRes.json();
+check('render 去 H1 并保留加粗', renderRes.status === 200 && !render.html.includes('<h1') && render.html.includes('<strong>'), render.html.trim());
+
+const media = await fetch(BASE + (first.cover_path || '/media/0/none'));
+check('封面可访问', media.status === 200, `${media.headers.get('content-type')} ${first.cover_path || ''}`);
+
+console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
+process.exit(failed ? 1 : 0);

@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ContentStudio · 运营创作工作台</title>
+<!--__COS_CSS__-->
+</head>
+<body>
+<!--__COS_CONTRACT_JS__-->
+<!--__COS_BASE_JS__-->
+<script id="cos-app">
+(function () {
+  if (!window.COS) return;
+  var C = COS.C, D = COS.DEMO, S = COS.state;
+  var e = COS.esc, b = COS.badge, H = COS.ui;
+  var card = H.card, kpi = H.kpi, tbl = H.tbl, kv = H.kv, flow = H.flow;
+  var SOP = C.content_sop, SD = D.content_sop_demo, X = D.content_studio_ext;
+  var stages = C.stages;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function packName(p) { return p === 'wechat' ? '微信公众号' : '小红书'; }
+  function fmt(n) {
+    if (n == null || n === 0) return '0';
+    if (n >= 10000) return (n / 10000).toFixed(1).replace('.0', '') + ' 万';
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function byId(list, id) { return list.filter(function (x) { return x.id === id; })[0]; }
+  function src(id) { return byId(X.data_sources, id) || { id: id, name: id, short: '?', color: '#8C7A67' }; }
+  function srcTile(id, cls) {
+    var s = src(id);
+    return '<span class="src-tile ' + (cls || '') + '" style="--c:' + e(s.color) + '">' + e(s.short) + '</span>';
+  }
+  function srcInline(id) {
+    var s = src(id);
+    return '<span class="src-inline">' + srcTile(id) + e(s.name) + '</span>';
+  }
+  function platBadge(p) {
+    return p === 'wechat' ? '<span class="plat-badge wx">公众号</span>' : '<span class="plat-badge xhs">小红书</span>';
+  }
+  function platBadgeOf(name) {
+    if (name === '微信公众号') return '<span class="plat-badge wx">公众号</span>';
+    if (name === '小红书') return '<span class="plat-badge xhs">小红书</span>';
+    if (name === 'X') return '<span class="plat-badge x">X</span>';
+    if (name === 'Substack') return '<span class="plat-badge ss">Substack</span>';
+    return '<span class="plat-badge">' + e(name) + '</span>';
+  }
+  function metricOf(d) {
+    return X.wechat_metrics.articles.filter(function (a) { return a.title === d.title; })[0];
+  }
+  function plainText(d) {
+    if (d.platform === 'xiaohongshu') return d.xhs_text || '';
+    return (d.body || []).map(function (bl) {
+      if (bl.t === 'ul') return (bl.items || []).map(function (i) { return '· ' + i; }).join('\n');
+      return bl.x;
+    }).join('\n\n');
+  }
+  function copyText(text) {
+    if (window.navigator && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        COS.toast('已复制到剪贴板', 'ok');
+      }, function () {
+        COS.toast('浏览器未允许写入剪贴板', 'err');
+      });
+      return;
+    }
+    COS.toast('已复制到剪贴板', 'ok');
+  }
+  function stateClass(st) {
+    return st === '已通过闸门' || st === '已发布' ? 'b-green' : st === '待审' ? 'b-amber' : 'b-neutral';
+  }
+  function draftById(id) { return byId(X.drafts, id); }
+  function draftsOf(p) { return X.drafts.filter(function (d) { return d.platform === p; }); }
+  function selectedDraft() {
+    var d = draftById(S.draftId);
+    if (!d || d.platform !== S.previewPlatform) d = draftsOf(S.previewPlatform)[0];
+    return d;
+  }
+
+  function initState() {
+    S.previewPlatform = 'wechat'; S.draftId = 'DR-01';
+    S.topicTab = 'pool'; S.topicSection = 'all'; S.accountType = 'all'; S.sourceCat = 'all';
+    S.topicCards = X.topic_cards.map(clone);
+    S.digestRuns = 0; S.digestLast = X.topic_digest.last;
+    S.materialTab = 'feed'; S.materialSource = 'all'; S.materialId = X.deconstruct.item_id;
+    S.saved = X.external_items.filter(function (i) { return i.saved; }).map(function (i) { return i.id; });
+    S.gateVerdict = null; S.gateFailIndex = -1;
+    S.manualConfirms = [false, false, false]; S.publishedConfirmed = false;
+    S.insights = X.ops_insights.insights.map(clone);
+    S.opsRun = false; S.opsLastRun = X.ops_insights.last_run;
+    S.importedDown = []; S.upLog = []; S.reflexSuggestions = [];
+  }
+  initState();
+
+  function pendingTopics() {
+    return S.topicCards.filter(function (c) { return c.status === 'undecided'; }).length;
+  }
+  function savedItems() {
+    return X.external_items.filter(function (i) { return S.saved.indexOf(i.id) >= 0; });
+  }
+
+  /* up 反哺交接单组装：字段口径来自共享契约，不在本产品另写一份 */
+  function buildUp() {
+    var s = COS.skeleton('up'), q = D.questions[0];
+    s.handoff_id = D.handoff_ids.up;
+    s.question_id = q.question_id;
+    s.published_assets = D.published_assets.filter(function (a) { return a.question_id === q.question_id; }).map(function (a) {
+      return {
+        asset_id: a.asset_id, platform_pack: a.platform_pack, url: a.url, published_at: a.published_at,
+        title: a.title, content_features: a.content_features, paragraph_candidates: a.paragraph_candidates,
+        gate_verdict: a.gate_verdict,
+        manual_publish: S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action'
+      };
+    });
+    s.retest_request = {
+      same_question_text: q.text, baseline_observation_id: 'OBS-0012',
+      suggested_window: '发布后 7 天 · 固定周一上午'
+    };
+    s.data_provenance = '用户手工发布登记';
+    s.notes = D.disclaimer;
+    return s;
+  }
+
+  var views = {};
+
+  /* ---------- 总览 ---------- */
+  function handoffBody() {
+    var reflex = S.reflexSuggestions.length ? '<div class="divider"></div>'
+      + S.reflexSuggestions.map(function (g, i) {
+        return '<div class="list-row"><div class="body"><div class="ttl mono">' + e(g.target_field) + '</div>'
+          + '<div class="muted">' + e(g.old_value) + ' → ' + e(g.new_value) + '</div>'
+          + '<div class="muted">' + e(g.evidence) + '</div></div><div class="btn-row">'
+          + b(g.adopted_by_user)
+          + (g.adopted_by_user === 'undecided'
+            ? '<button class="btn btn-sm" data-act="adopt" data-i="' + i + '" data-v="adopted">采纳</button>'
+              + '<button class="btn btn-sm" data-act="adopt" data-i="' + i + '" data-v="rejected">不采纳</button>' : '')
+          + '</div></div>';
+      }).join('') : '';
+    return '<div class="grid g3">'
+      + '<div><div class="section-title">导入 down 单</div><div class="file-drop"><span class="mono">cos-handoff-down-*.json</span>'
+      + '<input type="file" accept=".json,application/json" data-file="down"></div></div>'
+      + '<div><div class="section-title">导出 up 单</div><div class="btn-row">'
+      + '<button class="btn btn-primary btn-sm" data-act="exportUp">导出 up 交接单</button></div>'
+      + '<div class="hr-text">' + e(S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action') + '</div></div>'
+      + '<div><div class="section-title">导入 reflex 建议</div><div class="file-drop"><span class="mono">cos-handoff-reflex-*.json</span>'
+      + '<input type="file" accept=".json,application/json" data-file="reflex"></div></div>'
+      + '</div>'
+      + '<div class="hr-text">down 已导入 ' + S.importedDown.length + ' 单 · up 已导出 ' + S.upLog.length
+      + ' 单 · reflex 建议 ' + S.reflexSuggestions.length + ' 条</div>'
+      + reflex
+      + (S.upLog.length ? '<div class="divider"></div>' + S.upLog.map(function (x) {
+        return '<div class="list-row"><div class="body"><div class="ttl mono">' + e(x) + '</div></div></div>';
+      }).join('') : '');
+  }
+
+  views.overview = function () {
+    var q = D.questions[0], M = X.wechat_metrics;
+    var active = X.data_sources.filter(function (s) { return s.status === '已接入'; }).length;
+    var pending = pendingTopics();
+    var adopted = S.insights.filter(function (i) { return i.status === 'adopted'; }).length;
+    return H.hero({
+      eyebrow: '本周焦点 · 第 46 周',
+      title: '把「AI 为什么没引用你」<br>写成 <em>3 个可复用的答案</em>',
+      meta: [srcTile('DS-10') + 'GEO-Scope 缺席问题句', srcTile('DS-04') + '新榜低粉爆文', srcTile('DS-12') + 'Reddit 真实提问'],
+      actions: [
+        { label: '继续创作', go: 'create', primary: true },
+        { label: '预览成稿', go: 'create' },
+        { label: '看素材库', go: 'material' }
+      ],
+      stats: [
+        { num: pending, label: '张选题待拍板' },
+        { num: 2, label: '篇稿件待发布' },
+        { num: e(M.summary[0].value), label: '近 7 天阅读' }
+      ]
+    })
+      + H.stats([
+        { tone: 't-primary', ico: '阅读', delta: '+11.6%', num: '12,840', label: '图文阅读次数', foot: '8 篇 · 较上期',
+          spark: [38, 52, 46, 64, 58, { h: 82, on: 1 }, { h: 96, on: 1 }] },
+        { tone: 't-mint', ico: '分享', delta: '+1.2pt', num: '6.8%', label: '分享率', foot: '8 篇中 3 篇高于 8%',
+          spark: [40, 48, 60, 54, { h: 72, on: 1 }, { h: 88, on: 1 }, { h: 80, on: 1 }] },
+        { tone: 't-lilac', ico: '关注', delta: '+326', num: '+326', label: '净增关注', foot: '新增 412 · 取关 86',
+          spark: [30, 44, 52, 68, 74, { h: 90, on: 1 }, { h: 100, on: 1 }] },
+        { tone: 't-sky', ico: '素材', delta: '+221', num: '221', label: '今日入库素材', foot: '覆盖 ' + active + ' 个已接入来源',
+          spark: [36, 58, 44, { h: 76, on: 1 }, 62, { h: 94, on: 1 }, { h: 86, on: 1 }] }
+      ])
+      + card('四步闭环', e('选题 → 创作 → 发布 → 数据回流'), flow([
+        ['选题', 'topics', S.topicCards.length + ' 张卡 · ' + pending + ' 张待拍板'],
+        ['创作', 'create', '4 篇稿件 · 1 篇待审'],
+        ['发布', 'create', '2 篇待发布 · 闸门待跑'],
+        ['数据回流', 'ops', adopted + ' 条结论已采纳']
+      ]))
+      + '<div class="grid g3">'
+      + card('当前主线', '', kv([
+        ['问题句', '<span class="mono">' + e(q.question_id) + '</span> · ' + e(q.text)],
+        ['平台', b(packName(S.previewPlatform), 'primary')],
+        ['当前稿', e(draftById('DR-01').title)],
+        ['闸门', S.gateVerdict ? b(S.gateVerdict) : b('未运行', 'amber')],
+        ['发布登记', b(S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action')]
+      ]))
+      + card('本周待办', '', '<div class="list-row"><div class="idx">1</div><div class="body">'
+        + '<div class="ttl">拍板 ' + pending + ' 张选题卡</div><div class="muted">A / B / C / E 区各 1 张</div></div>'
+        + '<button class="btn btn-sm" data-go="topics">去拍板</button></div>'
+        + '<div class="list-row"><div class="idx">2</div><div class="body">'
+        + '<div class="ttl">跑 D-1 闸门并登记发布</div><div class="muted">1 篇已过闸门 · 1 篇待审</div></div>'
+        + '<button class="btn btn-sm" data-go="create">去检查</button></div>'
+        + '<div class="list-row"><div class="idx">3</div><div class="body">'
+        + '<div class="ttl">采纳 ' + S.insights.filter(function (i) { return i.status === 'undecided'; }).length + ' 条回流结论</div>'
+        + '<div class="muted">1 条指向创作 · 2 条指向选题</div></div>'
+        + '<button class="btn btn-sm" data-go="ops">去处理</button></div>')
+      + card('运营快照', e(M.period), kv(M.summary.map(function (m) {
+        return [e(m.label), '<span class="mono">' + e(m.value) + '</span> <span class="muted">' + e(m.foot) + '</span>'];
+      })))
+      + '</div>'
+      + card('跨产品交接', '', handoffBody(), '<button class="btn btn-sm" data-act="resetDemo">重置状态</button>');
+  };
+
+  /* ---------- 选题 ---------- */
+  function topicCardHtml(c, i) {
+    var dims = c.five_dim.map(function (v) {
+      return '<i class="' + (v >= 4 ? 'on' : '') + '" style="opacity:' + (0.16 + v * 0.168).toFixed(2) + '"></i>';
+    }).join('');
+    return '<div class="topic-card' + (c.status === 'adopted' ? ' done' : '') + '">'
+      + '<div class="topic-head"><span class="topic-letter">' + e(c.section) + '</span>'
+      + '<div class="topic-title">' + e(c.title) + '</div></div>'
+      + '<div class="topic-meta">' + e(c.angle) + '</div>'
+      + '<div class="topic-refs">' + c.refs.slice(0, 4).map(function (id) { return srcInline(id); }).join('') + '</div>'
+      + '<div class="topic-foot"><span class="dims">' + dims + '<span>' + e(c.five_dim.join('/')) + '</span></span>'
+      + '<span class="btn-row">' + b(c.status)
+      + (c.status === 'undecided'
+        ? '<button class="btn btn-sm" data-act="decideCard" data-i="' + i + '">拍板</button>'
+        : '<span class="muted">已进入队列</span>')
+      + '</span></div>'
+      + '<div class="hr-text">' + e(c.risk) + '</div>'
+      + '</div>';
+  }
+
+  function poolBody() {
+    var secTabs = '<div class="tabs">'
+      + [{ code: 'all', name: '全部' }].concat(SOP.topic_pool.sections).map(function (s) {
+        return '<button class="tab' + (S.topicSection === s.code ? ' active' : '') + '" data-act="topicSection" data-s="'
+          + e(s.code) + '">' + (s.code === 'all' ? '全部' : e(s.code) + ' · ' + e(s.name)) + '</button>';
+      }).join('') + '</div>';
+    var cur = SOP.topic_pool.sections.filter(function (s) { return s.code === S.topicSection; })[0];
+    var shown = S.topicCards.map(function (c, i) { return { c: c, i: i }; })
+      .filter(function (x) { return S.topicSection === 'all' || x.c.section === S.topicSection; });
+    return '<div class="hr-text" style="margin:-2px 0 14px">'
+      + (cur ? e(cur.rule) : '六分区按状态流转 · 待拍板 ' + pendingTopics() + ' 张') + '</div>'
+      + (shown.length
+        ? '<div class="topic-grid">' + shown.map(function (x) { return topicCardHtml(x.c, x.i); }).join('') + '</div>'
+        : '<div class="empty">该分区暂无选题</div>');
+  }
+
+  function sourcesBody() {
+    var counts = {};
+    X.data_sources.forEach(function (s) { counts[s.category] = (counts[s.category] || 0) + 1; });
+    var chips = '<div class="chips" style="margin-bottom:14px">'
+      + [{ code: 'all', label: '全部', n: X.data_sources.length }].concat(X.source_categories.map(function (c) {
+        return { code: c, label: c, n: counts[c] || 0 };
+      })).map(function (c) {
+        return '<button class="chip' + (S.sourceCat === c.code ? ' active' : '') + '" data-act="sourceCat" data-c="' + e(c.code) + '">'
+          + e(c.label) + '<span class="n">' + c.n + '</span></button>';
+      }).join('') + '</div>';
+    var list = X.data_sources.filter(function (s) { return S.sourceCat === 'all' || s.category === S.sourceCat; });
+    var rows = list.map(function (s) {
+      var dot = s.status === '已接入' ? 'green' : s.status === '需审批' ? 'amber' : '';
+      return '<tr><td><div class="src-inline">' + srcTile(s.id, 'lg') + '<span><b>' + e(s.name) + '</b>'
+        + '<span class="note">' + e(s.note) + '</span></span></div></td>'
+        + '<td>' + e(s.category) + '</td><td>' + b(s.source_type) + '</td>'
+        + '<td>' + e(s.cadence) + '</td><td class="mono">' + (s.today || '—') + '</td>'
+        + '<td><span class="src-inline"><span class="dot ' + dot + '"></span>' + e(s.status) + '</span></td>'
+        + '<td class="muted">' + e(s.use) + '</td></tr>';
+    }).join('');
+    return chips + card('数据源', e(list.length + ' 个来源 · 今日入库 ' + list.reduce(function (n, s) { return n + (s.today || 0); }, 0) + ' 条'),
+      tbl(['来源', '类别', '接入方式', '更新', '今日', '状态', '用途'], rows),
+      '<span class="muted">' + X.data_sources.filter(function (s) { return s.status === '已接入'; }).length + ' / ' + X.data_sources.length + ' 已接入</span>');
+  }
+
+  function accountsBody() {
+    var tabs = '<div class="tabs">'
+      + [{ code: 'all', label: '全部' }].concat(X.account_types.map(function (t) {
+        return { code: t.code, label: t.label };
+      })).map(function (t) {
+        return '<button class="tab' + (S.accountType === t.code ? ' active' : '') + '" data-act="accountType" data-t="'
+          + e(t.code) + '">' + e(t.label) + '</button>';
+      }).join('') + '</div>';
+    var cur = X.account_types.filter(function (t) { return t.code === S.accountType; })[0];
+    var list = X.benchmark_accounts.filter(function (a) { return S.accountType === 'all' || a.type === S.accountType; });
+    var grid = list.map(function (a) {
+      return '<div class="acct"><div class="acct-av" style="background:' + e(a.color) + '">' + e(a.handle) + '</div>'
+        + '<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">'
+        + '<b style="font-size:12.8px">' + e(a.name) + '</b>'
+        + '<span class="muted" style="font-size:10.5px">' + e(a.status) + '</span></div>'
+        + '<div class="muted" style="font-size:11px;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
+        + platBadgeOf(a.platform) + '<span>' + e(a.scale) + '</span><span>·</span><span>' + e(a.hit) + '</span></div>'
+        + '<div class="hr-text" style="margin-top:5px">观察：' + e(a.focus) + '</div></div></div>';
+    }).join('');
+    return tabs + '<div class="hr-text" style="margin:-6px 0 14px">'
+      + (cur ? e(cur.why) : e('8 个账号 · 5 种类型 · 公众号 / 小红书 / X / Substack')) + '</div>'
+      + '<div class="acct-grid">' + grid + '</div>';
+  }
+
+  views.topics = function () {
+    var tabs = '<div class="tabs">'
+      + [['pool', '选题库'], ['sources', '数据源'], ['accounts', '对标账号']].map(function (t) {
+        return '<button class="tab' + (S.topicTab === t[0] ? ' active' : '') + '" data-act="topicTab" data-t="'
+          + t[0] + '">' + t[1] + '</button>';
+      }).join('') + '</div>';
+    var G = X.topic_digest;
+    var head = '<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">'
+      + '<div><div class="section-title" style="margin:0 0 4px">本批采集 · ' + e(G.window) + '</div>'
+      + '<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">'
+      + '<b style="font-size:20px;letter-spacing:-.03em">' + G.scanned + ' 条素材</b>'
+      + '<span class="muted">来自 ' + G.sources + ' 个来源 → 生成 ' + (G.cards + (S.digestRuns ? 2 : 0)) + ' 张选题卡</span></div>'
+      + '<div class="chips" style="margin-top:10px">' + G.hot.map(function (h) {
+        return '<span class="chip">' + e(h) + '<span class="n">' + (12 + h.length) + '</span></span>';
+      }).join('') + '<span class="muted" style="font-size:11px">上次 ' + e(S.digestLast) + '</span></div></div>'
+      + '<button class="btn btn-primary" data-act="runDigest">抓取并生成选题</button></div></div>';
+    return head + tabs
+      + (S.topicTab === 'pool' ? poolBody() : S.topicTab === 'sources' ? sourcesBody() : accountsBody());
+  };
+
+  /* ---------- 创作 ---------- */
+  function draftRow(d) {
+    return '<button class="draft' + (d.id === S.draftId ? ' active' : '') + '" data-act="selectDraft" data-id="' + e(d.id) + '">'
+      + '<div class="body"><div class="draft-title">' + e(d.title) + '</div>'
+      + '<div class="draft-meta">' + platBadge(d.platform)
+      + '<span class="badge ' + stateClass(d.state) + '">' + e(d.state) + '</span>'
+      + '<span>' + e(d.words) + ' 字</span><span>' + e(d.updated) + '</span></div></div></button>';
+  }
+
+  function pvBody(d) {
+    return (d.body || []).map(function (bl) {
+      if (bl.t === 'h') return '<h3>' + e(bl.x) + '</h3>';
+      if (bl.t === 'q') return '<div class="pv-quote">' + e(bl.x) + '</div>';
+      if (bl.t === 'ul') return '<ul class="pv-list">' + bl.items.map(function (i) { return '<li>' + e(i) + '</li>'; }).join('') + '</ul>';
+      return '<p>' + e(bl.x) + '</p>';
+    }).join('');
+  }
+
+  function wechatPreview(d) {
+    return '<div class="phone"><div class="phone-screen">'
+      + '<div class="phone-bar"><b>公众号 · 预览</b><span>9:41</span></div>'
+      + '<div class="pv-head"><div class="pv-title">' + e(d.title) + '</div>'
+      + '<div class="pv-meta"><span class="name">ContentStudio 编辑部</span><span>2026-11-14</span><span>原创</span></div></div>'
+      + '<div class="pv-cover ' + e(d.cover) + '"><span>' + e(d.mark) + '</span></div>'
+      + '<div class="pv-body">' + pvBody(d) + '</div>'
+      + '<div class="pv-foot"><span>阅读 ' + e(d.reads) + ' · 分享 246</span><span>' + e(d.words) + ' 字</span></div>'
+      + '</div></div>';
+  }
+
+  function xhsPreview(d) {
+    return '<div class="xhs-card"><div class="xhs-cover"><div class="xhs-badge">小红书 · 图文</div>'
+      + '<h4>' + e(d.title) + '</h4></div>'
+      + '<div class="xhs-body"><div class="xhs-text">' + e(d.xhs_text) + '</div>'
+      + '<div class="xhs-tags">' + (d.tags || []).map(function (t) { return '#' + e(t); }).join(' ') + '</div></div>'
+      + '<div class="xhs-foot"><span>' + e(d.xhs_foot[0]) + ' 赞</span><span>' + e(d.xhs_foot[1]) + ' 评论</span>'
+      + '<span>' + e(d.xhs_foot[2]) + ' 收藏</span></div></div>';
+  }
+
+  function previewCard() {
+    var d = selectedDraft();
+    var seg = '<div class="seg">'
+      + [['wechat', '公众号'], ['xiaohongshu', '小红书']].map(function (p) {
+        return '<button class="' + (S.previewPlatform === p[0] ? 'active' : '') + '" data-act="previewPlat" data-p="' + p[0] + '">' + p[1] + '</button>';
+      }).join('') + '</div>';
+    var head = '<div class="preview-toolbar">' + seg
+      + '<div class="btn-row"><button class="btn btn-sm" data-act="copyBody">复制正文</button>'
+      + '<span class="muted" style="font-size:10.5px">' + e(d.updated) + ' · ' + e(d.words) + ' 字</span></div></div>';
+    return card('预览', e(d.title), '<div class="preview-shell">' + head
+      + '<div class="preview-stage">' + (d.platform === 'wechat' ? wechatPreview(d) : xhsPreview(d)) + '</div></div>',
+      '<span class="muted">' + (d.platform === 'wechat' ? '公众号排版样式' : '小红书首屏 3:4') + '</span>');
+  }
+
+  function gateCard() {
+    var run = SD.gate_run;
+    var pass = run.filter(function (x) { return x.result === 'PASS'; }).length;
+    var warn = run.filter(function (x) { return x.result === 'WARN'; }).length;
+    return card('D-1 发布闸门', '只读检查，不改稿',
+      '<div class="grid g2"><div>'
+      + kv([
+        ['检查摘要', C.gate_checks.length + ' 项 · PASS ' + pass + ' · WARN ' + warn],
+        ['结论', S.gateVerdict ? b(S.gateVerdict) : b('未运行', 'amber')],
+        ['FAIL 打回', S.gateFailIndex >= 0 ? e(C.gate_checks[S.gateFailIndex].name) + ' → 回对应节点重做' : '无'],
+        ['人工确认', S.manualConfirms.filter(Boolean).length + '/3'],
+        ['发布登记', b(S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action')]
+      ])
+      + '<div class="btn-row" style="margin-top:12px">'
+      + '<button class="btn btn-sm" data-act="runGate" data-v="PASS">PASS</button>'
+      + '<button class="btn btn-sm" data-act="runGate" data-v="FAIL">FAIL</button>'
+      + '<button class="btn btn-primary btn-sm" data-act="confirmPublish">我已在平台手工发布</button></div>'
+      + '</div><div>'
+      + SOP.gate_manual_checks.map(function (m, i) {
+        return '<label class="check"><input type="checkbox" data-change="manualConfirm" data-i="' + i + '"'
+          + (S.manualConfirms[i] ? ' checked' : '') + '> <span>' + e(m.name) + '：' + e(m.check) + '</span></label>';
+      }).join('')
+      + '</div></div>');
+  }
+
+  function deliverablesCard() {
+    return card('本轮交付', e('1 篇 · 已生成 4 项'), X.deliverables.map(function (d) {
+      var on = d.state === '已生成';
+      return '<div class="deliv"><span class="deliv-ico' + (on ? ' on' : '') + '">' + e(d.type) + '</span>'
+        + '<div style="flex:1;min-width:0"><div class="deliv-t">' + e(d.name) + '</div>'
+        + '<div class="deliv-m">' + e(d.meta) + '</div></div>'
+        + '<span class="badge ' + (on ? 'b-green' : 'b-neutral') + '">' + e(d.state) + '</span></div>';
+    }).join(''));
+  }
+
+  views.create = function () {
+    var list = draftsOf(S.previewPlatform);
+    var stCount = {};
+    list.forEach(function (x) { stCount[x.state] = (stCount[x.state] || 0) + 1; });
+    var stText = Object.keys(stCount).map(function (k) { return k + ' ' + stCount[k]; }).join(' · ');
+    var d = selectedDraft(), m = metricOf(d);
+    var dataBlock = d.platform === 'xiaohongshu'
+      ? kv([['点赞', '<span class="mono">' + e(d.xhs_foot[0]) + '</span>'], ['评论', '<span class="mono">' + e(d.xhs_foot[1]) + '</span>'], ['收藏', '<span class="mono">' + e(d.xhs_foot[2]) + '</span>'], ['发布', e(d.updated)]])
+      : (m ? kv([['阅读', '<span class="mono">' + e(m.read) + '</span>'], ['分享', '<span class="mono">' + e(m.share) + '</span>'],
+          ['在看', '<span class="mono">' + e(m.wow) + '</span>'], ['收藏', '<span class="mono">' + e(m.fav) + '</span>']])
+        : '<div class="empty" style="padding:10px 0">尚未发布，暂无数据</div>');
+    var side = card('稿件', e(list.length + ' 篇 · ' + packName(S.previewPlatform)), '<div class="draft-list">'
+      + list.map(draftRow).join('') + '</div>'
+      + '<div class="divider"></div>'
+      + '<div class="section-title" style="margin-top:0">本篇数据</div>' + dataBlock
+      + '<div class="hr-text" style="margin-top:10px">' + e(stText) + '</div>',
+      '<span class="muted">按平台筛选</span>');
+    return '<div class="grid g31">' + side + previewCard() + '</div>'
+      + '<div class="grid g2" style="margin-top:18px">' + gateCard() + deliverablesCard() + '</div>';
+  };
+
+  /* ---------- 素材 ---------- */
+  function materialList() {
+    var base = S.materialTab === 'saved' ? savedItems() : X.external_items;
+    var list = base.filter(function (i) { return S.materialSource === 'all' || i.source === S.materialSource; });
+    if (!list.length) return '<div class="empty">该来源暂无素材</div>';
+    return '<div class="media-list">' + list.map(function (i) {
+      var m = i.metrics, bits = [];
+      if (m.likes) bits.push('赞 <b>' + fmt(m.likes) + '</b>');
+      if (m.comments) bits.push('评 <b>' + fmt(m.comments) + '</b>');
+      if (m.reposts) bits.push('转 <b>' + fmt(m.reposts) + '</b>');
+      if (m.views) bits.push('看 <b>' + fmt(m.views) + '</b>');
+      return '<button class="media-item' + (i.id === S.materialId ? ' active' : '') + '" data-act="selectMaterial" data-id="' + e(i.id) + '">'
+        + srcTile(i.source, 'lg')
+        + '<div class="body"><div class="media-title">' + e(i.title) + '</div>'
+        + '<div class="media-ex">' + e(i.excerpt) + '</div>'
+        + '<div class="media-meta"><span>' + e(i.author) + '</span><span>' + e(i.time) + '</span>'
+        + bits.join('<span>·</span>')
+        + (i.hot ? '<span class="media-flag">热</span>' : '')
+        + (S.saved.indexOf(i.id) >= 0 ? '<span>已收藏</span>' : '') + '</div></div></button>';
+    }).join('') + '</div>';
+  }
+
+  function deconstructCard() {
+    var item = byId(X.external_items, S.materialId);
+    var dc = X.deconstruct;
+    if (!item) return card('拆解', '', '<div class="empty">选择一条素材</div>');
+    var isTarget = dc.item_id === item.id;
+    var inside = '<div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:14px">' + srcTile(item.source, 'lg')
+      + '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:650;line-height:1.55">' + e(item.title) + '</div>'
+      + '<div class="media-meta"><span>' + e(item.author) + '</span><span>' + e(item.time) + '</span></div></div></div>';
+    if (!isTarget) {
+      inside += '<div class="empty">这条素材还没有拆解结果</div>'
+        + '<div class="btn-row"><button class="btn btn-sm" data-act="toggleSave" data-id="' + e(item.id) + '">'
+        + (S.saved.indexOf(item.id) >= 0 ? '取消收藏' : '收藏') + '</button>'
+        + '<button class="btn btn-sm" data-act="copySummary">复制摘要</button></div>';
+      return card('拆解', '', inside);
+    }
+    inside += '<div class="dc-block"><div class="dc-label">钩子</div><div class="dc-quote">' + e(dc.hook) + '</div></div>'
+      + '<div class="dc-block"><div class="dc-label">结构</div><div class="dc-steps">'
+      + dc.structure.map(function (s, i) {
+        return '<div class="dc-step"><b>' + (i + 1) + '</b><span>' + e(s) + '</span></div>';
+      }).join('') + '</div></div>'
+      + '<div class="dc-block"><div class="dc-label">可核对依据</div>'
+      + dc.evidence.map(function (x) { return '<div class="dc-step"><b>✓</b><span>' + e(x) + '</span></div>'; }).join('') + '</div>'
+      + '<div class="dc-block"><div class="dc-label">可借壳点</div><div class="dc-tags">'
+      + dc.borrow.map(function (x) { return '<span class="pill">' + e(x) + '</span>'; }).join('') + '</div></div>'
+      + '<div class="dc-block"><div class="dc-label">风险</div><div class="hr-text" style="margin:0">' + e(dc.risk) + '</div></div>'
+      + '<div class="btn-row"><button class="btn btn-primary btn-sm" data-act="toTopic">转成选题卡</button>'
+      + '<button class="btn btn-sm" data-act="toggleSave" data-id="' + e(item.id) + '">'
+      + (S.saved.indexOf(item.id) >= 0 ? '取消收藏' : '收藏') + '</button>'
+      + '<button class="btn btn-sm" data-act="copySummary">复制摘要</button></div>';
+    return card('拆解', e(item.author), inside);
+  }
+
+  views.material = function () {
+    var tabs = '<div class="tabs">'
+      + [['feed', '外部内容'], ['saved', '我的收藏']].map(function (t) {
+        return '<button class="tab' + (S.materialTab === t[0] ? ' active' : '') + '" data-act="materialTab" data-t="'
+          + t[0] + '">' + t[1] + '</button>';
+      }).join('') + '</div>';
+    var pool = S.materialTab === 'saved' ? savedItems() : X.external_items;
+    var counts = {};
+    pool.forEach(function (i) { counts[i.source] = (counts[i.source] || 0) + 1; });
+    var used = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
+    var chips = '<div class="chips" style="margin-bottom:12px">'
+      + '<button class="chip' + (S.materialSource === 'all' ? ' active' : '') + '" data-act="materialSource" data-s="all">全部<span class="n">' + pool.length + '</span></button>'
+      + used.map(function (id) {
+        return '<button class="chip' + (S.materialSource === id ? ' active' : '') + '" data-act="materialSource" data-s="' + e(id) + '">'
+          + e(src(id).name) + '<span class="n">' + counts[id] + '</span></button>';
+      }).join('') + '</div>';
+    var feed = card('素材流', e('今日入库 221 条 · 已收藏 ' + S.saved.length + ' 条'), materialList(),
+      '<span class="muted">' + (S.materialTab === 'saved' ? '收藏夹' : '按来源筛选') + '</span>');
+    var filterBar = '<div class="card" style="padding:14px 18px;margin-bottom:14px">' + chips + '</div>';
+    return tabs + filterBar + '<div class="grid g31">' + feed + deconstructCard() + '</div>';
+  };
+
+  /* ---------- 运营 ---------- */
+  function insightRows() {
+    var adopted = S.insights.filter(function (g) { return g.status === 'adopted'; }).length;
+    return S.insights.map(function (g, i) {
+      var tone = g.status === 'rejected' ? ' t-rose' : g.status === 'undecided' ? ' t-amber' : '';
+      return '<div class="insight' + tone + '"><div class="insight-f">' + e(g.finding) + '</div>'
+        + '<div class="insight-b">依据：' + e(g.basis) + ' · 置信度 ' + e(g.confidence) + '</div>'
+        + '<div class="insight-foot"><div class="inline-badges">'
+        + '<span class="pill">回流 → ' + e(g.target) + '</span>'
+        + '<span class="pill">' + e(g.target_action) + '</span>' + b(g.status) + '</div>'
+        + '<div class="btn-row">' + (g.status === 'undecided'
+          ? '<button class="btn btn-sm" data-act="adoptInsight" data-i="' + i + '" data-v="adopted">采纳</button>'
+            + '<button class="btn btn-sm" data-act="adoptInsight" data-i="' + i + '" data-v="rejected">不采纳</button>'
+          : '<span class="muted">已记录</span>') + '</div></div></div>';
+    }).join('')
+      + '<div class="hr-text">已采纳 ' + adopted + ' 条 · 最近分析 ' + e(S.opsLastRun) + '</div>';
+  }
+
+  views.ops = function () {
+    var M = X.wechat_metrics;
+    var max = 2860;
+    var articleRows = M.articles.map(function (a) {
+      var n = Number(String(a.read).replace(/,/g, '')) || 0;
+      return '<tr><td>' + e(a.title) + '</td><td class="mono">' + e(a.date) + '</td>'
+        + '<td><span class="mbar"><i style="width:' + Math.round(n / max * 100) + '%"></i></span><span class="mono">' + e(a.read) + '</span></td>'
+        + '<td class="mono">' + e(a.share) + '</td><td class="mono">' + e(a.wow) + '</td><td class="mono">' + e(a.fav) + '</td>'
+        + '<td class="mono">' + e(a.comment) + '</td><td class="mono">' + e(a.follow) + '</td>'
+        + '<td>' + e(a.share_rate) + '</td></tr>';
+    }).join('');
+    var colors = ['#E0522D', '#EE7A3C', '#F2A03D', '#7C5CC4', '#2F6FD0', '#A3937F'];
+    var channelRows = M.channels.map(function (c, i) {
+      return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0">'
+        + '<span style="flex:0 0 78px;font-size:11.5px;color:#6E6155">' + e(c.name) + '</span>'
+        + '<div class="bar" style="flex:1"><i style="width:' + c.pct + '%;background:' + colors[i % colors.length] + '"></i></div>'
+        + '<span class="mono" style="flex:0 0 34px;text-align:right">' + c.pct + '%</span></div>';
+    }).join('');
+    return '<div class="stat-row">'
+      + '<div class="stat t-peach"><div class="stat-top"><span class="stat-ico">阅读</span><span class="stat-delta">+11.6%</span></div>'
+      + '<div class="stat-num">' + e(M.summary[0].value) + '</div><div class="stat-label">图文阅读次数</div><div class="stat-foot">' + e(M.period) + '</div></div>'
+      + '<div class="stat t-mint"><div class="stat-top"><span class="stat-ico">分享</span><span class="stat-delta">+1.2pt</span></div>'
+      + '<div class="stat-num">' + e(M.summary[1].value) + '</div><div class="stat-label">分享率</div><div class="stat-foot">高于同量级均值的 2 篇</div></div>'
+      + '<div class="stat t-lilac"><div class="stat-top"><span class="stat-ico">关注</span><span class="stat-delta">+326</span></div>'
+      + '<div class="stat-num">' + e(M.summary[2].value) + '</div><div class="stat-label">净增关注</div><div class="stat-foot">' + e(M.summary[2].foot) + '</div></div>'
+      + '<div class="stat t-sky"><div class="stat-top"><span class="stat-ico">在看</span><span class="stat-delta down">-0.3pt</span></div>'
+      + '<div class="stat-num">' + e(M.summary[3].value) + '</div><div class="stat-label">在看率</div><div class="stat-foot">' + e(M.summary[3].foot) + '</div></div>'
+      + '</div>'
+      + '<div class="grid g21"><div>'
+      + card('单篇表现', e(M.period), tbl(['标题', '日期', '阅读', '分享', '在看', '收藏', '评论', '新增关注', '分享率'], articleRows))
+      + '</div><div>'
+      + card('阅读来源', '', channelRows)
+      + card('关键比率', '', kv(M.ratios.map(function (r) {
+        return [e(r[0]), '<span class="mono">' + e(r[1]) + '</span>'];
+      })))
+      + '</div></div>'
+      + card('数据结论 · 回流下一轮', e('每条结论都能追到依据与去向'), insightRows(),
+        '<button class="btn btn-primary btn-sm" data-act="runOps">刷新结论</button>');
+  };
+
+  /* ---------- 动作 ---------- */
+  var actions = {
+    topicTab: function (el, ds) { S.topicTab = ds.t; COS.render(); },
+    topicSection: function (el, ds) { S.topicSection = ds.s; COS.render(); },
+    accountType: function (el, ds) { S.accountType = ds.t; COS.render(); },
+    sourceCat: function (el, ds) { S.sourceCat = ds.c; COS.render(); },
+    runDigest: function () {
+      S.digestRuns++;
+      S.digestLast = COS.now();
+      if (S.digestRuns === 1) {
+        X.topic_digest.generated_cards.forEach(function (c) { S.topicCards.push(clone(c)); });
+        COS.toast('已抓取 164 条素材 · 新增 2 张选题卡', 'ok');
+      } else COS.toast('来源已刷新 · 暂无新选题', 'ok');
+      COS.render();
+    },
+    decideCard: function (el, ds) {
+      var c = S.topicCards[Number(ds.i)];
+      if (!c) return;
+      c.status = 'adopted';
+      COS.toast('选题已拍板 · 进入 A 生产队列', 'ok');
+      COS.render();
+    },
+    previewPlat: function (el, ds) {
+      S.previewPlatform = ds.p;
+      S.draftId = draftsOf(ds.p)[0].id;
+      COS.render();
+    },
+    selectDraft: function (el, ds) { S.draftId = ds.id; COS.render(); },
+    copyBody: function () { copyText(plainText(selectedDraft())); },
+    runGate: function (el, ds) {
+      S.gateVerdict = ds.v;
+      S.gateFailIndex = ds.v === 'FAIL' ? 2 : -1;
+      COS.toast(ds.v === 'PASS' ? '闸门 PASS' : '闸门 FAIL · 摘要双源漂移', ds.v === 'PASS' ? 'ok' : 'err');
+      COS.render();
+    },
+    confirmPublish: function () {
+      if (S.gateVerdict !== 'PASS') { COS.toast('闸门未 PASS', 'err'); return; }
+      if (S.manualConfirms.filter(Boolean).length < 3) { COS.toast('人工确认未完成', 'err'); return; }
+      S.publishedConfirmed = true;
+      COS.toast('已登记手工发布', 'ok'); COS.render();
+    },
+    materialTab: function (el, ds) { S.materialTab = ds.t; S.materialSource = 'all'; COS.render(); },
+    materialSource: function (el, ds) { S.materialSource = ds.s; COS.render(); },
+    selectMaterial: function (el, ds) { S.materialId = ds.id; COS.render(); },
+    toggleSave: function (el, ds) {
+      var i = S.saved.indexOf(ds.id);
+      if (i >= 0) { S.saved.splice(i, 1); COS.toast('已取消收藏', 'ok'); }
+      else { S.saved.push(ds.id); COS.toast('已加入收藏', 'ok'); }
+      COS.render();
+    },
+    copySummary: function () {
+      var item = byId(X.external_items, S.materialId);
+      if (item) copyText(item.title + '\n' + item.excerpt);
+    },
+    toTopic: function () {
+      var item = byId(X.external_items, S.materialId);
+      if (!item) return;
+      if (S.topicCards.some(function (c) { return c.from_item === item.id; })) {
+        COS.toast('该素材已生成过选题卡', 'err'); return;
+      }
+      S.topicCards.push({
+        card_id: COS.uid('CARD'), section: 'B', title: item.title.slice(0, 22) + '…（借壳改写）',
+        angle: '素材拆解 · ' + item.author, refs: [item.source], five_dim: [4, 4, 4, 4, 3],
+        risk: '海外语境需转译，比例与案例不可直接引用', status: 'undecided', from_item: item.id
+      });
+      COS.toast('已生成选题卡 · 去选题库查看', 'ok');
+      COS.render();
+    },
+    runOps: function () {
+      S.opsRun = true; S.opsLastRun = COS.now();
+      if (!S.insights.some(function (i) { return i.id === X.ops_insights.new_on_run[0].id; })) {
+        S.insights.push(clone(X.ops_insights.new_on_run[0]));
+        COS.toast('已刷新 · 新增 1 条结论', 'ok');
+      } else COS.toast('数据已刷新 · 暂无新结论', 'ok');
+      COS.render();
+    },
+    adoptInsight: function (el, ds) {
+      var g = S.insights[Number(ds.i)];
+      if (!g) return;
+      g.status = ds.v;
+      COS.toast(ds.v === 'adopted' ? '已回流至' + g.target : '已记录不采纳', 'ok');
+      COS.render();
+    },
+    exportUp: function () {
+      if (!S.publishedConfirmed) { COS.toast('请先确认手工发布', 'err'); return; }
+      var s = buildUp();
+      COS.downloadJSON('cos-handoff-up-' + s.question_id + '.json', s);
+      S.upLog.push(s.handoff_id + ' · ' + COS.now());
+      COS.toast('up 交接单已导出', 'ok'); COS.render();
+    },
+    adopt: function (el, ds) {
+      var g = S.reflexSuggestions[Number(ds.i)];
+      if (!g) return;
+      g.adopted_by_user = ds.v;
+      COS.toast(ds.v === 'adopted' ? '已记录采纳' : '已记录不采纳', 'ok');
+      COS.render();
+    },
+    resetDemo: function () {
+      initState();
+      COS.toast('状态已重置', 'ok'); COS.render();
+    }
+  };
+
+  function onChange(el, ds) {
+    if (ds.change === 'manualConfirm') { S.manualConfirms[Number(ds.i)] = el.checked; COS.render(); }
+  }
+
+  function onFile(dir, v, obj, input) {
+    if (!v.ok) { COS.toast('导入失败：' + v.missing.join('；'), 'err'); input.value = ''; return; }
+    if (dir === 'down') {
+      var dup = S.importedDown.some(function (x) { return x.handoff_id === obj.handoff_id; });
+      if (dup) { COS.toast('该交接单已导入', 'err'); input.value = ''; return; }
+      if (obj.evidence_complete === false) { COS.toast('证据不完整，无法导入', 'err'); input.value = ''; return; }
+      S.importedDown.push(obj);
+      var q = obj.question || {};
+      ['wechat', 'xiaohongshu'].forEach(function (p) {
+        S.topicCards.push({
+          card_id: COS.uid('CARD'), section: 'A',
+          title: String(q.text || '').slice(0, 16) + '…（' + (p === 'wechat' ? '长图文' : '笔记') + '）',
+          angle: 'down 单 · 带原始回答证据', refs: ['DS-10', 'DS-04', 'DS-09'],
+          five_dim: p === 'wechat' ? [4, 4, 3, 4, 3] : [4, 2, 3, 3, 2],
+          risk: p === 'xiaohongshu' ? '平台包规则待验证' : '行业口径数字需逐项确认', status: 'undecided'
+        });
+      });
+      COS.toast('已导入，生成 2 张选题卡', 'ok');
+      COS.render();
+    }
+    if (dir === 'reflex') {
+      S.reflexSuggestions = (obj.suggestions || []).map(function (g) {
+        return {
+          suggestion_id: g.suggestion_id, target_field: g.target_field, old_value: g.old_value,
+          new_value: g.new_value, evidence: g.evidence, confidence: g.confidence,
+          adopted_by_user: g.adopted_by_user || 'undecided'
+        };
+      });
+      COS.toast('已导入 ' + S.reflexSuggestions.length + ' 条建议', 'ok');
+      COS.render();
+    }
+    input.value = '';
+  }
+
+  COS.mount({
+    product: 'content_studio', theme: 'studio', mark: 'CS', name: 'ContentStudio', role: '运营创作工作台',
+    title: 'ContentStudio · 运营创作工作台',
+    subtitle: '',
+    sideNote: '',
+    context: function () {
+      return packName(S.previewPlatform) + ' · ' + pendingTopics() + ' 张待拍板 · ' + draftsOf(S.previewPlatform).length + ' 篇稿件';
+    },
+    nav: [
+      { id: 'overview', label: '总览', group: '', num: '01' },
+      { id: 'topics', label: '选题', group: '', num: '02' },
+      { id: 'create', label: '创作', group: '', num: '03' },
+      { id: 'material', label: '素材', group: '', num: '04' },
+      { id: 'ops', label: '运营', group: '', num: '05' }
+    ],
+    views: views, actions: actions, onFile: onFile, onChange: onChange, initial: 'overview'
+  });
+})();
+</script>
+</body>
+</html>

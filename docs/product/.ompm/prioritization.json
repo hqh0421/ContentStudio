@@ -1,0 +1,30 @@
+{
+  "project": "ContentStudio",
+  "method": "MoSCoW（首版自用工具，RICE 缺真实流量基线故不打分）",
+  "date": "2026-11-14",
+  "items": [
+    { "id": "M1", "feature": "P0–P6 阶段状态机（双平台共用内核）", "bucket": "Must", "reason": "现有一手 SOP 的核心，抽象成立与否就看这条" },
+    { "id": "M2", "feature": "四处人工拍板 waiting_user 拦截", "bucket": "Must", "reason": "红线：系统不代拍" },
+    { "id": "M3", "feature": "D-1 只读发布闸门十项（脚本）+ 三项人工确认 + PASS/FAIL + 打回项", "bucket": "Must", "reason": "红线：不改稿、不自动修复" },
+    { "id": "M4", "feature": "用户手工发布确认与 PublishedAsset 登记", "bucket": "Must", "reason": "up 反哺单的前置 guard" },
+    { "id": "M5", "feature": "down 交接单导入与证据完整度校验", "bucket": "Must", "reason": "选题依据来自 GEO-Scope" },
+    { "id": "M6", "feature": "up 交接单导出（含段落结构特征）", "bucket": "Must", "reason": "用户明确要求「内容创作反哺 GEO」" },
+    { "id": "M7", "feature": "reflex 建议导入 + 逐条人工决定采纳", "bucket": "Must", "reason": "闭环合拢，且默认不自动采纳" },
+    { "id": "M8", "feature": "七段选题卡 + 五维评分 + 风险标注", "bucket": "Must", "reason": "选题质量与用户拍板的载体" },
+    { "id": "M9", "feature": "公众号 / 小红书双平台适配包切换", "bucket": "Must", "reason": "首版双平台" },
+    { "id": "M10", "feature": "配置外置 + 零配置降级声明", "bucket": "Must", "reason": "零敏感边界，不得猜值" },
+    { "id": "M11", "feature": "运营总览驾驶舱", "bucket": "Should", "reason": "完整运营工作台入口" },
+    { "id": "M12", "feature": "账号与系列矩阵", "bucket": "Should", "reason": "用户选「完整运营工作台」" },
+    { "id": "M13", "feature": "选题库（手动 / GEO 交接 / 系列规划三种来源）", "bucket": "Should", "reason": "同上" },
+    { "id": "M14", "feature": "内容日历（只排期不发布）", "bucket": "Should", "reason": "同上" },
+    { "id": "M15", "feature": "素材库（规格 / 命名 / 占位 / 合规标注）", "bucket": "Should", "reason": "同上" },
+    { "id": "M16", "feature": "多维数据回流看板（有数据 / 无数据两档）", "bucket": "Should", "reason": "运营闭环；无授权数据只给归因框架" },
+    { "id": "M17", "feature": "已发索引接入与查重 / 内链建议", "bucket": "Could", "reason": "依赖外部配置，首版标「未校验，需用户确认」" },
+    { "id": "M18", "feature": "声音样本对齐（作者声音去 AI 味）", "bucket": "Could", "reason": "缺样本时降级为通用去 AI 味" },
+    { "id": "M19", "feature": "第三个平台适配包", "bucket": "Won't (this release)", "reason": "M3+，用于验收抽象" },
+    { "id": "M20", "feature": "一键发布 / 批量分发 / 上传草稿", "bucket": "Won't (forever)", "reason": "沿用现有 SOP 红线，且是竞品同质化能力" },
+    { "id": "M21", "feature": "任务派发 / 积分考核 / 多租户权限 / IP 管理", "bucket": "Won't (forever)", "reason": "自用单人工具，超范围" },
+    { "id": "M22", "feature": "GEO 可见度评分 / AI 平台采集 / 信源监测", "bucket": "Won't (forever, in this product)", "reason": "拆产品的核心目的，归 GEO-Scope" }
+  ],
+  "strategic_omissions_note": "M20 / M21 / M22 是主动省略，写进 PRD 与界面；M20 尤其不能因为竞品都有就补上。"
+}

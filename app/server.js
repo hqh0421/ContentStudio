@@ -1,0 +1,455 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { marked } from 'marked';
+import { backup } from 'node:sqlite';
+import { db, DATA_DIR, transaction, getSetting, setSetting } from './lib/db.js';
+import { publicConfig } from './lib/llm.js';
+import { listSkills } from './lib/skills.js';
+import { startRun, getRun, listRuns } from './lib/agent.js';
+
+const PORT = Number(process.env.PORT || 8787);
+const APP_VERSION = process.env.APP_VERSION || '0.1.0';
+const PUBLIC_DIR = path.join(process.cwd(), 'public');
+const MEDIA_DIR = path.join(DATA_DIR, 'media');
+const AUTH_USER = process.env.AUTH_USER || '';
+const AUTH_PASS = process.env.AUTH_PASS || '';
+const SOURCES = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sources.json'), 'utf8'));
+const SECTIONS = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sections.json'), 'utf8'));
+const GATE = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'gate.json'), 'utf8'));
+
+marked.setOptions({ gfm: true, breaks: true });
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '8mb' }));
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+app.get('/api/health', (req, res) => {
+  const n = db.prepare('SELECT COUNT(*) AS n FROM articles').get().n;
+  res.json({ ok: true, version: APP_VERSION, articles: n, uptime: Math.round(process.uptime()) });
+});
+
+app.use((req, res, next) => {
+  if (!AUTH_PASS || req.path === '/api/health') return next();
+  const header = req.headers.authorization || '';
+  const [scheme, encoded] = header.split(' ');
+  if (scheme === 'Basic' && encoded) {
+    const [user, pass] = Buffer.from(encoded, 'base64').toString('utf8').split(':');
+    if (user === (AUTH_USER || 'admin') && pass === AUTH_PASS) return next();
+  }
+  res.setHeader('WWW-Authenticate', 'Basic realm="ContentStudio"');
+  res.status(401).send('Authentication required');
+});
+
+/* 在线备份必须由持有连接的服务进程执行：
+   Windows Docker 数据卷上，外部进程无法同时打开 SQLite 文件。 */
+app.post('/api/admin/backup', async (req, res, next) => {
+  try {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const backups = path.join(DATA_DIR, 'backups');
+    const dir = path.join(backups, stamp);
+    fs.mkdirSync(dir, { recursive: true });
+    await backup(db, path.join(dir, 'contentstudio.db'));
+    const media = path.join(DATA_DIR, 'media');
+    if (fs.existsSync(media)) fs.cpSync(media, path.join(dir, 'media'), { recursive: true });
+    const keep = Number(process.env.BACKUP_KEEP || 7);
+    const all = fs.readdirSync(backups)
+      .filter(name => fs.statSync(path.join(backups, name)).isDirectory())
+      .sort();
+    for (const name of all.slice(0, Math.max(0, all.length - keep))) {
+      fs.rmSync(path.join(backups, name), { recursive: true, force: true });
+    }
+    res.json({ ok: true, path: dir, kept: Math.min(keep, all.length) });
+  } catch (err) { next(err); }
+});
+
+app.use(express.static(PUBLIC_DIR, {
+  index: 'index.html',
+  setHeaders(res, filePath) {
+    if (/\.(html|js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+  }
+}));
+
+app.get('/media/:id/:file', (req, res) => {
+  const id = Number(req.params.id);
+  const file = path.basename(req.params.file);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).end();
+  const abs = path.join(MEDIA_DIR, String(id), file);
+  if (!abs.startsWith(MEDIA_DIR + path.sep)) return res.status(404).end();
+  if (!fs.existsSync(abs)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  res.sendFile(abs);
+});
+
+function safeHtml(html) {
+  return String(html)
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+function renderMarkdown(md) {
+  let html = marked.parse(String(md || ''));
+  html = html.replace(/^\s*<h1[^>]*>[\s\S]*?<\/h1>\s*/i, '');
+  return safeHtml(html);
+}
+
+function articleRow(row) {
+  if (!row) return null;
+  const { content_md, ...rest } = row;
+  return rest;
+}
+
+function articleDetail(row) {
+  if (!row) return null;
+  return { ...row, html: renderMarkdown(row.content_md) };
+}
+
+function today() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function normTitle(s) {
+  return String(s || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/[*~`#|]/g, '')
+    .replace(/[“”"'‘’：:，,。.、；;！!？?（）()《》〈〉【】\[\]\-—–_\s]/g, '')
+    .toLowerCase();
+}
+
+/* ---------------- articles ---------------- */
+app.get('/api/articles', (req, res) => {
+  const { status = '', q = '', platform = '', limit = '100', offset = '0' } = req.query;
+  const where = [];
+  const params = [];
+  if (status && status !== 'all') { where.push('status = ?'); params.push(status); }
+  if (platform && platform !== 'all') { where.push('platform = ?'); params.push(platform); }
+  if (q) { where.push('(title LIKE ? OR topic LIKE ? OR type LIKE ?)'); const like = `%${q}%`; params.push(like, like, like); }
+  const sql = `SELECT id,no,title,platform,status,published_at,type,topic,industry,summary,
+                      cover_path,reads,shares,follows,favorites,updated_at
+               FROM articles ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+               ORDER BY (published_at IS NULL), published_at DESC, id DESC
+               LIMIT ? OFFSET ?`;
+  const rows = db.prepare(sql).all(...params, Number(limit), Number(offset));
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM articles ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`)
+    .get(...params).n;
+  res.json({ total, items: rows.map(articleRow) });
+});
+
+app.get('/api/articles/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM articles WHERE id = ?').get(Number(req.params.id));
+  if (!row) return res.status(404).json({ error: '文章不存在' });
+  res.json(articleDetail(row));
+});
+
+app.post('/api/articles', (req, res) => {
+  const { title, platform = 'wechat', content_md = '', summary = '', type = '', topic = '', industry = '' } = req.body || {};
+  if (!title || !String(title).trim()) return res.status(400).json({ error: '标题不能为空' });
+  if (!['wechat', 'xiaohongshu'].includes(platform)) return res.status(400).json({ error: '平台不合法' });
+  const t = String(title).trim();
+  const titleNorm = normTitle(t);
+  if (db.prepare('SELECT id FROM articles WHERE title_norm = ?').get(titleNorm)) {
+    return res.status(409).json({ error: '已存在同名文章' });
+  }
+  const info = db.prepare(`INSERT INTO articles(title,title_norm,platform,status,content_md,summary,type,topic,industry,source)
+                           VALUES(?,?,?,'draft',?,?,?,?,?,'manual')`)
+    .run(t, titleNorm, platform, content_md, summary, type, topic, industry);
+  const row = db.prepare('SELECT * FROM articles WHERE id = ?').get(info.lastInsertRowid);
+  res.status(201).json(articleDetail(row));
+});
+
+app.patch('/api/articles/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM articles WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: '文章不存在' });
+  const b = req.body || {};
+  const allowed = ['title', 'content_md', 'summary', 'type', 'topic', 'industry', 'platform', 'status', 'cover_path'];
+  const sets = [], params = [];
+  for (const k of allowed) {
+    if (b[k] === undefined) continue;
+    if (k === 'platform' && !['wechat', 'xiaohongshu'].includes(b[k])) return res.status(400).json({ error: '平台不合法' });
+    if (k === 'title') {
+      const t = String(b[k]).trim();
+      if (!t) return res.status(400).json({ error: '标题不能为空' });
+      const tn = normTitle(t);
+      const dup = db.prepare('SELECT id FROM articles WHERE title_norm = ? AND id <> ?').get(tn, id);
+      if (dup) return res.status(409).json({ error: '已存在同名文章' });
+      sets.push('title = ?', 'title_norm = ?'); params.push(t, tn);
+      continue;
+    }
+    sets.push(`${k} = ?`); params.push(b[k]);
+  }
+  if (!sets.length) return res.json(articleDetail(row));
+  sets.push("updated_at = datetime('now','localtime')");
+  db.prepare(`UPDATE articles SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
+  res.json(articleDetail(db.prepare('SELECT * FROM articles WHERE id = ?').get(id)));
+});
+
+app.post('/api/articles/:id/publish', (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM articles WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: '文章不存在' });
+  const { gate_verdict = '', manual_confirm = false, url = '', published_at = today() } = req.body || {};
+  if (gate_verdict !== 'PASS') return res.status(400).json({ error: 'D-1 闸门未 PASS，不能登记发布' });
+  if (manual_confirm !== true) return res.status(400).json({ error: '请先确认已完成人工检查' });
+  transaction(() => {
+    db.prepare("UPDATE articles SET status='published', published_at=?, updated_at=datetime('now','localtime') WHERE id=?")
+      .run(published_at, id);
+    db.prepare(`INSERT INTO publications(article_id,platform,url,published_at,gate_verdict,manual_publish)
+                VALUES(?,?,?,?,?,'confirmed_by_user')`)
+      .run(id, row.platform, url, published_at, gate_verdict);
+  });
+  res.json(articleDetail(db.prepare('SELECT * FROM articles WHERE id = ?').get(id)));
+});
+
+app.post('/api/articles/:id/archive', (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT id FROM articles WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: '文章不存在' });
+  db.prepare("UPDATE articles SET status='archived', updated_at=datetime('now','localtime') WHERE id=?").run(id);
+  res.json({ ok: true });
+});
+
+app.post('/api/render', (req, res) => {
+  res.json({ html: renderMarkdown((req.body || {}).markdown) });
+});
+
+/* ---------------- overview / metrics ---------------- */
+app.get('/api/overview', (req, res) => {
+  const t = db.prepare(`SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN status='published' THEN 1 ELSE 0 END) AS published,
+      SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) AS drafts,
+      SUM(CASE WHEN status='archived' THEN 1 ELSE 0 END) AS archived,
+      SUM(CASE WHEN status='published' AND reads IS NOT NULL THEN 1 ELSE 0 END) AS measured,
+      COALESCE(SUM(reads),0) AS reads,
+      COALESCE(SUM(shares),0) AS shares,
+      COALESCE(SUM(follows),0) AS follows,
+      COALESCE(SUM(favorites),0) AS favorites
+    FROM articles`).get();
+  const avg = t.measured ? Math.round(t.reads / t.measured) : 0;
+  const latest = db.prepare(`SELECT id,no,title,platform,status,published_at,type,topic,reads,shares,follows,cover_path
+      FROM articles WHERE status='published' ORDER BY published_at DESC, id DESC LIMIT 6`).all();
+  const top = db.prepare(`SELECT id,title,published_at,reads,shares,follows,type,topic
+      FROM articles WHERE status='published' AND reads IS NOT NULL ORDER BY reads DESC LIMIT 5`).all();
+  const pendingTopics = db.prepare("SELECT COUNT(*) AS n FROM topics WHERE status='undecided'").get().n;
+  const pendingDrafts = db.prepare("SELECT COUNT(*) AS n FROM articles WHERE status IN ('draft','scheduled')").get().n;
+  res.json({
+    totals: { ...t, avg, shareRate: t.reads ? +(t.shares / t.reads * 100).toFixed(2) : 0 },
+    latest, top, pendingTopics, pendingDrafts,
+    coverage: t.published ? +(t.measured / t.published * 100).toFixed(1) : 0,
+    lastImport: getSetting('last_import_at'),
+    sourceRange: getSetting('source_range')
+  });
+});
+
+app.get('/api/metrics', (req, res) => {
+  const articles = db.prepare(`SELECT id,no,title,published_at,type,topic,reads,shares,follows,favorites,
+      CASE WHEN reads>0 THEN ROUND(shares*100.0/reads,2) ELSE NULL END AS share_rate
+      FROM articles WHERE status='published'
+      ORDER BY (published_at IS NULL), published_at DESC, id DESC`).all();
+  const byType = db.prepare(`SELECT COALESCE(NULLIF(type,''),'未分类') AS type, COUNT(*) AS n,
+      ROUND(AVG(reads),0) AS avg_reads, MAX(reads) AS max_reads
+      FROM articles WHERE status='published' AND reads IS NOT NULL GROUP BY type ORDER BY avg_reads DESC`).all();
+  const byWeek = db.prepare(`SELECT strftime('%Y-%W', published_at) AS week, COUNT(*) AS n, SUM(COALESCE(reads,0)) AS reads
+      FROM articles WHERE status='published' AND published_at IS NOT NULL GROUP BY week ORDER BY week`).all();
+  const sources = db.prepare('SELECT period_start,period_end,scene,reads,shares FROM read_sources ORDER BY reads DESC').all();
+  const followers = db.prepare(`SELECT source, SUM(follows) AS follows, SUM(unfollows) AS unfollows
+      FROM follower_sources GROUP BY source ORDER BY follows DESC`).all();
+  const measured = articles.filter(a => a.reads != null).length;
+  res.json({
+    articles, byType, byWeek, sources, followers,
+    coverage: articles.length ? +(measured / articles.length * 100).toFixed(1) : 0
+  });
+});
+
+app.get('/api/insights', (req, res) => {
+  const rows = db.prepare(`SELECT id,title,type,topic,published_at,reads,shares,follows
+      FROM articles WHERE status='published' AND reads IS NOT NULL ORDER BY reads DESC`).all();
+  const items = [];
+  if (rows.length) {
+    const top = rows[0];
+    items.push({
+      id: 'INS-TOP', tone: 'green',
+      finding: `《${top.title}》累计 ${top.reads} 阅读，是当前最高`,
+      basis: `已登记指标的 ${rows.length} 篇中排名第一 · ${top.published_at || '日期未登记'}`,
+      target: '选题', action: '优先复用该题材与开头结构', confidence: 'high'
+    });
+    const share = rows.filter(r => r.reads >= 300 && r.shares > 0)
+      .map(r => ({ ...r, rate: r.shares / r.reads }))
+      .sort((a, b) => b.rate - a.rate)[0];
+    if (share) {
+      items.push({
+        id: 'INS-SHARE', tone: 'amber',
+        finding: `分享率最高的是《${share.title}》，${(share.rate * 100).toFixed(1)}%`,
+        basis: `阅读 ${share.reads} · 分享 ${share.shares} · 仅统计阅读 ≥300 的篇目`,
+        target: '创作', action: '把这套开头与转发钩子做成模板', confidence: 'medium'
+      });
+    }
+    const types = new Map();
+    for (const r of rows) {
+      const k = r.type || '未分类';
+      const v = types.get(k) || { n: 0, sum: 0 };
+      v.n++; v.sum += r.reads; types.set(k, v);
+    }
+    const bestType = [...types.entries()].sort((a, b) => (b[1].sum / b[1].n) - (a[1].sum / a[1].n))[0];
+    if (bestType) {
+      items.push({
+        id: 'INS-TYPE', tone: '',
+        finding: `「${bestType[0]}」的篇均阅读最高：${Math.round(bestType[1].sum / bestType[1].n)}`,
+        basis: `${bestType[1].n} 篇 · 篇均口径`,
+        target: '选题', action: '下一轮案例位优先排这个类型', confidence: 'medium'
+      });
+    }
+    const measured = rows.length;
+    const total = db.prepare("SELECT COUNT(*) AS n FROM articles WHERE status='published'").get().n;
+    items.push({
+      id: 'INS-COVERAGE', tone: 'rose',
+      finding: `指标覆盖 ${measured}/${total} 篇（${Math.round(measured / total * 100)}%），缺口会影响结论`,
+      basis: '文章累计 / 明细 / 周复盘三处口径合并后仍缺数的篇目',
+      target: '运营', action: '从公众号后台补齐缺失篇目的阅读与分享', confidence: 'high'
+    });
+  }
+  const statuses = new Map(db.prepare('SELECT insight_id,status FROM insight_status').all().map(r => [r.insight_id, r.status]));
+  res.json({
+    items: items.map(i => ({ ...i, status: statuses.get(i.id) || 'undecided' })),
+    lastImport: getSetting('last_import_at')
+  });
+});
+
+app.post('/api/insights/:id/adopt', (req, res) => {
+  const id = String(req.params.id);
+  const status = (req.body || {}).status;
+  if (!['adopted', 'rejected', 'undecided'].includes(status)) return res.status(400).json({ error: '状态不合法' });
+  db.prepare(`INSERT INTO insight_status(insight_id,status) VALUES(?,?)
+      ON CONFLICT(insight_id) DO UPDATE SET status=excluded.status, updated_at=datetime('now','localtime')`)
+    .run(id, status);
+  res.json({ ok: true });
+});
+
+/* ---------------- topics ---------------- */
+app.get('/api/topics', (req, res) => {
+  const { section = '', status = '' } = req.query;
+  const where = [], params = [];
+  if (section) { where.push('section = ?'); params.push(section); }
+  if (status) { where.push('status = ?'); params.push(status); }
+  const rows = db.prepare(`SELECT t.*, a.title AS article_title, a.reads AS article_reads
+      FROM topics t LEFT JOIN articles a ON a.id = t.source_article_id
+      ${where.length ? 'WHERE ' + where.map(x => 't.' + x).join(' AND ') : ''}
+      ORDER BY t.id DESC`).all(...params);
+  res.json({ items: rows.map(r => ({ ...r, refs: JSON.parse(r.refs_json || '[]'), five_dim: JSON.parse(r.five_dim_json || '[]') })) });
+});
+
+app.post('/api/topics', (req, res) => {
+  const { section = 'A', title, angle = '', risk = '', five_dim = [3, 3, 3, 3, 3], source_article_id = null } = req.body || {};
+  if (!title || !String(title).trim()) return res.status(400).json({ error: '选题标题不能为空' });
+  if (!/^[A-F]$/.test(section)) return res.status(400).json({ error: '分区必须是 A–F' });
+  const info = db.prepare(`INSERT INTO topics(section,title,angle,status,refs_json,five_dim_json,risk,source_article_id)
+      VALUES(?,?,?,'undecided','[]',?,?,?)`)
+    .run(section, String(title).trim(), angle, JSON.stringify(five_dim), risk, source_article_id);
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+
+app.patch('/api/topics/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM topics WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: '选题不存在' });
+  const b = req.body || {};
+  const sets = [], params = [];
+  for (const k of ['section', 'title', 'angle', 'status', 'risk']) {
+    if (b[k] === undefined) continue;
+    sets.push(`${k} = ?`); params.push(b[k]);
+  }
+  if (b.status && !['undecided', 'adopted', 'rejected'].includes(b.status)) return res.status(400).json({ error: '状态不合法' });
+  if (!sets.length) return res.json({ ok: true });
+  sets.push("updated_at = datetime('now','localtime')");
+  db.prepare(`UPDATE topics SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
+  res.json({ ok: true });
+});
+
+/* ---------------- assets / sources ---------------- */
+app.get('/api/assets', (req, res) => {
+  const rows = db.prepare(`SELECT id,title,published_at,reads,cover_path,media_dir
+      FROM articles WHERE cover_path IS NOT NULL AND status IN ('published','draft','scheduled')
+      ORDER BY published_at DESC, id DESC`).all();
+  res.json({ items: rows });
+});
+
+app.get('/api/sources', (req, res) => {
+  res.json({
+    sources: SOURCES,
+    sections: SECTIONS.sections,
+    accountTypes: SECTIONS.accountTypes,
+    gate: GATE,
+    imported: {
+      articles: db.prepare('SELECT COUNT(*) AS n FROM articles').get().n,
+      withContent: db.prepare('SELECT COUNT(*) AS n FROM articles WHERE content_md IS NOT NULL AND length(content_md)>0').get().n,
+      withMetrics: db.prepare('SELECT COUNT(*) AS n FROM articles WHERE reads IS NOT NULL').get().n,
+      covers: db.prepare('SELECT COUNT(*) AS n FROM articles WHERE cover_path IS NOT NULL').get().n
+    },
+    lastImport: getSetting('last_import_at')
+  });
+});
+
+/* ---------- Agent 执行器 ---------- */
+
+app.get('/api/agent/config', (req, res) => {
+  res.json({ config: publicConfig(), skills: listSkills() });
+});
+
+app.post('/api/agent/config', (req, res) => {
+  const { provider, base_url, model, api_key } = req.body || {};
+  if (provider) setSetting('agent.provider', String(provider));
+  if (typeof base_url === 'string') setSetting('agent.base_url', base_url.trim());
+  if (typeof model === 'string') setSetting('agent.model', model.trim());
+  if (typeof api_key === 'string' && api_key) {
+    if (api_key === '__clear__') db.prepare("DELETE FROM settings WHERE key='agent.api_key'").run();
+    else setSetting('agent.api_key', api_key.trim());
+  }
+  res.json({ config: publicConfig() });
+});
+
+app.post('/api/agent/run', (req, res, next) => {
+  try {
+    const { skill, task, params } = req.body || {};
+    res.status(202).json(startRun({ skill, task, params }));
+  } catch (err) { next(err); }
+});
+
+app.get('/api/agent/runs', (req, res) => {
+  res.json({ items: listRuns(Number(req.query.limit) || 20) });
+});
+
+app.get('/api/agent/runs/:id', (req, res) => {
+  const run = getRun(req.params.id);
+  if (!run) return res.status(404).json({ error: '任务不存在' });
+  res.json(run);
+});
+
+/* SPA fallback */
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+});
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(err.status || 500).json({ error: err.message || '服务器错误' });
+});
+
+const server = app.listen(PORT, () => {
+  console.log(`ContentStudio ${APP_VERSION} listening on http://127.0.0.1:${PORT}`);
+  console.log(`DATA_DIR=${DATA_DIR}  auth=${AUTH_PASS ? 'on' : 'off'}`);
+});
+
+process.on('SIGTERM', () => server.close(() => db.close()));
+process.on('SIGINT', () => server.close(() => db.close()));

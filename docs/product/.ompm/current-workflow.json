@@ -1,0 +1,159 @@
+{
+  "workflow": "full-pm-cycle → 落地开发（0.1.0）",
+  "project": "ContentStudio",
+  "project_root": "D:/AI/ContentStudio",
+  "scenario": "由 v1 拆分的独立自营产品 · 完整运营工作台 · 首版自用内部工具 · v1.1 流程全量对齐现有一手自媒体运营 SOP",
+  "current_stage": "deployed_internal",
+  "status": "running",
+  "version": "0.2.0",
+  "updated_at": "2026-11-15",
+  "routing_trace": [
+    "omc → 自营产品工作 → ompm",
+    "ompm 模式 B（已有 v1 产物）→ 拆分决策澄清 → 共享层感知调研",
+    "market-research / competitive-analysis 补充 → product-strategy",
+    "product-strategy → prd-gen → prototype-design → 原型产出",
+    "v1.1 续接：定位一手 SOP 基线 → 读透技能链/运营台账/发布SOP/回流引擎/配置区 → 升级共享契约 → 重做原型",
+    "omc → 自营产品 → tech-architecture → backend/frontend/qa/devops 执行",
+    "v1.4 原型 → 可运行应用 → Docker 部署",
+    "agent 引擎调研（zcode / codex / claude / workbuddy 对比）→ 结论：不自研 harness，写薄执行器",
+    "Skill 资产接入：SKILL.md 按小节注入 + 工具白名单",
+    "0.2.0 部署：镜像 contentstudio:0.2.0"
+  ],
+  "completed_skills": [
+    "omc",
+    "ompm",
+    "clarify-requirements",
+    "market-research",
+    "competitive-analysis",
+    "product-strategy",
+    "prd-gen",
+    "prototype-design",
+    "tech-architecture",
+    "backend-engineer",
+    "frontend-engineer",
+    "qa-engineer",
+    "code-reviewer",
+    "devops-engineer",
+    "tech-research"
+  ],
+  "sop_alignment": {
+    "baseline_root": "D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营",
+    "read_only": true,
+    "files_read": 16,
+    "human_doc": "docs/business/真实SOP对照与产品映射.md",
+    "machine_truth": "D:/AI/ContentOS-Shared/contract.json → content_sop / stages / gate_checks / user_gates / platform_packs",
+    "pipeline": "真实阶段 0 / 1 / 2 / 2b / 3–4 并行 / 5 / 6 + 交付汇编 → P0–P6（8 段，每段绑定 skill 与产物）",
+    "gate_moved_to": "发布日 D-1 独立流程；脚本 10 项 + 人工 3 项；P5 归还交付检查",
+    "publish_sop_phases": [
+      "D-1",
+      "D0",
+      "D0-D2",
+      "T+2"
+    ],
+    "reflux_steps": 4,
+    "topic_pool_sections": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F"
+    ],
+    "config_placeholders": 21,
+    "sop_conflicts_registered": 4,
+    "private_values_in_product": 0,
+    "key_mapping": "真实 SOP 的回写 skill 正文 → 产品写外部配置 + 规则版本留痕，不改内核"
+  },
+  "user_decisions": [
+    "两个产品拆干净但保留联动",
+    "内容创作最后可以反哺 GEO 优化",
+    "创作平台做成完整运营工作台",
+    "两个平级新目录；原 v1 混合版归档后已合并清理",
+    "平台无关引擎 + 双适配包 + 配置外置（继承 v1）",
+    "不自动发布、小红书规则待验证、定性验收（继承 v1）",
+    "v1.1：先做内容创作及运营平台；内容全流程完全参考现有 skill 流程，参考千智启源自媒体运营目录里的东西"
+  ],
+  "artifacts": {
+    "clarification": "docs/product/.ompm/clarification-result.json",
+    "perception_shared": "D:/AI/ContentOS-Shared/market-analysis-v2.json + 感知层补充调研.md",
+    "sop_baseline_mapping": "docs/business/真实SOP对照与产品映射.md",
+    "positioning": "docs/product/positioning.md",
+    "prioritization": "docs/product/.ompm/prioritization.json",
+    "roadmap": "docs/product/roadmap.md",
+    "prd": "docs/product/prd/content-studio-v1.0.md（顶部含 v1.1 增补）",
+    "engine_spec": "D:/AI/ContentOS-Shared/创作内核契约.md（唯一真源）",
+    "prototype": "docs/product/prototypes/content-studio.html",
+    "prototype_template": "docs/product/prototypes/content-studio.src.html",
+    "prototype_readme": "docs/product/prototypes/README.md",
+    "project_readme": "README.md",
+    "shared_contract": "D:/AI/ContentOS-Shared/contract.json（v2.1，含 content_sop，唯一真源）",
+    "runtime_app": "app/（Express + SQLite + 原生 SPA）",
+    "architecture": "docs/architecture/01-总体架构设计.md / 02-技术栈与工程规范.md",
+    "import_script": "app/scripts/import-wechat.mjs",
+    "import_report": "app/data/import-report.json",
+    "test_report": "docs/qa/test-report-0.2.0.md",
+    "code_review": "docs/qa/code-review-0.1.0.md",
+    "deploy": "docs/ops/deploy.md",
+    "release_map": "docs/ops/release-map.md",
+    "image": "contentstudio:0.2.0",
+    "agent_runtime": "app/lib/agent.js + llm.js + tools.js + skills.js",
+    "agent_config": "app/config/agents.json + app/config/skills/（4 个 SKILL.md）",
+    "agent_design": "docs/architecture/03-Agent执行器设计.md",
+    "metrics_script": "app/scripts/fetch-wechat-metrics.mjs"
+  },
+  "prototype_validation": {
+    "views": 11,
+    "external_cdn_dependencies": 0,
+    "offline_openable": true,
+    "shared_contract_inlined_by_build": true,
+    "single_file_self_contained": true,
+    "handoff_export": [
+      "up"
+    ],
+    "handoff_import": [
+      "down",
+      "reflex"
+    ],
+    "all_views_render": true,
+    "verify_result": "ALL PASS",
+    "cross_product_link_demo": "通过交接单 JSON 文件在 ContentStudio 与 GEO-Scope 之间真实跑通"
+  },
+  "gate_notes": [
+    "clarify-requirements HARD GATE：拆分轮三项关键决策一次问完并获答，继承 v1 已确认项不重复提问",
+    "prd-gen 交互门控：用户要求「一直到原型图」，按 Explicit-Skip Protocol 在 PRD 开头输出完整假设声明",
+    "prototype-design Step 1 范围门禁：11 段页面清单 / 跳转 / 保真度回显在 prototypes/README.md §1，风格与主色以假设声明处理并集中在共享层 palette",
+    "v1.1 续接未打断：基线路径由 skill 根路径线索反查定位，私有值不进包与口径冲突登记写入映射文档假设声明"
+  ],
+  "pending_items": [
+    "模型 API Key 未配置【阻塞：需用户提供 DeepSeek/GLM/OpenAI/Kimi 任一】",
+    "公众号 IP 白名单：115.193.188.224 未放行，31 篇缺失指标待补【需用户在后台加白】",
+    "真实模型下的选题与初稿质量未验证【待 key 到位后实测】",
+    "周末发布口径三处冲突【待确认，等用户拍板】",
+    "小红书规则【待验证】",
+    "小红书数据回流字段口径【待确认】",
+    "3 篇缺发布日期（#62/#69/#75）【数据缺口】",
+    "站外平台（X/Reddit/Discord 等）真实接入【需密钥/审批，因此无采集工具】",
+    "公网认证与 CSRF【暴露前必须】",
+    "长文生成无上下文压缩，超长初稿需拆任务【已知限制】"
+  ],
+  "next_recommended_step": "用户提供模型 API Key 后实测选题与初稿；公众号后台加 IP 白名单后跑 fetch-wechat-metrics.mjs 补 31 篇指标",
+  "not_in_scope": [
+    "feature-launch",
+    "retrospective",
+    "tech-architecture",
+    "研发实现"
+  ],
+  "delivery": {
+    "articles": 78,
+    "published": 76,
+    "drafts": 1,
+    "archived": 1,
+    "with_content": 78,
+    "with_metrics": 43,
+    "covers": 76,
+    "reads": 22036,
+    "media_files": 280,
+    "data_dir": "app/data",
+    "url": "http://127.0.0.1:8787"
+  }
+}

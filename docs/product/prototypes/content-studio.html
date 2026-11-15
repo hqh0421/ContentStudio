@@ -1,0 +1,4605 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ContentStudio · 运营创作工作台</title>
+<style>
+/* ContentOS-Shared/prototype-base.css
+ * 两个产品原型共用的视觉系统（design tokens + 组件）。唯一真源在此，产品 HTML 不复制第二份。
+ * 结构 token 见 body.theme-suite；colorway（主色）由 prototype-base.js 从
+ * contract.json → palette.products 运行时注入，本文件只给兜底值。
+ * 产品差异只体现在主色与页面底色点缀，结构与组件完全相同。 */
+:root{
+  /* 面与线 */
+  --bg:#F7F8FA; --surface:#FFFFFF; --surface-2:#F2F3F7; --surface-3:#FAFBFC;
+  --border:#E7E9EF; --border-strong:#D5D9E2;
+  --line:#E7E9EF; --line-soft:#F0F1F5;
+  /* 文字 */
+  --text:#171A22; --text-2:#616979; --text-3:#949AA8;
+  /* 强调（运行时按产品覆盖） */
+  --primary:#4F46E5; --primary-dark:#3F38B8; --primary-weak:#ECEBFF;
+  --primary-2:#6366F1; --primary-wash:#F7F5FF; --primary-ring:rgba(79,70,229,.26);
+  /* 语义色：人工 / 红线 / 通过 */
+  --amber:#B45309; --amber-weak:#FEF6E7;
+  --rose:#BE123C; --rose-weak:#FDEEF2;
+  --green:#047857; --green-weak:#E9F6F1;
+  /* 形状 */
+  --radius:8px; --radius-sm:6px; --radius-xs:4px;
+  --shadow:none;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --serif:"Songti SC","Noto Serif SC","Source Han Serif SC",Georgia,"Times New Roman",serif;
+  --card-pad:22px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font-family:inherit}
+button{cursor:pointer}
+a{color:var(--primary);text-decoration:none}
+h1,h2,h3,h4{margin:0}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+/* ---------- 骨架 ---------- */
+.layout{display:flex;min-height:100vh;position:relative;z-index:1}
+.sidebar{width:216px;flex:0 0 216px;background:var(--surface);border-right:1px solid var(--line);padding:26px 12px 20px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 10px 22px;margin-bottom:6px;border-bottom:1px solid var(--line)}
+.brand-mark{width:30px;height:30px;border-radius:7px;background:var(--text);color:#fff;display:grid;place-items:center;font-weight:700;font-size:11px;letter-spacing:-.5px;flex:0 0 30px}
+.brand-name{font-weight:700;font-size:14px;letter-spacing:-.01em;line-height:1.3}
+.brand-sub{font-size:10.5px;color:var(--text-3);line-height:1.4;margin-top:2px}
+.nav-group{font-size:10.5px;color:var(--text-3);padding:20px 10px 7px;font-weight:600}
+.nav-item{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;border:0;background:transparent;color:var(--text-2);padding:8px 11px;border-radius:var(--radius-sm);font-size:12.8px;margin-bottom:1px;transition:background .14s,color .14s}
+.nav-item:hover{background:var(--surface-2);color:var(--text)}
+.nav-item.active{background:var(--primary-weak);color:var(--primary-dark);font-weight:650}
+.nav-item.active:before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:0 2px 2px 0;background:var(--primary)}
+.nav-item .num{font-size:10.5px;color:#B6BBC6;font-variant-numeric:tabular-nums}
+.nav-item.active .num{color:var(--primary-dark);opacity:.65}
+.side-note{margin-top:26px;padding:14px 10px 0;border-top:1px solid var(--line);font-size:11px;color:var(--text-3);line-height:1.7}
+.side-note b{color:var(--text-2);font-weight:650}
+.main{flex:1;min-width:0}
+.topbar{background:var(--bg);border-bottom:1px solid var(--line);padding:22px 32px 18px;display:flex;align-items:center;justify-content:space-between;gap:16px;position:sticky;top:0;z-index:20;flex-wrap:wrap}
+.topbar h1{font-size:21px;font-weight:700;letter-spacing:-.025em;line-height:1.3}
+.topbar .sub{font-size:11.5px;color:var(--text-3);margin-top:3px}
+.topbar-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.context-pill{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border:1px solid var(--line);background:var(--surface);border-radius:var(--radius-xs);font-size:11.5px;color:var(--text-2);white-space:nowrap}
+.content{padding:28px 36px 80px;max-width:1280px}
+.grid{display:grid;gap:18px}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g21{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.g12{grid-template-columns:minmax(0,1fr) minmax(0,1.55fr)}
+.g31{grid-template-columns:minmax(0,1fr) minmax(0,2.4fr)}
+
+/* ---------- 分区卡片 ---------- */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:var(--card-pad);margin-bottom:18px}
+.card:last-child{margin-bottom:0}
+.grid>.card{margin-bottom:0}
+.card-h{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.card-t{font-size:14.5px;font-weight:650;letter-spacing:-.01em;line-height:1.4}
+.card-sub{font-size:11.5px;color:var(--text-3);margin-top:3px;line-height:1.5}
+.muted{color:var(--text-2);font-size:12px}
+.small{font-size:12px}
+.mono{font-family:var(--mono);font-size:11.5px;letter-spacing:-.01em}
+.section-title{font-size:12px;font-weight:650;color:var(--text-2);margin:18px 0 9px}
+.hr-text{font-size:11.5px;color:var(--text-3);margin-top:9px;line-height:1.6}
+.divider{height:1px;background:var(--line);margin:16px 0}
+.scroll-x{overflow-x:auto}
+.inline-badges{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+
+/* ---------- 数字条 ---------- */
+.kpi-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:16px;overflow:hidden}
+.kpi-row .kpi{padding:20px 22px;border-right:1px solid var(--line)}
+.kpi-row .kpi:last-child{border-right:0}
+.kpi{padding:8px 0}
+.kpi-num{font-size:30px;font-weight:700;line-height:1.1;letter-spacing:-.045em;font-variant-numeric:tabular-nums;margin:0 0 6px}
+.kpi-label{font-size:12px;font-weight:600;color:var(--text-2)}
+.kpi-foot{font-size:11px;color:var(--text-3);margin-top:3px;line-height:1.5}
+
+/* ---------- 徽标 / 标签 ---------- */
+.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:var(--radius-xs);font-size:11px;font-weight:600;white-space:nowrap;border:1px solid transparent;line-height:1.5}
+.b-demo{background:var(--surface-2);color:var(--text-2);border-color:var(--border)}
+.b-primary{background:var(--primary-weak);color:var(--primary-dark)}
+.b-amber{background:var(--amber-weak);color:var(--amber)}
+.b-rose{background:var(--rose-weak);color:var(--rose)}
+.b-green{background:var(--green-weak);color:var(--green)}
+.b-neutral{background:var(--surface-2);color:var(--text-2)}
+.tag{display:inline-block;padding:1px 7px;border-radius:var(--radius-xs);background:var(--surface-2);color:var(--text-2);font-size:11px;margin:2px 4px 2px 0;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:var(--radius-xs);border:1px solid var(--line);background:var(--surface-3);font-size:11px;color:var(--text-2)}
+.pill .dot{width:5px;height:5px;flex:0 0 5px}
+
+/* ---------- 按钮 ---------- */
+.btn{border:1px solid var(--border-strong);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:var(--radius-sm);font-size:12.5px;font-weight:600;line-height:1.4;transition:background .14s,border-color .14s,color .14s,box-shadow .14s}
+.btn:hover{border-color:var(--primary);color:var(--primary-dark);background:var(--surface-3)}
+.btn-primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn-primary:hover{background:var(--primary-dark);border-color:var(--primary-dark);color:#fff}
+.btn-ghost{background:transparent;border-color:transparent;color:var(--primary-dark)}
+.btn-ghost:hover{background:var(--primary-weak);border-color:transparent}
+.btn-sm{padding:5px 10px;font-size:11.5px}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+/* ---------- 表格 ---------- */
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;color:var(--text-3);font-weight:600;font-size:11px;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:11px 10px;border-bottom:1px solid var(--line-soft);vertical-align:top;color:var(--text)}
+tr:last-child td{border-bottom:0}
+tr.clickable{cursor:pointer}
+tr.clickable:hover{background:var(--surface-3)}
+td:first-child,th:first-child{padding-left:0}
+td:last-child,th:last-child{padding-right:0}
+
+/* ---------- 说明条（保留语义色，去掉横幅感） ---------- */
+.notice{border:1px solid var(--line);border-left:2px solid var(--amber);background:var(--amber-weak);padding:10px 13px;border-radius:0 var(--radius-sm) var(--radius-sm) 0;font-size:12.5px;color:var(--text-2);margin-bottom:14px;line-height:1.6}
+.notice.rose{border-left-color:var(--rose);background:var(--rose-weak)}
+.notice.green{border-left-color:var(--green);background:var(--green-weak)}
+.notice.primary{border-left-color:var(--primary);background:var(--primary-weak)}
+.notice b{color:var(--text);font-weight:650}
+
+/* ---------- 流程 / 阶段 ---------- */
+.flow{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.flow::-webkit-scrollbar{display:none}
+.flow-step{flex:1 1 0;min-width:88px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);padding:11px 12px;text-align:left;color:var(--text-2);font-size:11.5px;line-height:1.5;transition:border-color .14s,background .14s}
+.flow-step:hover{border-color:var(--primary);background:var(--surface-3);color:var(--text)}
+.flow-step b{display:block;font-size:12.5px;color:var(--text);margin-bottom:2px;font-weight:650}
+.flow-step.is-current{border-color:var(--primary);box-shadow:inset 0 -2px 0 var(--primary);background:var(--surface)}
+.flow-step.is-current b{color:var(--primary-dark)}
+.arrow{align-self:center;color:#B6BBC6;font-size:12px;flex:0 0 auto}
+.dot{width:6px;height:6px;border-radius:50%;flex:0 0 6px;background:var(--primary);display:inline-block}
+.dot.amber{background:var(--amber)} .dot.rose{background:var(--rose)} .dot.green{background:var(--green)}
+.bar{display:inline-block;vertical-align:middle;height:4px;border-radius:99px;background:var(--surface-2);overflow:hidden;min-width:64px}
+.bar>i{display:block;height:100%;background:var(--primary);border-radius:99px}
+.bar.amber>i{background:var(--amber)} .bar.green>i{background:var(--green)} .bar.rose>i{background:var(--rose)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;flex-wrap:wrap}
+.tab{border:0;background:transparent;padding:9px 14px;font-size:13px;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--primary-dark);border-bottom-color:var(--primary);font-weight:650}
+
+/* ---------- 键值 / 清单 ---------- */
+.kv{display:grid;grid-template-columns:130px minmax(0,1fr);gap:0;font-size:12.5px}
+.kv>div{padding:9px 0;border-bottom:1px solid var(--line-soft);min-width:0}
+.kv>div:nth-child(odd){color:var(--text-3)}
+.kv>div:nth-last-child(-n+2){border-bottom:0}
+.list-row{display:flex;align-items:flex-start;gap:11px;padding:11px 0;border-bottom:1px solid var(--line-soft)}
+.list-row:last-child{border-bottom:0}
+.list-row .idx{flex:0 0 24px;height:24px;border-radius:5px;background:var(--surface-2);color:var(--text-2);display:grid;place-items:center;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums}
+.list-row .body{flex:1;min-width:0}
+.list-row .ttl{font-weight:600;font-size:12.8px;line-height:1.6}
+.step{display:flex;gap:10px;padding:11px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-3);margin-bottom:8px}
+.step:last-child{margin-bottom:0}
+.step .code{flex:0 0 42px;font-weight:700;color:var(--primary-dark);font-size:12px}
+.step .body{flex:1;min-width:0}
+.step .ttl{font-weight:600;font-size:12.8px}
+
+/* ---------- 表单 / 空态 / 代码 / 文件 ---------- */
+.form-row{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.form-row label{font-size:11.5px;color:var(--text-2);font-weight:600}
+input[type=text],input[type=date],input[type=time],select,textarea{border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 10px;font-size:12.5px;color:var(--text);background:var(--surface);width:100%}
+textarea{resize:vertical;min-height:64px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--primary-weak);border-color:var(--primary)}
+.check{display:flex;align-items:flex-start;gap:9px;font-size:12.5px;padding:7px 0;border-radius:var(--radius-xs)}
+.check:hover{background:var(--surface-3)}
+.check input{width:auto;margin-top:4px;accent-color:var(--primary)}
+.empty{padding:28px 12px;color:var(--text-3);font-size:12.5px}
+.code-block{background:var(--surface-3);border:1px solid var(--line);border-radius:var(--radius-sm);padding:14px;font-family:var(--mono);font-size:11px;color:var(--text-2);white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto;line-height:1.65}
+.file-drop{border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:14px;text-align:center;background:var(--surface-3);font-size:12px;color:var(--text-2)}
+.file-drop input[type=file]{margin-top:9px;font-size:11.5px;width:100%}
+.toast{position:fixed;right:24px;bottom:24px;z-index:99;background:var(--text);color:#fff;padding:11px 16px;border-radius:var(--radius-sm);font-size:12.5px;box-shadow:0 8px 28px rgba(23,26,34,.16);max-width:420px}
+.toast.ok{background:var(--green)}.toast.err{background:var(--rose)}
+.contract-missing{padding:40px;text-align:center;color:var(--rose);font-size:14px;line-height:1.8}
+
+/* =====================================================================
+   套件视觉体系：编辑部工作台（暖纸 / 软阴影 / 18px 圆角 / 侧栏毛玻璃）
+   两个产品共用同一套结构与中性 token；主色与点缀色由
+   contract.json → palette.products 在运行时注入 CSS 变量（--primary*），
+   本文件不写死任何产品主色 —— 新增产品只加一组 colorway，结构不用改。
+   ===================================================================== */
+body.theme-suite{
+  --surface:#FFFFFF; --surface-2:#F6EEE4; --surface-3:#FEFBF7;
+  --border:#EADCCB; --border-strong:#DDCAB4;
+  --line:#F0E4D5; --line-soft:#F7EFE5;
+  --text:#241E19; --text-2:#6E6155; --text-3:#A3937F;
+  --amber:#B26A00; --amber-weak:#FDF1DC;
+  --rose:#C22B4A; --rose-weak:#FDE9EE;
+  --green:#17795E; --green-weak:#E5F4ED;
+  --radius:18px; --radius-sm:10px; --radius-xs:6px;
+  --card-pad:22px;
+  --shadow:0 1px 2px rgba(36,30,25,.04),0 20px 44px -34px rgba(36,30,25,.34);
+  background-attachment:fixed;
+}
+
+/* ---- colorway：ContentStudio · 暖纸 + 珊瑚（创作台） ---- */
+body.theme-studio{
+  --bg:#FBF7F2;
+  --hero-border:#F3D8C4;
+  --hero-bg:linear-gradient(112deg,#FFF3E7 0%,#FFE9DE 44%,#F4ECFB 100%);
+  --hero-shadow:0 24px 56px -40px rgba(224,82,45,.55);
+  --hero-glow-a:rgba(224,82,45,.26);
+  --hero-glow-b:rgba(124,92,196,.18);
+  --hero-tone:#B23A18;
+  --hero-title:#2B211A;
+  --hero-meta:#8C6A55;
+  --hero-divide:rgba(224,82,45,.1);
+  background:
+    radial-gradient(920px 430px at 84% -10%,#FDE6D3 0%,rgba(253,230,211,0) 62%),
+    radial-gradient(760px 400px at 2% 0%,#F1E4F8 0%,rgba(241,228,248,0) 64%),
+    radial-gradient(720px 520px at 52% 112%,#E4F0FA 0%,rgba(228,240,250,0) 62%),
+    #FBF7F2;
+}
+
+/* ---- colorway：GEO-Scope · 暖纸 + 深青（观测台） ---- */
+body.theme-scope{
+  --bg:#F8F7F3;
+  --hero-border:#D9E8E5;
+  --hero-bg:linear-gradient(112deg,#F4FBF9 0%,#E9F4F6 46%,#F2F1F8 100%);
+  --hero-shadow:0 24px 56px -40px rgba(14,116,144,.5);
+  --hero-glow-a:rgba(14,116,144,.2);
+  --hero-glow-b:rgba(124,92,196,.14);
+  --hero-tone:#0B5A70;
+  --hero-title:#1B2426;
+  --hero-meta:#5E7377;
+  --hero-divide:rgba(14,116,144,.12);
+  background:
+    radial-gradient(920px 430px at 84% -10%,#DCEFE8 0%,rgba(220,239,232,0) 62%),
+    radial-gradient(760px 400px at 2% 0%,#E4EEF7 0%,rgba(228,238,247,0) 64%),
+    radial-gradient(720px 520px at 52% 112%,#EFEAF7 0%,rgba(239,234,247,0) 62%),
+    #F8F7F3;
+}
+body.theme-suite .sidebar{background:rgba(255,255,255,.74);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+body.theme-suite .brand{padding-bottom:20px}
+body.theme-suite .brand-mark{background:linear-gradient(135deg,var(--primary),var(--primary-2));border-radius:9px;box-shadow:0 6px 16px -8px var(--primary-ring);font-size:12px}
+body.theme-suite .brand-name{font-size:15px;font-weight:750;letter-spacing:-.02em}
+body.theme-suite .brand-sub{color:var(--text-3);letter-spacing:.02em}
+body.theme-suite .nav-item{border-radius:9px;padding:9px 11px;font-size:12.9px}
+body.theme-suite .nav-item.active{background:linear-gradient(100deg,var(--primary-weak),var(--primary-wash));color:var(--primary-dark);box-shadow:inset 0 0 0 1px var(--primary-ring)}
+body.theme-suite .nav-item.active:before{width:0;background:none}
+body.theme-suite .nav-item .num{font-size:10px;letter-spacing:.04em}
+body.theme-suite .topbar{background:rgba(251,247,242,.84);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom-color:#F0E2D2;padding:20px 32px 16px}
+body.theme-suite .topbar h1{font-size:23px;font-weight:750;letter-spacing:-.035em}
+body.theme-suite .context-pill{background:rgba(255,255,255,.8);border-color:#F0D9C6;padding:5px 11px;border-radius:999px;font-size:11.5px}
+body.theme-suite .context-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 3px var(--primary-ring);flex:0 0 6px}
+body.theme-suite .content{padding:24px 36px 80px;max-width:1300px}
+body.theme-suite .card{border-radius:18px;border-color:#F0E2D2;box-shadow:var(--shadow)}
+body.theme-suite .card-t{font-size:15px;font-weight:700;letter-spacing:-.015em}
+body.theme-suite .card-sub{color:#A3937F}
+body.theme-suite .badge{border-radius:6px;padding:2px 8px}
+body.theme-suite .pill{border-radius:999px;background:#FFFDF9;border-color:#F2E4D4;padding:3px 10px}
+body.theme-suite .btn{border-radius:9px;border-color:#E3D2BE}
+body.theme-suite .btn:hover{background:#FFF8F1;border-color:#EDBEA6}
+body.theme-suite .btn-primary{background:linear-gradient(135deg,var(--primary),var(--primary-2));border-color:var(--primary);box-shadow:0 8px 18px -12px var(--primary-ring)}
+body.theme-suite .btn-primary:hover{background:linear-gradient(135deg,var(--primary-dark),var(--primary));border-color:var(--primary-dark)}
+body.theme-suite .btn-sm{border-radius:8px}
+body.theme-studio th{color:#A3937F;border-bottom-color:#F0E4D5}
+body.theme-studio td{border-bottom-color:#F7EFE5}
+body.theme-suite .tabs{border-bottom-color:#F0E4D5;gap:2px}
+body.theme-suite .tab{border-radius:9px 9px 0 0;padding:9px 14px}
+body.theme-suite .tab.active{color:var(--primary-dark);border-bottom-color:var(--primary)}
+body.theme-suite .flow-step{border-radius:12px;background:linear-gradient(180deg,#FFFDF9,#fff);border-color:#F0E2D2}
+body.theme-suite .flow-step b{display:flex;align-items:center;gap:7px;font-size:12.6px}
+body.theme-suite .flow-step.is-current{border-color:var(--primary-ring);box-shadow:inset 0 -3px 0 var(--primary),0 10px 26px -22px var(--primary-ring);background:var(--primary-wash)}
+body.theme-suite .kv{grid-template-columns:118px minmax(0,1fr);font-size:12.6px}
+body.theme-suite .kv>div{padding:10px 0;border-bottom-color:#F7EFE5}
+body.theme-suite .list-row{padding:12px 0;border-bottom-color:#F7EFE5}
+body.theme-suite .divider{background:#F0E4D5}
+body.theme-suite .section-title{color:#8C7A67;font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+body.theme-suite .hr-text{color:#A3937F}
+
+/* ---------- Hero（渐变与光斑全部走 colorway token） ---------- */
+.hero{position:relative;overflow:hidden;border:1px solid var(--hero-border);border-radius:22px;padding:26px 28px;margin-bottom:18px;
+  background:var(--hero-bg);
+  box-shadow:var(--hero-shadow);display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr);gap:26px;align-items:center}
+.hero:before{content:"";position:absolute;width:280px;height:280px;right:-70px;top:-120px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,var(--hero-glow-a),transparent 68%)}
+.hero:after{content:"";position:absolute;width:180px;height:180px;left:42%;bottom:-120px;border-radius:50%;
+  background:radial-gradient(circle at 50% 50%,var(--hero-glow-b),transparent 70%)}
+.hero>*{position:relative;z-index:1;min-width:0}
+.hero-eyebrow{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--hero-tone);text-transform:uppercase;margin-bottom:10px}
+.hero-eyebrow:before{content:"";width:22px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--primary),var(--primary-2))}
+.hero-title{font-size:25px;line-height:1.4;font-weight:750;letter-spacing:-.035em;color:var(--hero-title)}
+.hero-title em{font-style:normal;background:linear-gradient(90deg,var(--primary),var(--primary-dark));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero-meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+.hero-meta .pill{background:rgba(255,255,255,.72);border-color:rgba(255,255,255,.9);backdrop-filter:blur(6px)}
+.hero-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:18px}
+.hero-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.85);border-radius:16px;overflow:hidden;backdrop-filter:blur(8px)}
+.hero-stat{padding:14px 14px 12px;border-right:1px solid var(--hero-divide)}
+.hero-stat:last-child{border-right:0}
+.hero-stat b{display:block;font-size:23px;font-weight:750;letter-spacing:-.04em;font-variant-numeric:tabular-nums;line-height:1.2}
+.hero-stat span{display:block;font-size:10.5px;color:var(--hero-meta);margin-top:4px;line-height:1.5}
+
+/* ---------- 数字卡 ---------- */
+.stat-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.stat{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:15px 16px 13px;box-shadow:var(--shadow);overflow:hidden}
+.stat:before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:0 3px 3px 0;background:var(--tone,var(--primary))}
+.stat-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.stat-ico{width:26px;height:26px;border-radius:8px;background:var(--tone-weak,var(--primary-weak));color:var(--tone,var(--primary));display:grid;place-items:center;font-size:10.5px;font-weight:750;letter-spacing:-.02em}
+.stat-delta{font-size:10.5px;font-weight:650;padding:1px 6px;border-radius:999px;background:#E5F4ED;color:#17795E;white-space:nowrap}
+.stat-delta.down{background:#FDE9EE;color:#C22B4A}
+.stat-num{font-size:27px;font-weight:750;letter-spacing:-.045em;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat-label{font-size:11.5px;color:var(--text-2);margin-top:3px;font-weight:600}
+.stat-foot{font-size:10.5px;color:var(--text-3);margin-top:2px}
+.spark{display:flex;align-items:flex-end;gap:2px;height:20px;margin-top:8px}
+.spark i{flex:1;background:var(--tone-weak,var(--primary-weak));border-radius:2px 2px 0 0;min-height:3px}
+.spark i.on{background:var(--tone,var(--primary))}
+.t-primary{--tone:var(--primary);--tone-weak:var(--primary-weak)}
+.t-peach{--tone:#E0522D;--tone-weak:#FDEADF}
+.t-mint{--tone:#17795E;--tone-weak:#E5F4ED}
+.t-lilac{--tone:#7C5CC4;--tone-weak:#F0E9FB}
+.t-sky{--tone:#2F6FD0;--tone-weak:#E6F0FC}
+.t-amber{--tone:#B26A00;--tone-weak:#FDF1DC}
+.t-rose{--tone:#C22B4A;--tone-weak:#FDE9EE}
+
+/* ---------- 来源标识 / 平台色块 ---------- */
+.src-tile{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--c,#8C7A67);color:#fff;font-size:9.5px;font-weight:750;letter-spacing:-.02em;flex:0 0 22px;font-family:var(--mono)}
+.src-tile.lg{width:34px;height:34px;border-radius:10px;font-size:11px;flex:0 0 34px}
+.src-tile.ghost{background:var(--c-weak,#F6EEE4);color:var(--c,#6E6155)}
+.src-inline{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#6E6155;white-space:nowrap}
+.src-inline .src-tile{width:17px;height:17px;border-radius:4px;font-size:8.5px;flex:0 0 17px}
+.src-inline .note{display:block;white-space:normal;font-size:10.5px;color:#A3937F;line-height:1.5;margin-top:1px;max-width:290px}
+.plat-badge{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:650;padding:2px 7px;border-radius:999px;background:#F6EEE4;color:#6E6155;white-space:nowrap}
+.plat-badge.wx{background:#E7F6EE;color:#0E7C4A}
+.plat-badge.xhs{background:#FDE9EE;color:#C22B4A}
+.plat-badge.x{background:#EDEBE8;color:#241E19}
+.plat-badge.ss{background:#FFEFE7;color:#C24B0F}
+
+/* ---------- 选题卡 ---------- */
+.topic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.topic-card{position:relative;border:1px solid #F0E2D2;border-radius:14px;padding:15px 16px 13px;background:linear-gradient(180deg,#FFFDFA,#fff);transition:transform .18s,border-color .18s,box-shadow .18s}
+.topic-card:hover{transform:translateY(-2px);border-color:#EDC3A9;box-shadow:0 18px 34px -26px rgba(36,30,25,.5)}
+.topic-card.done{background:linear-gradient(180deg,#FAFDFB,#fff)}
+.topic-head{display:flex;align-items:flex-start;gap:9px;margin-bottom:7px}
+.topic-letter{width:23px;height:23px;border-radius:7px;background:linear-gradient(135deg,var(--primary-weak),var(--primary-wash));color:var(--primary-dark);font-size:11px;font-weight:750;display:grid;place-items:center;flex:0 0 23px}
+.topic-title{font-size:13.6px;font-weight:650;line-height:1.55;letter-spacing:-.01em}
+.topic-meta{font-size:11.5px;color:#8C7A67;line-height:1.6;margin-left:32px}
+.topic-refs{display:flex;gap:4px;flex-wrap:wrap;margin:9px 0 0 32px}
+.topic-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:11px 0 0 32px;flex-wrap:wrap}
+.dims{display:flex;align-items:flex-end;gap:3px}
+.dims i{width:16px;height:5px;border-radius:2px;background:var(--primary);opacity:.16}
+.dims i.on{opacity:1}
+.dims span{font-size:10px;color:#A3937F;margin-left:5px;font-family:var(--mono)}
+
+/* ---------- 筛选 chips ---------- */
+.chips{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.chip{border:1px solid #EFE2D2;background:#FFFDF9;border-radius:999px;padding:5px 11px;font-size:12px;color:#6E6155;display:inline-flex;align-items:center;gap:6px;transition:background .14s,border-color .14s,color .14s}
+.chip:hover{border-color:#E7B79C;color:#241E19}
+.chip.active{background:#241E19;border-color:#241E19;color:#fff}
+.chip .n{font-size:10px;opacity:.62;font-variant-numeric:tabular-nums}
+
+/* ---------- 稿件列表 ---------- */
+.draft-list{display:flex;flex-direction:column;gap:4px}
+.draft{position:relative;display:flex;gap:10px;width:100%;text-align:left;border:1px solid transparent;background:transparent;border-radius:11px;padding:10px 11px;transition:background .14s,border-color .14s}
+.draft:hover{background:#FEFBF7;border-color:#F4E7D8}
+.draft.active{background:linear-gradient(100deg,var(--primary-wash),#FFFCF8);border-color:var(--primary-ring)}
+.draft.active:before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:3px;background:linear-gradient(180deg,var(--primary),var(--primary-2))}
+.draft .body{flex:1;min-width:0}
+.draft-title{font-size:12.6px;font-weight:650;line-height:1.5;color:#241E19;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.draft-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:10.5px;color:#A3937F}
+
+/* ---------- 稿件预览 ---------- */
+.preview-shell{background:linear-gradient(180deg,#FDF8F2,#F8EFE3);border:1px solid #F0E2D2;border-radius:16px;padding:12px}
+.preview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:1px 3px 10px}
+.seg{display:inline-flex;background:#fff;border:1px solid #EFE2D2;border-radius:9px;padding:2px}
+.seg button{border:0;background:transparent;padding:4px 11px;font-size:11.5px;color:#8C7A67;border-radius:7px;font-weight:600}
+.seg button.active{background:#241E19;color:#fff}
+.preview-stage{display:flex;justify-content:center;padding:6px 0 10px}
+.phone{width:min(100%,392px);background:#fff;border-radius:30px;border:7px solid #241E19;box-shadow:0 30px 70px -34px rgba(36,30,25,.6);overflow:hidden}
+.phone-screen{max-height:620px;overflow:auto;padding:0 18px 20px;background:#fff;scrollbar-width:none}
+.phone-screen::-webkit-scrollbar{display:none}
+.phone-bar{display:flex;align-items:center;justify-content:space-between;padding:10px 4px 6px;font-size:10px;color:#A3937F;font-family:var(--mono)}
+.phone-bar b{font-weight:600;color:#6E6155;font-family:var(--font);font-size:10.5px}
+.pv-head{padding:4px 0 0}
+.pv-title{font-size:21px;line-height:1.42;font-weight:750;letter-spacing:-.025em;color:#1F1915;font-family:var(--serif)}
+.pv-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:10.5px;color:#A3937F;margin-top:9px}
+.pv-meta .name{color:#3B6FD0}
+.pv-cover{position:relative;height:150px;border-radius:10px;overflow:hidden;margin:14px 0 16px;background:linear-gradient(135deg,#FFD9B8,#F2A08A 52%,#CDB6EE)}
+.pv-cover:before{content:"";position:absolute;width:150px;height:150px;border-radius:50%;border:15px solid rgba(255,255,255,.34);right:-38px;top:-46px}
+.pv-cover:after{content:"";position:absolute;width:74px;height:74px;border-radius:50%;background:rgba(255,255,255,.22);left:24px;bottom:-26px}
+.pv-cover span{position:absolute;left:15px;bottom:10px;font-family:var(--mono);font-size:30px;font-weight:700;color:rgba(255,255,255,.94);letter-spacing:-.05em;z-index:1}
+.pv-cover.mint{background:linear-gradient(135deg,#CBEFE0,#7DC9AE 55%,#B9DDF5)}
+.pv-cover.lilac{background:linear-gradient(135deg,#EBDDFB,#B79BE8 52%,#F3C9D8)}
+.pv-cover.sky{background:linear-gradient(135deg,#D6E9FB,#8DB9E8 55%,#C9E5DA)}
+.pv-body{font-family:var(--serif);font-size:14px;line-height:1.95;color:#332A24;margin-top:14px}
+.pv-body p{margin:0 0 13px}
+.pv-body h3{font-family:var(--font);font-size:14.5px;font-weight:750;margin:19px 0 7px;letter-spacing:-.01em}
+.pv-body strong{background:linear-gradient(180deg,transparent 62%,#FFE2C9 62%);font-weight:650}
+.pv-quote{border-left:3px solid var(--primary);background:var(--primary-wash);border-radius:0 8px 8px 0;padding:10px 12px;font-size:13px;line-height:1.8;color:#5A4A3F;margin:0 0 13px}
+.pv-list{margin:0 0 13px;padding-left:17px}
+.pv-list li{margin-bottom:5px}
+.pv-foot{margin-top:16px;padding-top:11px;border-top:1px dashed #EADCCB;display:flex;justify-content:space-between;font-size:10.5px;color:#A3937F}
+.pv-spacer{height:8px}
+.xhs-card{width:min(100%,330px);margin:0 auto;background:#fff;border-radius:18px;border:1px solid #F0E2D2;overflow:hidden;box-shadow:0 24px 56px -34px rgba(36,30,25,.5)}
+.xhs-cover{position:relative;aspect-ratio:3/4;padding:16px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(150deg,#FFD3C2,#F58A6B 48%,#B79BE8);overflow:hidden}
+.xhs-cover:before{content:"";position:absolute;width:210px;height:210px;border-radius:50%;border:18px solid rgba(255,255,255,.28);right:-70px;bottom:-60px}
+.xhs-cover:after{content:"";position:absolute;width:92px;height:92px;border-radius:50%;background:rgba(255,255,255,.18);left:-20px;top:26%}
+.xhs-cover h4{position:relative;z-index:1;font-family:var(--serif);font-size:23px;line-height:1.45;letter-spacing:-.02em;color:#fff;text-shadow:0 3px 22px rgba(80,30,10,.28)}
+.xhs-badge{position:relative;z-index:1;display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:700;letter-spacing:.1em;color:rgba(255,255,255,.92);text-transform:uppercase}
+.xhs-badge:before{content:"";width:20px;height:2px;background:rgba(255,255,255,.8);border-radius:2px}
+.xhs-body{padding:12px 14px 8px}
+.xhs-text{font-size:12.5px;line-height:1.8;color:#332A24;white-space:pre-line}
+.xhs-tags{margin-top:8px;font-size:11.5px;color:#3B6FD0;line-height:1.7}
+.xhs-foot{display:flex;gap:14px;padding:9px 14px 12px;font-size:11px;color:#A3937F;border-top:1px solid #F7EFE5;margin-top:8px}
+
+/* ---------- 素材流 ---------- */
+.media-list{display:flex;flex-direction:column;gap:3px;max-height:620px;overflow:auto;padding-right:2px}
+.media-item{display:flex;gap:11px;width:100%;text-align:left;border:1px solid transparent;background:transparent;border-radius:12px;padding:10px 11px;transition:background .14s,border-color .14s}
+.media-item:hover{background:#FFFAF4;border-color:#F4E5D5}
+.media-item.active{background:linear-gradient(100deg,#FFF5EC,#FFFCF8);border-color:#F3D3BF}
+.media-item .body{flex:1;min-width:0}
+.media-title{font-size:12.4px;font-weight:600;line-height:1.55;color:#241E19;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.media-ex{font-size:11px;color:#8C7A67;line-height:1.55;margin-top:2px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.media-meta{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:5px;font-size:10px;color:#A3937F}
+.media-meta b{color:#6E6155;font-weight:650;font-variant-numeric:tabular-nums}
+.media-flag{font-size:9.5px;font-weight:700;color:var(--primary-dark);background:var(--primary-weak);border-radius:4px;padding:1px 5px;letter-spacing:.02em}
+
+/* ---------- 拆解卡 ---------- */
+.dc-block{margin-bottom:14px}
+.dc-label{font-size:10.5px;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:#A3937F;margin-bottom:6px}
+.dc-quote{font-family:var(--serif);font-size:13.5px;line-height:1.8;color:#332A24;background:#FFF8F1;border:1px dashed #F0D6C2;border-radius:10px;padding:10px 12px}
+.dc-steps{display:flex;flex-direction:column;gap:0}
+.dc-step{display:flex;gap:9px;padding:7px 0;border-bottom:1px dashed #F4E7D8;font-size:12px;color:#4A3D33;line-height:1.6}
+.dc-step:last-child{border-bottom:0}
+.dc-step b{flex:0 0 18px;height:18px;border-radius:5px;background:#F6EEE4;color:#8C7A67;font-size:10px;display:grid;place-items:center;font-weight:700}
+.dc-tags{display:flex;gap:6px;flex-wrap:wrap}
+
+/* ---------- 结论卡 ---------- */
+.insight{position:relative;border:1px solid #F0E2D2;border-radius:13px;padding:13px 15px 12px 17px;background:linear-gradient(180deg,#FFFDFA,#fff);margin-bottom:10px}
+.insight:last-child{margin-bottom:0}
+.insight:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:3px;background:#17795E}
+.insight.t-amber:before{background:#B26A00}
+.insight.t-rose:before{background:#C22B4A}
+.insight-f{font-size:12.8px;font-weight:650;line-height:1.6;color:#241E19}
+.insight-b{font-size:11px;color:#8C7A67;margin-top:3px;line-height:1.6}
+.insight-foot{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+
+/* ---------- 交付物 ---------- */
+.deliv{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #F7EFE5}
+.deliv:last-child{border-bottom:0}
+.deliv-ico{width:27px;height:27px;border-radius:8px;background:#F6EEE4;color:#8C7A67;display:grid;place-items:center;font-size:9.5px;font-weight:750;flex:0 0 27px;font-family:var(--mono)}
+.deliv-ico.on{background:#E5F4ED;color:#17795E}
+.deliv-t{font-size:12.3px;font-weight:600;line-height:1.5}
+.deliv-m{font-size:10.5px;color:#A3937F;margin-top:1px}
+.mbar{display:inline-block;width:54px;height:4px;border-radius:2px;background:#F6EEE4;vertical-align:middle;overflow:hidden;margin-right:6px}
+.mbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--primary),var(--primary-2))}
+
+/* ---------- 账号卡 ---------- */
+.acct{display:flex;gap:11px;align-items:flex-start;padding:12px;border:1px solid #F0E2D2;border-radius:12px;background:linear-gradient(180deg,#FFFDFA,#fff)}
+.acct-av{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:#fff;font-size:11.5px;font-weight:750;flex:0 0 34px;letter-spacing:-.02em}
+.acct-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+
+/* ---------- 响应式 / 可达性 ---------- */
+@media(max-width:1500px){.hero{gap:20px;padding:22px 24px}.hero-stat{padding:12px 10px 10px}.hero-stat b{font-size:21px}.hero-stat span{font-size:10px}body.theme-suite .content{padding-left:28px;padding-right:28px}}
+@media(max-width:1200px){.g31{grid-template-columns:1fr}.g12{grid-template-columns:minmax(0,.85fr) minmax(0,1.4fr)}}
+@media(max-width:1100px){
+  .g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g2,.g3,.g21,.g12{grid-template-columns:1fr}
+  .stat-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .topic-grid,.acct-grid{grid-template-columns:1fr}
+  .hero{grid-template-columns:1fr;gap:18px;padding:22px}
+  .media-list{max-height:none}
+}
+@media(max-width:900px){.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-row .kpi:nth-child(2){border-right:0}.kpi-row .kpi:nth-child(-n+2){border-bottom:1px solid var(--line)}}
+@media(max-width:860px){
+  .layout{flex-direction:column}
+  .sidebar{width:100%;flex:0 0 auto;height:auto;position:static;padding:16px 16px 12px;border-right:0;border-bottom:1px solid var(--line)}
+  .brand{padding:0 0 12px;margin-bottom:0}
+  .sidebar nav{display:flex;flex-wrap:wrap;gap:2px}
+  .nav-group{width:100%;padding:12px 0 4px}
+  .nav-item{width:auto;flex:0 0 auto;padding:6px 10px}
+  .nav-item .num,.side-note{display:none}
+  .topbar{padding:16px 20px 14px}
+  .content{padding:20px 20px 56px}
+  .g2,.g4,.g3,.g21,.g12,.g31{grid-template-columns:1fr}
+  .flow{flex-wrap:wrap;overflow:visible}
+  .flow .arrow{display:none}
+  .flow-step{flex:1 1 40%;min-width:0}
+  .hero-stat b{font-size:20px}
+  .stat-row{grid-template-columns:1fr 1fr;gap:10px}
+  .stat-num{font-size:24px}
+  .topic-refs,.topic-meta,.topic-foot{margin-left:0}
+}
+@media(max-width:520px){.stat-row{grid-template-columns:1fr}.hero-stats{grid-template-columns:1fr}.hero-stat{border-right:0;border-bottom:1px solid var(--hero-divide)}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none !important;animation:none !important;scroll-behavior:auto !important}}
+
+</style>
+</head>
+<body>
+<script>
+/* GENERATED from contract.json + demo-seed.json by build.js — DO NOT EDIT BY HAND.
+ * 唯一真源：contract.json（契约）/ demo-seed.json（演示种子）。改动后重新运行 node build.js。 */
+window.COS_CONTRACT = {
+  "schema": "cos.shared-contract/2.1",
+  "version": "2.1.0",
+  "updated_at": "2026-11-14",
+  "scope": "组织级共享契约：GEO-Scope 与 ContentStudio 的唯一机器真源。两个产品只引用，不复述、不复制第二份口径。v2.1 起创作侧流程节点对齐用户现有自媒体运营 SOP 一手基线（见 content_sop）。",
+  "human_docs": [
+    "共享业务对象与枚举契约.md",
+    "创作内核契约.md",
+    "跨产品双向交接协议.md",
+    "ContentStudio/docs/business/真实SOP对照与产品映射.md"
+  ],
+  "counts": {
+    "stages": 8,
+    "gate_checks": 10,
+    "user_gates": 4,
+    "handoff_schemas": 3,
+    "publish_phases": 4,
+    "reflux_steps": 4
+  },
+  "products": {
+    "geo_scope": {
+      "name": "GEO-Scope",
+      "role": "测量 / 诊断系统",
+      "owns": [
+        "Question",
+        "Observation",
+        "CitationSignal",
+        "HandoffDown",
+        "HandoffReflex"
+      ],
+      "does_not_own": [
+        "TopicCard",
+        "ContentTask",
+        "GateVerdict",
+        "PublishedAsset 的生产过程"
+      ],
+      "cadence": "周 / 月复盘，固定窗口重复采样"
+    },
+    "content_studio": {
+      "name": "ContentStudio",
+      "role": "生产 / 执行系统",
+      "owns": [
+        "TopicCard",
+        "ContentTask",
+        "GateVerdict",
+        "PublishedAsset",
+        "HandoffUp"
+      ],
+      "does_not_own": [
+        "AI 平台采集",
+        "可见度评分算法"
+      ],
+      "cadence": "单篇稿件高频操作，四处人工拍板"
+    }
+  },
+  "enums": {
+    "stage_status": [
+      "pending",
+      "ready",
+      "in_progress",
+      "waiting_user",
+      "passed",
+      "failed",
+      "delivered",
+      "rework",
+      "blocked"
+    ],
+    "visibility_state": [
+      "absent",
+      "weak",
+      "cited",
+      "improved",
+      "degraded"
+    ],
+    "verdict": [
+      "PASS",
+      "FAIL"
+    ],
+    "field_status": [
+      "已确认",
+      "待验证",
+      "未配置"
+    ],
+    "source_type": [
+      "人工录入",
+      "半自动采样",
+      "第三方 API"
+    ],
+    "handoff_direction": [
+      "down",
+      "up",
+      "reflex"
+    ],
+    "handoff_status": [
+      "drafted",
+      "exported",
+      "imported",
+      "consumed",
+      "rejected"
+    ],
+    "adoption": [
+      "undecided",
+      "adopted",
+      "rejected"
+    ],
+    "evidence_state": [
+      "complete",
+      "incomplete"
+    ],
+    "intent_tag": [
+      "是什么",
+      "怎么选",
+      "避坑",
+      "对比",
+      "怎么做",
+      "边界与不适用"
+    ],
+    "manual_publish": [
+      "pending_user_action",
+      "confirmed_by_user"
+    ]
+  },
+  "status_labels": {
+    "pending": "未就绪",
+    "ready": "可开始",
+    "in_progress": "进行中",
+    "waiting_user": "等你确认",
+    "passed": "通过",
+    "failed": "未通过",
+    "delivered": "已交付",
+    "rework": "打回重做",
+    "blocked": "能力降级",
+    "absent": "缺席",
+    "weak": "位次靠后",
+    "cited": "已被引用",
+    "improved": "可见度提升",
+    "degraded": "可见度回落",
+    "PASS": "PASS",
+    "FAIL": "FAIL",
+    "complete": "证据完整",
+    "incomplete": "证据不完整",
+    "drafted": "草稿",
+    "exported": "已导出",
+    "imported": "已导入",
+    "consumed": "已消费",
+    "rejected": "已拒绝",
+    "undecided": "未决定",
+    "adopted": "已采纳",
+    "pending_user_action": "待用户手工发布",
+    "confirmed_by_user": "用户已确认发布",
+    "down": "下行 · 观测→创作",
+    "up": "上行 · 创作反哺",
+    "reflex": "回流 · 建议→生产"
+  },
+  "status_tone": {
+    "pending": "neutral",
+    "ready": "primary",
+    "in_progress": "primary",
+    "waiting_user": "amber",
+    "passed": "green",
+    "failed": "rose",
+    "delivered": "green",
+    "rework": "rose",
+    "blocked": "amber",
+    "absent": "rose",
+    "weak": "amber",
+    "cited": "primary",
+    "improved": "green",
+    "degraded": "rose",
+    "PASS": "green",
+    "FAIL": "rose",
+    "已确认": "green",
+    "待验证": "amber",
+    "未配置": "neutral",
+    "complete": "green",
+    "incomplete": "rose",
+    "drafted": "neutral",
+    "exported": "primary",
+    "imported": "primary",
+    "consumed": "green",
+    "rejected": "rose",
+    "undecided": "amber",
+    "adopted": "green",
+    "pending_user_action": "amber",
+    "confirmed_by_user": "green",
+    "down": "primary",
+    "up": "green",
+    "reflex": "amber",
+    "人工录入": "neutral",
+    "半自动采样": "primary",
+    "第三方 API": "primary",
+    "是什么": "neutral",
+    "怎么选": "neutral",
+    "避坑": "amber",
+    "对比": "neutral",
+    "怎么做": "neutral",
+    "边界与不适用": "amber",
+    "已知缺口": "rose",
+    "未验证": "amber",
+    "待确认": "amber",
+    "已知缺口（非待确认）": "rose"
+  },
+  "enum_domains_note": "stage_status（流程进度）、visibility_state（观测结果）、verdict（闸门结论）、field_status（规则可信度）、source_type（观测来源）、adoption（建议采纳）分属不同业务域，不得互相赋值或混用中文标签。Question.stage_status 表示闭环流程进度；Question.visibility_state 表示最近一次观测结论——两者是不同维度，不是同一枚举的重复定义。",
+  "stages": [
+    {
+      "code": "P0",
+      "name": "预检（真实阶段 0）",
+      "owner": "主理人（不代写）",
+      "inputs": "配置区、系列进度、选题库、已发文章索引、能力清单",
+      "outputs": "编号状态、2–3 篇内链候选、能力降级声明",
+      "depends_on": "配置",
+      "user_gate": null,
+      "parallel_group": null,
+      "skill": "wx-article-pipeline §0 / wx-topic-scout 第0步",
+      "sop_ref": "wx-article-pipeline 阶段 0 · 系列进度.md",
+      "artifact": "系列进度.md / 已发文章索引.md"
+    },
+    {
+      "code": "P1",
+      "name": "选题（真实阶段 1）",
+      "owner": "选题策划",
+      "inputs": "用户方向 / 带证据的缺席问题句 / 热点信号",
+      "outputs": "2–4 张选题卡（五维打分 + 借壳 + 常青资产）",
+      "depends_on": "P0",
+      "user_gate": "选题与钩子方向",
+      "parallel_group": null,
+      "skill": "wx-topic-scout / hot-topics / twitter-reader",
+      "sop_ref": "wx-topic-scout 第 0–3 步 · 选题库.md",
+      "artifact": "选题卡 / 选题库 A 队列"
+    },
+    {
+      "code": "P2",
+      "name": "初稿（真实阶段 2）",
+      "owner": "主笔",
+      "inputs": "已拍板的选题卡",
+      "outputs": "固定结构初稿（注 / 导读 / 钩子 / 3–5 章 / 签名块）+ 插图占位",
+      "depends_on": "P1 + 用户拍板",
+      "user_gate": "正文中的行业口径数字逐项确认",
+      "parallel_group": null,
+      "skill": "wx-article-pipeline §2 / wx-content-rules",
+      "sop_ref": "wx-article-pipeline 阶段 2 · wx-content-rules 原则 1–4",
+      "artifact": "<标题>.md"
+    },
+    {
+      "code": "P2b",
+      "name": "去 AI 味闭环（真实阶段 2b）",
+      "owner": "文风编辑",
+      "inputs": "初稿 + 2–3 篇已发声音样本",
+      "outputs": "只改表达、不改事实的改写全文 + 复扫红线结论",
+      "depends_on": "P2",
+      "user_gate": null,
+      "parallel_group": null,
+      "skill": "humanizer-zh",
+      "sop_ref": "wx-article-pipeline 阶段 2b（强制闭环）",
+      "artifact": "改写稿 / 金句条文案同步"
+    },
+    {
+      "code": "P3",
+      "name": "并行：标题摘要 ‖ 插图封面（真实阶段 3 / 4）",
+      "owner": "主笔 ‖ 视觉",
+      "inputs": "改写稿 + 定稿结构",
+      "outputs": "2–3 个标题候选 + 摘要唯一事实源 ‖ figure-N 图组 + 封面",
+      "depends_on": "P2b",
+      "user_gate": "标题定稿（含数字出处）",
+      "parallel_group": "P3",
+      "skill": "wx-content-rules §0 / wx-figures / infographic-creator / wx-cover-gen",
+      "sop_ref": "wx-article-pipeline 阶段 3–4",
+      "artifact": "定稿标题 / 摘要行 / figure-N-*.png / 封面图.png"
+    },
+    {
+      "code": "P4",
+      "name": "排版（真实阶段 5）",
+      "owner": "排版校对",
+      "inputs": "改写稿 + 全部视觉资产",
+      "outputs": "校验 0 ERROR + 0 半角、目录唯一的排版终版 HTML",
+      "depends_on": "P3",
+      "user_gate": null,
+      "parallel_group": null,
+      "skill": "gzh-design（validate_gzh_html.py / wrap_preview.py）",
+      "sop_ref": "wx-article-pipeline 阶段 5",
+      "artifact": "排版终版.html（目录内唯一 HTML）"
+    },
+    {
+      "code": "P5",
+      "name": "交付检查（真实阶段 6）",
+      "owner": "主理人（不代写）",
+      "inputs": "以上全部产物",
+      "outputs": "逐项过完的交付清单 + 内链建议 + 待用户确认数字清单",
+      "depends_on": "P4",
+      "user_gate": null,
+      "parallel_group": null,
+      "skill": "wx-article-pipeline §6 / wx-content-rules 二.C",
+      "sop_ref": "wx-article-pipeline 阶段 6 · 发布SOP D-1 三项人工确认",
+      "artifact": "交付清单（见 content_sop.delivery_checklist）"
+    },
+    {
+      "code": "P6",
+      "name": "交付汇编（发布边界之外）",
+      "owner": "主理人（不代写）",
+      "inputs": "P5 交付清单",
+      "outputs": "md + 图组 + 唯一终版 + 清单，交到用户手上",
+      "depends_on": "P5",
+      "user_gate": null,
+      "parallel_group": null,
+      "skill": "发布边界（独立流程）",
+      "sop_ref": "wx-article-pipeline 发布边界 / 发表后衔接",
+      "artifact": "交付包 → 交给 publish_sop.D-1"
+    }
+  ],
+  "stage_hard_rules": [
+    "P2 → P2b → P4 → P5 严格串行，不得跳阶段；P3 两支（标题摘要 ‖ 插图封面）无数据依赖，可并行",
+    "真实 SOP 的发布闸门不属于创作主干：D-1 闸门是发布日的独立流程，放在 content_sop.publish_sop，P5 只做交付检查",
+    "降级 ≠ 跳过：绘图 / 校验 / 榜单 / 数据拉取不可用时，仍产出规格与人工自检结论并显式标注，不静默省略",
+    "排版 / 成稿阶段发现内容问题（数字、事实、标题）时，只写打回项交回对应阶段，不自己改正文",
+    "主理人不得代写成员产出，更不得代替用户拍板；等待时明确写「等你确认再继续」"
+  ],
+  "user_gates": [
+    {
+      "name": "选题与钩子方向",
+      "stage": "P1",
+      "reason": "涉及账号定位与商业判断；2–4 张选题卡由用户选一",
+      "system_behavior": "停在 waiting_user，未拍板不生成 P2"
+    },
+    {
+      "name": "标题定稿",
+      "stage": "P3",
+      "reason": "直接影响传播；标题里的具体数字必须有出处",
+      "system_behavior": "只给 2–3 个候选与风险说明，定稿权在人"
+    },
+    {
+      "name": "正文行业口径数字",
+      "stage": "P2 / D-1",
+      "reason": "脱敏案例里的人数 / 工时 / 单价等事实责任在用户",
+      "system_behavior": "汇总成清单逐项确认，未确认不得推草稿箱、不得放行"
+    },
+    {
+      "name": "是否发布、发布时段与热点保质期",
+      "stage": "D-1",
+      "reason": "对外动作；热点过期要换档期",
+      "system_behavior": "闸门只给结论；发布由用户手动完成，产品不执行"
+    }
+  ],
+  "gate_checks": [
+    {
+      "id": 1,
+      "name": "禁字扫描",
+      "platform_agnostic": "标题 / 正文 / 图内文字 / 目录名 / 文件名逐处扫，替换口径来自配置区",
+      "sop_ref": "发布SOP §一 第1步"
+    },
+    {
+      "id": 2,
+      "name": "摘要长度",
+      "platform_agnostic": "按配置区上限数中文字符；超限会被平台拒绝",
+      "sop_ref": "wx-content-rules §0 · 发布SOP §一"
+    },
+    {
+      "id": 3,
+      "name": "摘要双源漂移",
+      "platform_agnostic": "md 顶部摘要行是唯一事实源；与脚本残留字段不一致直接报 WARN",
+      "sop_ref": "发布SOP §二 摘要条"
+    },
+    {
+      "id": 4,
+      "name": "标题含数字",
+      "platform_agnostic": "至少一个具体数字；案例文另需损失 / 收益钩子；无恐吓 / 命令式",
+      "sop_ref": "wx-content-rules §0 标题铁律"
+    },
+    {
+      "id": 5,
+      "name": "下篇预告",
+      "platform_agnostic": "全文任意位置（含导读）不得出现预告",
+      "sop_ref": "wx-content-rules §0"
+    },
+    {
+      "id": 6,
+      "name": "插图数与图文一致",
+      "platform_agnostic": "数量在配置上限内；md 图片引用与实际文件一一对应；占位全部替换",
+      "sop_ref": "发布SOP §一 / wx-article-pipeline §6"
+    },
+    {
+      "id": 7,
+      "name": "终版唯一性",
+      "platform_agnostic": "目录内只有一个终版 HTML，且已清掉中间片段与其他主题产物",
+      "sop_ref": "wx-article-pipeline 阶段 5"
+    },
+    {
+      "id": 8,
+      "name": "编号与索引一致",
+      "platform_agnostic": "未发表目录不带序号；发表当天赋号并同步目录 / 索引 / 脚本条目三处",
+      "sop_ref": "系列进度.md 赋号纪律"
+    },
+    {
+      "id": 9,
+      "name": "历史 3-gram 重合率",
+      "platform_agnostic": "超过红线拦截、黄区提示；阈值由配置区提供",
+      "sop_ref": "发布SOP §一 闸门脚本"
+    },
+    {
+      "id": 10,
+      "name": "内链建议与同质化",
+      "platform_agnostic": "按已发索引速查给 2–3 篇候选；只按标题引用不硬编码 URL；不集中挂同一篇、相邻两篇不同构",
+      "sop_ref": "wx-article-pipeline 阶段 2 / 6 · 选题库.md"
+    }
+  ],
+  "gate_read_only_rules": [
+    "不改稿、不改视觉资产、不上传草稿、不碰后台任何设置",
+    "发现问题写「打回项」，不是顺手修",
+    "任何一项不合规即 FAIL，不得放水",
+    "结论固定四段：结论 / 逐项检查表 / FAIL 项与应回退阶段 / 三项人工确认清单"
+  ],
+  "config_groups": [
+    {
+      "group": "account",
+      "fields": "账号身份 / 定位 / 签名块 / 互动引导",
+      "in_package": false
+    },
+    {
+      "group": "paths",
+      "fields": "工作区、文章 / 笔记目录、选题索引、已发索引、声音样本",
+      "in_package": false
+    },
+    {
+      "group": "runtime",
+      "fields": "外部能力路径映射、解释器命令（不含值）",
+      "in_package": false
+    },
+    {
+      "group": "rules",
+      "fields": "标题配方、禁字表、字数配比、发布时段",
+      "in_package": false
+    },
+    {
+      "group": "data",
+      "fields": "回流结论外部落点 insightsFile",
+      "in_package": false
+    },
+    {
+      "group": "credentials",
+      "fields": "环境变量名（仅名字，绝不含值）",
+      "in_package": true
+    }
+  ],
+  "config_lookup_order": [
+    "环境变量指向的外部配置文件",
+    "用户级配置文件",
+    "零配置模式：逐项询问 + 依赖外部能力的项目降级为产出规格与用户手动执行"
+  ],
+  "objects": {
+    "Question": [
+      "question_id",
+      "text",
+      "intent_tag",
+      "owner_platform_hint",
+      "stage_status",
+      "visibility_state",
+      "created_at"
+    ],
+    "Observation": [
+      "observation_id",
+      "question_id",
+      "ai_platform",
+      "observed_at",
+      "raw_answer",
+      "citation_position",
+      "citation_source",
+      "evidence_path",
+      "source_type",
+      "sample_scope",
+      "evidence_date",
+      "evidence_state"
+    ],
+    "CitationSignal": [
+      "signal_id",
+      "observation_id",
+      "paragraph_hit",
+      "claim_fidelity",
+      "sentiment",
+      "source_freshness",
+      "boundary_paragraph",
+      "statistic_count",
+      "quotation_count"
+    ],
+    "TopicCard": [
+      "card_id",
+      "question_id",
+      "platform_pack",
+      "title_hook",
+      "shell_type",
+      "shell_source",
+      "methodology",
+      "five_dim_scores",
+      "evergreen_assets",
+      "data_provenance",
+      "risk_list",
+      "user_decision"
+    ],
+    "ContentTask": [
+      "task_id",
+      "question_id",
+      "card_id",
+      "platform_pack",
+      "current_stage",
+      "stage_status",
+      "artifacts",
+      "rework_reason"
+    ],
+    "GateVerdict": [
+      "verdict",
+      "check_table",
+      "fail_items",
+      "manual_confirmations",
+      "read_only"
+    ],
+    "PublishedAsset": [
+      "asset_id",
+      "question_id",
+      "task_id",
+      "platform_pack",
+      "url",
+      "published_at",
+      "title",
+      "content_features",
+      "paragraph_candidates",
+      "gate_verdict",
+      "manual_publish"
+    ],
+    "RefluxSuggestion": [
+      "suggestion_id",
+      "target_field",
+      "old_value",
+      "new_value",
+      "evidence",
+      "confidence",
+      "adopted_by_user"
+    ],
+    "PlatformPack": [
+      "pack_id",
+      "rules",
+      "copy_blocks",
+      "visual_spec",
+      "delivery_spec",
+      "compliance_items",
+      "field_status"
+    ],
+    "ConfigBundle": [
+      "account",
+      "paths",
+      "runtime",
+      "rules",
+      "data",
+      "credentials"
+    ],
+    "EvidenceLink": [
+      "question_id",
+      "observation_ids",
+      "topic_card_ids",
+      "content_task_ids",
+      "published_asset_ids",
+      "reflux_ids"
+    ]
+  },
+  "platform_packs": {
+    "wechat": {
+      "label": "微信公众号",
+      "field_status": "已确认",
+      "content_form": "长图文，正文 3–5 章，意象化章节标题",
+      "title": "具体数字优先；无恐吓 / 命令式 / 绝对化；与正文一致",
+      "summary": "summaryMaxChars 上限（配置注入），无预告",
+      "visual": "插图命名 figure-N-kebab-name、数量上限、封面安全区、终版内联样式",
+      "compliance": "禁字表、低创作度自查、AI 声明、无利益诱导、不硬编码外链",
+      "delivery": "唯一一份可复制排版终版 HTML + 资产清单 + 内链建议 + 闸门结论",
+      "sop_ref": "wx-content-rules §0 铁律速查 / wx-article-pipeline 阶段 0–6 / 发布SOP",
+      "iron_rules": [
+        {
+          "item": "摘要",
+          "rule": "写在文章 md 顶部一行，是唯一事实源；长度上限由配置区给出（超限会被平台拒绝）"
+        },
+        {
+          "item": "标题",
+          "rule": "必带至少一个具体数字；案例文必带损失 / 收益钩子；无恐吓、无命令式"
+        },
+        {
+          "item": "篇幅",
+          "rule": "按文体分档（方法论 / 观点 / 热点快评 / 资讯汇编），上限由配置区给出"
+        },
+        {
+          "item": "插图",
+          "rule": "数量上限由配置区给出；真实素材卡优先于绘制图"
+        },
+        {
+          "item": "禁字",
+          "rule": "标题 / 正文 / 图内文字 / 目录名 / 文件名均不得出现配置区禁用字"
+        },
+        {
+          "item": "结尾",
+          "rule": "固定签名块 + 固定互动钩子（配置注入），无任何利益诱导"
+        },
+        {
+          "item": "中段关注引导",
+          "rule": "仅案例文在全文约一半处加；热点 / 观点文不加"
+        },
+        {
+          "item": "内链",
+          "rule": "按已发索引引用 2–3 篇相关旧文，交付时列建议清单，发表时手动挂"
+        },
+        {
+          "item": "无下篇预告",
+          "rule": "全文任何位置不写预告（含导读）"
+        }
+      ],
+      "writing_principles": [
+        "口语化 / 第一人称 / 去 AI 味 + 朗读测试",
+        "排版简练单元素",
+        "固定结尾钩子（只引原生互动）",
+        "篇幅按文体分型，不硬凑"
+      ],
+      "structure_by_genre": "结构反模板：按文体选骨架，且相邻两篇不得同构；编号小节只用于海外深度文 / 专题，案例复盘走口语段落流",
+      "publish_slots": "发布时段表由配置区提供；禁止连续两天同一分钟级时段、连续三篇同一文体、热点过期发（口径冲突见 content_sop.sop_conflicts）",
+      "execution_chain": "插图 wx-figures（默认）/ infographic-creator（备选）→ 封面 wx-cover-gen（默认）/ 文字版 v4（降级）→ 排版 gzh-design → 校验 0 ERROR"
+    },
+    "xiaohongshu": {
+      "label": "小红书",
+      "field_status": "待验证",
+      "content_form": "笔记：标题 + 正文 + 话题标签 + 封面 / 图组【待验证】",
+      "title": "【待验证】场景化 / 口语提问式；真实 SOP 要求标题必带品牌词且长度上限由配置区给出",
+      "summary": "【待验证】首屏前 N 字",
+      "visual": "3:4 竖版；封面统一品牌视觉、上半留白、主文案短句 + 短副标；配图顶部序号 + 底部大字看点【规格值待核验】",
+      "compliance": "【待验证】社区规范、导流限制、标记与声明",
+      "delivery": "笔记文案 + 封面 / 图组规格 + 话题 + 闸门结论【部分待验证】",
+      "rule": "所有【待验证】字段不得填默认值；查官方创作者规范并实测后，由用户拍板写入外部配置，才从「未配置」转为「已确认」",
+      "sop_ref": "小红书/README.md · 1-规划调研/小红书AI赛道调研与起号方案_v1.md §8",
+      "archive_rules": [
+        "一篇笔记一个文件夹，命名 NNN-标题（编号即发布顺序），草稿不进来",
+        "文件夹内含成稿 md + 封面/ + 配图/ + 归档/（旧版留档不删）",
+        "文档升级建新文件 _v2 / _v3，旧版移入同级归档/",
+        "互相引用写相对路径，防止挪动后失联",
+        "5-数据台账/ 开始发布后新建，按公众号周复盘三问格式"
+      ],
+      "note_structure": [
+        "是什么",
+        "最喜欢哪几点",
+        "适合谁",
+        "真实边界",
+        "站内互动"
+      ],
+      "publish_redlines": [
+        "不硬导流微信",
+        "不碰卖课话术",
+        "AIGC 主动声明",
+        "不点名批评公司",
+        "不做收益承诺",
+        "图片中禁止二维码 / 微信号 / 公众号名 / 任何站外入口"
+      ],
+      "content_caliber": "好物分享 / 种草短笔记；标题必带品牌词，正文字符数与结构按配置区口径（未核验官方规范前标【待验证】）",
+      "cadence": "养号期先行，首发后隔日更，发布时段由配置区给出；公开物料零站外入口，私域只走站内评论区 / 私信 / 群聊"
+    }
+  },
+  "observation_contract": {
+    "required_four": [
+      "问题句 / 原始回答",
+      "引用位置（位置加权口径，不可退化为布尔「是否提及」）",
+      "引用来源",
+      "留证路径"
+    ],
+    "reproducibility": [
+      "固定窗口重复采样，而非单次截图",
+      "记录 evidence_date 与 sample_scope",
+      "复测沿用原 question_id 新增观测，与基线并排展示，绝不覆盖基线"
+    ],
+    "paragraph_level": "复盘看段落命中率而非文章命中率；记录被引用的是哪一段，及其结构特征（首句是否为判断 / 是否含数字或来源 / 是否写边界与不适用）",
+    "fidelity": "除引用量外跟踪 claim_fidelity（事实保真）、sentiment（并列语境）、source_freshness（信源新鲜度）；引用量上升不等于效果变好",
+    "evidence_incomplete": "缺 raw_answer 即 evidence_state=incomplete，禁止据此生成结论或选题卡"
+  },
+  "handoff_schemas": {
+    "down": {
+      "schema": "cos.handoff.down/1.0",
+      "direction": "down",
+      "from": "GEO-Scope",
+      "to": "ContentStudio",
+      "purpose": "把一条带证据的缺席 / 弱势问题句交成选题依据",
+      "required": [
+        "schema",
+        "handoff_id",
+        "direction",
+        "created_at",
+        "question",
+        "evidence",
+        "gap_statement",
+        "evidence_complete"
+      ],
+      "question_fields": [
+        "question_id",
+        "text",
+        "intent_tag",
+        "owner_platform_hint"
+      ],
+      "evidence_fields": [
+        "observation_id",
+        "ai_platform",
+        "observed_at",
+        "raw_answer",
+        "citation_position",
+        "citation_source",
+        "evidence_path",
+        "evidence_date",
+        "sample_scope",
+        "source_type",
+        "visibility_baseline"
+      ],
+      "guard": "evidence_complete=false 时 ContentStudio 必须拒绝生成选题卡，只提示补全证据"
+    },
+    "up": {
+      "schema": "cos.handoff.up/1.0",
+      "direction": "up",
+      "from": "ContentStudio",
+      "to": "GEO-Scope",
+      "purpose": "内容创作反哺 GEO：登记已发布资产，请求对同一问题句复测，并交出段落级结构特征",
+      "required": [
+        "schema",
+        "handoff_id",
+        "direction",
+        "created_at",
+        "question_id",
+        "published_assets",
+        "retest_request",
+        "data_provenance"
+      ],
+      "asset_fields": [
+        "asset_id",
+        "platform_pack",
+        "url",
+        "published_at",
+        "title",
+        "content_features",
+        "paragraph_candidates",
+        "gate_verdict",
+        "manual_publish"
+      ],
+      "content_features": [
+        "has_definition_lead",
+        "has_boundary_paragraph",
+        "statistic_count",
+        "quotation_count",
+        "citation_count",
+        "faq_block",
+        "evidence_density"
+      ],
+      "retest_request_fields": [
+        "same_question_text",
+        "baseline_observation_id",
+        "suggested_window"
+      ],
+      "guard": "manual_publish 必须为 confirmed_by_user；产品不执行发布，只登记用户已完成的手工动作"
+    },
+    "reflex": {
+      "schema": "cos.handoff.reflex/1.0",
+      "direction": "reflex",
+      "from": "GEO-Scope",
+      "to": "ContentStudio",
+      "purpose": "把复测里被引用段落的结构证据变成下轮创作的可采纳规则建议，闭环回到生产侧",
+      "required": [
+        "schema",
+        "handoff_id",
+        "direction",
+        "created_at",
+        "question_id",
+        "suggestions",
+        "paragraph_hits",
+        "claim_fidelity"
+      ],
+      "suggestion_fields": [
+        "suggestion_id",
+        "target_field",
+        "old_value",
+        "new_value",
+        "evidence",
+        "confidence",
+        "adopted_by_user"
+      ],
+      "guard": "adopted_by_user 默认 undecided，绝不自动采纳；采纳只写外部配置，不回写内核 / 技能正文"
+    }
+  },
+  "handoff_flow": [
+    "GEO-Scope 导出 down → ContentStudio 导入并生成选题卡（question_id 贯穿）",
+    "ContentStudio 走完 P0–P6 + 只读闸门 → 用户手动发布 → 登记 PublishedAsset → 导出 up",
+    "GEO-Scope 导入 up → 进入待复测队列 → 同 question_id 新增复测观测 → 与基线并排对比 → 记录段落命中",
+    "GEO-Scope 导出 reflex → ContentStudio 导入 → 用户逐条决定采纳 / 不采纳 → 采纳只落外部配置",
+    "闭环回到 GEO-Scope 的下一次固定窗口采样，不覆盖任何基线观测"
+  ],
+  "strategic_omissions": [
+    "不自建 AI 平台采集引擎（source_type 可插拔，首版人工录入 / 导入）",
+    "不自动发布、不上传草稿、不改后台设置（沿用现有 SOP 红线）",
+    "回流结论绝不回写技能正文 / 内核定义，只写外部文件",
+    "产品包内零账号口径、零真实运营数据、零凭据值、零本机路径"
+  ],
+  "known_gaps": [
+    {
+      "item": "豆包引用高度偏向抖音 / 头条，双平台不能声称全平台覆盖",
+      "status": "已知缺口",
+      "evidence": "2026-10 单一来源实测，需复测"
+    },
+    {
+      "item": "小红书字数 / 标签 / 封面 / 导流 / 社区规范全部规则",
+      "status": "待验证",
+      "evidence": "未核验官方创作者规范"
+    },
+    {
+      "item": "中文 AI 平台信源偏好",
+      "status": "未验证",
+      "evidence": "需按自有品牌做真机提问复测"
+    },
+    {
+      "item": "国内监测工具采样口径与留证形态",
+      "status": "未验证",
+      "evidence": "厂商自述，需逐家试用核验"
+    },
+    {
+      "item": "量化目标与基线",
+      "status": "待确认",
+      "evidence": "首版定性验收，M2 跑通后由用户填写"
+    },
+    {
+      "item": "周末发布口径三处冲突（发布SOP / 内容规则 §0 / 系列进度禁写清单）",
+      "status": "待确认",
+      "evidence": "基线自身『后日期覆盖前日期』；产品并列展示出处，等用户拍板"
+    },
+    {
+      "item": "小红书 5-数据台账 尚未建立，回流字段口径未定",
+      "status": "已知缺口",
+      "evidence": "小红书/README.md 明确『开始发布后新建』"
+    }
+  ],
+  "evidence_discipline": "本文件中所有百分比与平台占比均为外部资料的演示 / 参考值，不作为产品承诺；原型内全部数字标「演示数据」。引用外部结论须带 URL、confidence 与 Unknown 登记，见 感知层补充调研.md。content_sop 的一手依据为本地 SOP 文件，属结构引用，不引入任何账号私有值。",
+  "content_sop": {
+    "baseline": {
+      "root": "{{root_dir}}",
+      "skill_mirror": "{{skills_install_dir}}",
+      "root_note": "真实根目录与技能安装位置由配置区注入；一手实际路径仅在人读文档《真实SOP对照与产品映射.md》标注来源，不进运行时包（contract.json 会被内联进原型 HTML）",
+      "read_only": true,
+      "read_at": "2026-11-14",
+      "note": "只引用流程结构、检查项名称、文件职责与纪律；不写入账号名 / 真实流量 / 签名块 / 本机路径值 / 凭据。说明文档见 ContentStudio/docs/business/真实SOP对照与产品映射.md",
+      "files": [
+        {
+          "path": "wx公众号/运营/skills/README.md",
+          "role": "技能链清单 · 迁移三步 · 4 账号专属 + 7 通用分工"
+        },
+        {
+          "path": "wx公众号/运营/skills/wx-article-pipeline/SKILL.md",
+          "role": "阶段 0–6 主干 · 发布边界 · 发表后衔接"
+        },
+        {
+          "path": "wx公众号/运营/skills/wx-content-rules/SKILL.md",
+          "role": "§0 铁律速查 · 四条写作原则 · 平台红线 · 结构反模板"
+        },
+        {
+          "path": "wx公众号/运营/skills/wx-topic-scout/SKILL.md",
+          "role": "爆款体质硬检查 · 热点信号 · 五维打分 · 受众面预检"
+        },
+        {
+          "path": "wx公众号/运营/skills/wx-insight-reflux/SKILL.md",
+          "role": "回流四步 · 台账 append-only · 差值法判定"
+        },
+        {
+          "path": "wx公众号/运营/skills/wx-data-daily/SKILL.md",
+          "role": "T+1 拉数 · 周报 · 投流对账"
+        },
+        {
+          "path": "wx公众号/运营/skills/配置区.md",
+          "role": "19 个占位符 · 签名块与钩子模板 · 迁移三步"
+        },
+        {
+          "path": "wx公众号/运营/选题库.md",
+          "role": "A 队列 / B 种子 / C 常青资产 / D 火过公式 / 配比 / 红线"
+        },
+        {
+          "path": "wx公众号/运营/发布SOP.md",
+          "role": "D-1 闸门 / D0 清单 / D0–D2 冷启动 / T+2 归档 / 异常速查"
+        },
+        {
+          "path": "wx公众号/运营/周复盘表.md",
+          "role": "只记事实 · 每周一三问 · 判定线随水位动"
+        },
+        {
+          "path": "wx公众号/运营/已发文章索引.md",
+          "role": "内链资产网 · 赋号依据"
+        },
+        {
+          "path": "wx公众号/运营/系列进度.md",
+          "role": "编号状态 / 禁写清单 / 写作默认值（单一事实源）"
+        },
+        {
+          "path": "wx公众号/获客资料包/运营/分发与持续运营手册.md",
+          "role": "分发渠道与关键词承接"
+        },
+        {
+          "path": "小红书/README.md",
+          "role": "目录归档规范 · 笔记结构 · 视觉规格 · 发布红线 · 台账待建"
+        },
+        {
+          "path": "小红书/1-规划调研/小红书AI赛道调研与起号方案_v1.md",
+          "role": "起号节奏 · §8 发布红线"
+        },
+        {
+          "path": "运营脚本/",
+          "role": "已跑通的自动化能力清单（产品只引用，不内嵌脚本）"
+        }
+      ]
+    },
+    "skill_chain": {
+      "account_specific": [
+        "wx-article-pipeline",
+        "wx-topic-scout",
+        "wx-content-rules",
+        "wx-figures"
+      ],
+      "generic_tools": [
+        "wx-data-daily",
+        "gzh-design",
+        "humanizer-zh",
+        "infographic-creator",
+        "hot-topics",
+        "twitter-reader",
+        "md2wechat"
+      ],
+      "reflux_engine": "wx-insight-reflux（含 回流台账.md）",
+      "runtime_scripts": "publish_draft.py / 运营脚本/*.py 属可插拔执行层，产品不执行、只输出规格与人工动作清单",
+      "binding_rule": "技能名只作为 stages[*].skill 引用出现，不复制技能正文；缺能力走降级而非跳过"
+    },
+    "topic_pool": {
+      "sections": [
+        {
+          "code": "A",
+          "name": "生产队列",
+          "rule": "只认状态含草稿 / 待发 / 储备 / 冻结 / 待写的行；每周一复盘把已发表行移到归档区，队列保持精简"
+        },
+        {
+          "code": "B",
+          "name": "种子库",
+          "rule": "已打分候选，可激活；受众面不过关的题降级到这里"
+        },
+        {
+          "code": "C",
+          "name": "常青资产",
+          "rule": "可反复换壳重写的骨架，新选题尽量挂一个"
+        },
+        {
+          "code": "D",
+          "name": "火过的公式",
+          "rule": "复盘验证过的钩子公式，优先复用，但同一公式不连续用超过 2 篇"
+        },
+        {
+          "code": "E",
+          "name": "退役 / 暂缓",
+          "rule": "已作废的格式与题材，不再碰"
+        },
+        {
+          "code": "F",
+          "name": "垂类 × 资产矩阵",
+          "rule": "每周从这里抽 2 个案例位"
+        }
+      ],
+      "scoring": {
+        "dimensions": [
+          "热度",
+          "相关性",
+          "独特性",
+          "持久性",
+          "受众面"
+        ],
+        "threshold_ref": "config_placeholders.scoring_threshold（值由外部配置注入，产品不写死）",
+        "audience_veto": "受众面极窄一票否决，降种子库",
+        "old_rule": "四维 ≥12 已作废（后日期覆盖）"
+      },
+      "blockbuster_check": "打分前先问：这个行业有没有密集、身份认同强、会下场评论的从业者群体；不过关默认降级种子库",
+      "shell_rule": "方法论文必须借案例或热点的壳；只有方法论没有壳的选题不进生产队列",
+      "pairing_rule": "热点文必须搭载一个方法论金句；方法论文必须借热点或案例的壳",
+      "content_mix": "案例复盘 / 热点快评 / 方法论按配置区配比，方法论文占比永远不超过案例文",
+      "topic_redlines": [
+        "不点名批评具体企业（标题即定性，正文 hedge 救不了）",
+        "负面事件匿名化或只引官方通报，落点转企业怎么自保 / 验收供应商",
+        "敏感叙事双向谨慎，不做道德审判",
+        "案例脱敏 + 公开数据 hedge"
+      ],
+      "roundup_rules": [
+        "本周性：只收本周发生的事，旧闻 / 已写过的主题不收",
+        "受众相关：能落到目标读者的生意 / 钱 / 人效，圈内话题不收"
+      ],
+      "homogenization": "同一公式不连续用超过 2 篇；相邻两篇不同构；主角轮换；热点标保质期，24 小时内定生死"
+    },
+    "publish_sop": {
+      "note": "发布边界：真实 SOP 明确「发布是独立流程，不在创作流水线内自动执行」；产品只给只读闸门与手工动作清单",
+      "phases": [
+        {
+          "code": "D-1",
+          "name": "内容闸门",
+          "timing": "发布前一天 · 10 分钟",
+          "actions": [
+            "跑闸门脚本（唯一必做，检查项见 gate_checks 十项）",
+            "出现 FAIL 一律先修再发，不靠『这次应该没关系』",
+            "三项人工确认逐项过（见 gate_manual_checks）"
+          ],
+          "sop_ref": "发布SOP §一"
+        },
+        {
+          "code": "D0",
+          "name": "发布当天",
+          "timing": "按配置区时段表",
+          "actions": [
+            "摘要以文章 md 顶部那一行为唯一事实源，不再改脚本里的第二份字段",
+            "话题标签、原创声明、按 AI 参与占比决定是否勾选生成声明",
+            "勾选允许推荐（关掉不可重开）",
+            "内链落地核对：把交付清单建议的旧文逐条挂历史文章超链接",
+            "置顶评论预案 + 一条身份自曝回复",
+            "合集标签",
+            "资料包关键词与后台自动回复核对"
+          ],
+          "sop_ref": "发布SOP §二"
+        },
+        {
+          "code": "D0-D2",
+          "name": "发布后 72 小时",
+          "timing": "30 分钟 / D+1 / 48 小时",
+          "actions": [
+            "30 分钟内转朋友圈 + 核心群，并附一句自己的话",
+            "多渠道分发（存量火文优先补分发）",
+            "D+1 冷启动窗口：评论区 1 小时内回复，纠错类回复带行业细节增量",
+            "48 小时内盯推荐流量，异常放量触发即时复盘",
+            "回复所有留言；投流按配置区纪律，自然放量峰值期不加热"
+          ],
+          "sop_ref": "发布SOP §三"
+        },
+        {
+          "code": "T+2",
+          "name": "归档",
+          "timing": "发布后第二天",
+          "actions": [
+            "填周复盘表台账（只记事实）",
+            "更新已发文章索引：从未发表移入已发表",
+            "更新系列进度：最新编号、本篇角度、下一篇禁区",
+            "有数据结论进回流台账（带证据），不直接改规则正文"
+          ],
+          "sop_ref": "发布SOP §四"
+        }
+      ]
+    },
+    "gate_manual_checks": [
+      {
+        "id": 1,
+        "name": "标题",
+        "check": "3 个备选里选的是否不夸大、不藏关键信息、与正文一致；是否与前 2 篇同公式"
+      },
+      {
+        "id": 2,
+        "name": "行业口径数字",
+        "check": "脱敏案例里的人数 / 户数 / 工时 / 单价等逐项经用户确认，未确认不得推草稿箱"
+      },
+      {
+        "id": 3,
+        "name": "热点保质期",
+        "check": "热点还剩几天；过期就换档期，别硬发"
+      }
+    ],
+    "publish_exceptions": [
+      {
+        "code": "45004",
+        "symptom": "摘要超长被拒",
+        "action": "压到配置区上限内（不是旧版 120 字）"
+      },
+      {
+        "code": "40164",
+        "symptom": "IP 不在白名单",
+        "action": "按报错里的出口 IP 去后台添加"
+      },
+      {
+        "code": "47001",
+        "symptom": "草稿更新参数错误",
+        "action": "update 的 articles 传单个对象，不传数组"
+      },
+      {
+        "code": "低创作度标记",
+        "symptom": "AIGC 图过多 / 结构同质 / 纯编译热点",
+        "action": "走内容规则处置 SOP，别删文"
+      },
+      {
+        "code": "被举报下架",
+        "symptom": "点名批评企业",
+        "action": "已下架的不作内链、不重发；后续匿名化"
+      }
+    ],
+    "delivery_checklist": [
+      "禁字扫描（标题 / 正文 / 图文案 / 目录名 / 文件名）",
+      "无下篇预告（含导读）",
+      "开头脱敏注 + 结尾签名块与固定钩子齐全",
+      "内容规则交付自查：朗读测试 / 数字有出处 / 标题三查 / 排版单元素 / 钩子无利益诱导 / 与前篇不同质化",
+      "内链回流：正文已引用 2–3 篇相关旧文，并附建议挂链清单",
+      "案例文中段关注引导（只引原生关注）",
+      "结构反模板 + 逻辑链自查已过",
+      "身份自曝 ≥1 处、金句 ≥1 条可独立转发、观点文情绪弧线完整",
+      "去 AI 味闭环已跑（只改表达不改事实，改后复扫红线）",
+      "图组 + 封面与 md 引用一致，每张图已过视觉 QA",
+      "排版终版是目录唯一 HTML，校验 0 ERROR，标题与文件名一致",
+      "md 文件名 = 定稿标题；选题库状态已更新",
+      "系列进度已登记（编号 / 标题 / 状态 / 图与封面版本）",
+      "已发文章索引已更新（发表赋号后追加）",
+      "案例行业口径数字已经用户逐项确认，未确认不得推草稿箱",
+      "提醒用户按 AI 参与占比决定是否勾选生成声明"
+    ],
+    "reflux_loop": {
+      "sop_ref": "wx-insight-reflux/SKILL.md · 周复盘表.md · wx-data-daily/SKILL.md",
+      "triggers": [
+        "每周一次（周报生成后全量回流）",
+        "即时：推荐渠道单日异常放量 / 单日净增异常 / 负面舆情",
+        "单篇脉冲复盘：发表后第 3 天看 D0→D1→D2 形状"
+      ],
+      "steps": [
+        {
+          "step": 1,
+          "name": "拉数",
+          "detail": "调 wx-data-daily 更新 CSV 并出周报；先补数据卫生（发表记录 / 投流 / 评论滞后先补录），缺输入的复盘不做"
+        },
+        {
+          "step": 2,
+          "name": "归因（只回答三问）",
+          "detail": "量从哪来（分渠道拆）、谁在涨（文章级脉冲与题材标签）、谁在留（分渠道关注转化 / 投流对账 / 取关）"
+        },
+        {
+          "step": 3,
+          "name": "提炼（每条带证据）",
+          "detail": "【推流】【转化】【资产】三类，一条一行写『结论（证据：日期+数字）』；无证据 / 孤例 / 不可迁移的进待验证区"
+        },
+        {
+          "step": 4,
+          "name": "回写",
+          "detail": "二次出现才升级；真实 SOP 回写技能正文并 append 台账，产品映射见 product_mapping_note"
+        }
+      ],
+      "three_separate_places": [
+        "周复盘表：只记事实",
+        "回流台账：带证据的结论，append-only",
+        "规则正文 / 外部配置：二次出现才升级，改动留日期痕迹"
+      ],
+      "ledger_rules": [
+        "append-only，不删历史条目，改判另起一行",
+        "只回写带证据的结论",
+        "回写不改事实性红线（禁字 / 脱敏 / 数字确认），只叠加或细化",
+        "数据与凭证不进技能目录"
+      ],
+      "difference_method": "单篇明细接口只返回最近几篇；窗口外的用当日全账号阅读减去明细窗口内各篇与旧文残余，判定线附近给区间而非单值",
+      "product_mapping_note": "真实 SOP 的『回写 skill 正文』在产品里不照搬：映射为『用户采纳 → 只写外部配置的规则版本 + 留痕』，不改产品内核 / 阶段表 / 闸门定义。与 reflex 交接单的 adopted_by_user=undecided 默认值一致。"
+    },
+    "artifacts": {
+      "files": [
+        {
+          "name": "选题库.md",
+          "job": "A–F 分区与打分队列"
+        },
+        {
+          "name": "已发文章索引.md",
+          "job": "内链资产网与赋号依据"
+        },
+        {
+          "name": "发布SOP.md",
+          "job": "发布当天做什么、按什么顺序"
+        },
+        {
+          "name": "周复盘表.md",
+          "job": "只记事实的台账"
+        },
+        {
+          "name": "系列进度.md",
+          "job": "编号 / 禁写清单 / 写作默认值"
+        },
+        {
+          "name": "回流台账.md",
+          "job": "带证据的结论（append-only）"
+        },
+        {
+          "name": "配置区.md",
+          "job": "占位符取值（唯一可放账号值的地方）"
+        },
+        {
+          "name": "排版终版.html",
+          "job": "目录内唯一可复制终版"
+        }
+      ],
+      "single_source_of_truth": [
+        "系列进度.md 是编号 / 禁写清单 / 写作默认值的单一事实源，别多处各记一份",
+        "摘要只认文章 md 顶部那一行，脚本自动读，条目里不再写第二份 digest",
+        "发表记录只认后台发表接口实拉，不手工插行",
+        "未发表目录不带序号；发表当天赋号并同步目录 / 索引 / 脚本条目三处"
+      ]
+    },
+    "config_placeholders": [
+      {
+        "key": "account_name",
+        "group": "身份与定位",
+        "meaning": "账号名",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "author",
+        "group": "身份与定位",
+        "meaning": "作者笔名",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "author_identity",
+        "group": "身份与定位",
+        "meaning": "作者真实身份（正文身份自曝口径）",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "niche",
+        "group": "身份与定位",
+        "meaning": "账号定位 / 题材领域",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "content_trinity",
+        "group": "身份与定位",
+        "meaning": "拉新 / 信任 / 转化三元组",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "signature_block",
+        "group": "身份与定位",
+        "meaning": "结尾固定签名块",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "hook",
+        "group": "身份与定位",
+        "meaning": "结尾固定互动钩子（禁利益诱导）",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "root_dir",
+        "group": "路径与环境",
+        "meaning": "工作区根目录",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "python",
+        "group": "路径与环境",
+        "meaning": "解释器命令",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "proxy",
+        "group": "路径与环境",
+        "meaning": "网络兜底代理",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "credentials_env",
+        "group": "路径与环境",
+        "meaning": "发布凭证 env 文件路径（值永不进包）",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "evergreen_assets",
+        "group": "内容资产",
+        "meaning": "常青资产清单",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "vendor_pool",
+        "group": "内容资产",
+        "meaning": "行业厂商池",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "media_sources",
+        "group": "内容资产",
+        "meaning": "可引用垂直媒体源",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "banned_words",
+        "group": "内容资产",
+        "meaning": "禁用字与替换口径",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "retired_formats",
+        "group": "内容资产",
+        "meaning": "已退役 / 暂缓格式",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "scoring_threshold",
+        "group": "内容资产",
+        "meaning": "选题五维打分阈值",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "series_colors",
+        "group": "视觉规范",
+        "meaning": "语义色板",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "canvas_bg",
+        "group": "视觉规范",
+        "meaning": "画布底色",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "cover_sign",
+        "group": "视觉规范",
+        "meaning": "封面落款字",
+        "in_product": "仅名字"
+      },
+      {
+        "key": "value_policy",
+        "group": "取值纪律",
+        "meaning": "以上所有键的 value 一律为空，运行时从外部配置注入；零配置时逐项询问并显式降级",
+        "in_product": "禁止带值"
+      }
+    ],
+    "visual_spec": {
+      "semantic_roles": [
+        "主色 = 自动化 / 系统",
+        "琥珀 = 人工履职与拍板",
+        "玫红 = 红线与警示",
+        "墨绿 = 闭环与通过"
+      ],
+      "drawing_chain": "插图默认代码绘图 → 数据图 / 换风格用信息图引擎 → 封面生图 → 生图不可用降级文字版；每条链路都有明确的降级出口",
+      "naming": "figure-N-kebab-name.png；正文写作阶段先留占位，图生成后替换；md 引用与实际文件一一对应",
+      "qa": "逐张视觉 QA（裁字 / 半角 / 图题左对齐 / 金句条与正文一致）；封面只放目录，不在正文引用",
+      "relative_paths": "素材与文档之间一律走相对路径，防止挪动后失联"
+    },
+    "sop_conflicts": [
+      {
+        "id": 1,
+        "topic": "周末发不发",
+        "sources": [
+          "发布SOP §二：周末发资讯汇编 / 压箱种子文",
+          "wx-content-rules §0（后日期升级）：周末一律不发",
+          "系列进度 禁写清单：周末不发深度 / 案例"
+        ],
+        "resolution_rule": "基线自身『后日期覆盖前日期』",
+        "product_status": "待确认",
+        "action": "界面并列展示三处出处，不默认选一个，等用户拍板"
+      },
+      {
+        "id": 2,
+        "topic": "选题打分阈值",
+        "sources": [
+          "skills/README.md：四维 ≥12（旧）",
+          "选题库.md：五维 ≥15 + 受众面一票否决（后）"
+        ],
+        "resolution_rule": "后日期覆盖",
+        "product_status": "已确认",
+        "action": "采用五维，旧值标作废"
+      },
+      {
+        "id": 3,
+        "topic": "摘要上限",
+        "sources": [
+          "发布SOP 旧版 ≤120 字（被平台拒绝）",
+          "wx-content-rules §0：≤40 字（收口）"
+        ],
+        "resolution_rule": "§0 唯一权威",
+        "product_status": "已确认",
+        "action": "采用收口值，旧值标作废"
+      },
+      {
+        "id": 4,
+        "topic": "技能安装位置 / 根目录",
+        "sources": [
+          "基线 README 写 ~/.zcode/skills 生效、旧根路径",
+          "本机实际镜像在 ~/.claude/skills、根在百度同步盘下"
+        ],
+        "resolution_rule": "配置外置",
+        "product_status": "已确认",
+        "action": "路径全部做配置字段，不写死"
+      }
+    ],
+    "private_data_boundary": [
+      "账号名 / 作者 / 签名块 / 互动钩子",
+      "真实阅读、涨粉、判定线、草稿箱 id、后台接口 URL",
+      "本机绝对路径 / 解释器 / 代理 / 凭证值",
+      "真实文章标题与编号",
+      "技能正文全文"
+    ],
+    "product_mapping_note": "流程结构、检查项、纪律完整对齐；账号私有值不进产品；回流『回写 skill 正文』映射为『写外部配置 + 规则版本留痕』；发布闸门是 D-1 独立流程，不在创作主干内。"
+  },
+  "ai_platforms": [
+    {
+      "code": "元宝",
+      "short": "元",
+      "color": "#2F6FD0"
+    },
+    {
+      "code": "豆包",
+      "short": "豆",
+      "color": "#3C8CFF"
+    },
+    {
+      "code": "DeepSeek",
+      "short": "DS",
+      "color": "#4D6BFE"
+    },
+    {
+      "code": "文心",
+      "short": "文",
+      "color": "#2F7BE0"
+    },
+    {
+      "code": "通义",
+      "short": "通",
+      "color": "#615CED"
+    }
+  ],
+  "ai_platforms_note": "只登记「看板上怎样显示平台标识」（简称 + 色块），不代表已确认要监测哪些平台；监测名单本身仍是【待确认】，零配置时逐项询问，产品内不默认勾选。",
+  "palette": {
+    "semantic": {
+      "amber": "#D97706",
+      "amber_weak": "#fdf3e3",
+      "rose": "#E11D48",
+      "rose_weak": "#fdeef1",
+      "green": "#059669",
+      "green_weak": "#e7f6f0",
+      "bg": "#f5f8f9",
+      "surface": "#ffffff",
+      "surface_2": "#eef4f5",
+      "surface_3": "#f9fbfb",
+      "border": "#dce6e8",
+      "border_strong": "#c6d6d9",
+      "text": "#153038",
+      "text_2": "#4c656c",
+      "text_3": "#82989e"
+    },
+    "meaning": {
+      "primary": "自动化内核 / 系统",
+      "amber": "人工履职与拍板",
+      "rose": "红线与警示",
+      "green": "闭环与通过"
+    },
+    "products": {
+      "geo_scope": {
+        "primary": "#0E7490",
+        "primary_dark": "#0B5A70",
+        "primary_weak": "#E4F2F5",
+        "primary_2": "#35A7BF",
+        "primary_wash": "#F3FAFB",
+        "primary_ring": "rgba(14,116,144,.26)"
+      },
+      "content_studio": {
+        "primary": "#E0522D",
+        "primary_dark": "#B23A18",
+        "primary_weak": "#FDEADF",
+        "primary_2": "#F2A03D",
+        "primary_wash": "#FFF6EE",
+        "primary_ring": "rgba(224,82,45,.26)"
+      }
+    },
+    "note": "语义色与布局 token 两产品共享（同一套编辑部工作台视觉体系）；仅主色 primary / primary_2 / primary_weak / primary_wash / primary_ring 按产品区分，以便一眼分辨。这六个值由 prototype-base.js 在运行时注入 CSS 变量，样式表内不得再写死主色。改配色只改本文件，两个原型运行时读取，不逐视图手改。",
+    "tokens_rule": "样式表只写 var(--primary*)，不写具体色值；新增产品只需在 products 里加一组六值，视觉结构无需改动。"
+  }
+};
+window.COS_DEMO = {
+  "note": "两个产品原型共用的演示种子。全部为演示数据，不含真实账号口径、真实流量数字、凭据或本机路径。URL 一律使用 .invalid 保留域，避免误指向真实站点。",
+  "disclaimer": "演示数据 · 非真实观测 · 非产品承诺",
+  "questions": [
+    {
+      "question_id": "Q-0007",
+      "text": "GEO 优化和 SEO 到底有什么区别，小团队该先做哪个？",
+      "intent_tag": "怎么选",
+      "owner_platform_hint": [
+        "wechat",
+        "xiaohongshu"
+      ],
+      "stage_status": "delivered",
+      "visibility_state": "absent",
+      "created_at": "2026-11-03",
+      "note": "主演示链路：缺席 → 双平台选题 → 创作 → 手工发布 → 反哺 → 同句复测"
+    },
+    {
+      "question_id": "Q-0011",
+      "text": "AI 搜索里品牌被引用了，但引用的是错误信息怎么办？",
+      "intent_tag": "避坑",
+      "owner_platform_hint": [
+        "wechat"
+      ],
+      "stage_status": "ready",
+      "visibility_state": "weak",
+      "created_at": "2026-11-05",
+      "note": "用于展示「引用量上升不等于效果变好」与事实保真度检查"
+    },
+    {
+      "question_id": "Q-0015",
+      "text": "公众号长文和小红书笔记，哪种更容易被 AI 回答引用？",
+      "intent_tag": "对比",
+      "owner_platform_hint": [
+        "wechat",
+        "xiaohongshu"
+      ],
+      "stage_status": "delivered",
+      "visibility_state": "improved",
+      "created_at": "2026-10-20",
+      "note": "已跑完一轮闭环的示例，用于展示基线 vs 复测并排与段落命中"
+    }
+  ],
+  "observations": [
+    {
+      "observation_id": "OBS-0012",
+      "question_id": "Q-0007",
+      "ai_platform": "元宝",
+      "observed_at": "2026-11-03 10:00",
+      "raw_answer": "demo：GEO 与 SEO 的差别常被概括为「面向生成式答案」与「面向搜索结果页」； Small team 建议先做内容结构化与信源一致性，再考虑分发矩阵。（演示原文片段）",
+      "citation_position": 0,
+      "citation_source": "行业媒体 A / 百科词条 / 竞品官网",
+      "evidence_path": "evidence/2026-11-03/Q-0007-yuanbao.md（演示占位）",
+      "source_type": "人工录入",
+      "sample_scope": "单平台 × 2 次 · 固定周一上午",
+      "evidence_date": "2026-11-03",
+      "evidence_state": "complete",
+      "baseline": true,
+      "claim_fidelity": "不适用（本品牌未被引用）",
+      "sentiment": "中性",
+      "source_freshness": "近 30 天",
+      "paragraph_hit": "无（缺席）"
+    },
+    {
+      "observation_id": "OBS-0013",
+      "question_id": "Q-0011",
+      "ai_platform": "DeepSeek",
+      "observed_at": "2026-11-05 10:00",
+      "raw_answer": "demo：回答里把某品牌与一条未经证实的说法并列，来源指向论坛讨论串。（演示原文片段）",
+      "citation_position": 3,
+      "citation_source": "论坛讨论 / 行业媒体 B",
+      "evidence_path": "evidence/2026-11-05/Q-0011-deepseek.md（演示占位）",
+      "source_type": "人工录入",
+      "sample_scope": "单平台 × 2 次",
+      "evidence_date": "2026-11-05",
+      "evidence_state": "complete",
+      "baseline": true,
+      "claim_fidelity": "低（并列信息存疑）",
+      "sentiment": "偏负面语境",
+      "source_freshness": "近 90 天",
+      "paragraph_hit": "品牌名所在句"
+    },
+    {
+      "observation_id": "OBS-0015",
+      "question_id": "Q-0015",
+      "ai_platform": "元宝",
+      "observed_at": "2026-10-20 10:00",
+      "raw_answer": "demo：回答主要引用行业媒体与百科，未出现自有公众号 / 小红书内容。（演示原文片段）",
+      "citation_position": 0,
+      "citation_source": "行业媒体 A / 百科词条",
+      "evidence_path": "evidence/2026-10-20/Q-0015-yuanbao.md（演示占位）",
+      "source_type": "人工录入",
+      "sample_scope": "单平台 × 2 次 · 固定周一上午",
+      "evidence_date": "2026-10-20",
+      "evidence_state": "complete",
+      "baseline": true,
+      "claim_fidelity": "不适用（本品牌未被引用）",
+      "sentiment": "中性",
+      "source_freshness": "近 30 天",
+      "paragraph_hit": "无（缺席）"
+    },
+    {
+      "observation_id": "OBS-0016",
+      "question_id": "Q-0015",
+      "ai_platform": "元宝",
+      "observed_at": "2026-11-10 10:00",
+      "raw_answer": "demo：回答里出现「判断 + 数字 + 边界」结构的段落，来源指向公众号长文与一篇小红书笔记。（演示原文片段）",
+      "citation_position": 2,
+      "citation_source": "自有公众号长文 / 自有小红书笔记 / 行业媒体 A",
+      "evidence_path": "evidence/2026-11-10/Q-0015-yuanbao.md（演示占位）",
+      "source_type": "人工录入",
+      "sample_scope": "单平台 × 2 次 · 固定周一上午",
+      "evidence_date": "2026-11-10",
+      "evidence_state": "complete",
+      "baseline": false,
+      "claim_fidelity": "高（与原文一致）",
+      "sentiment": "中性偏正面",
+      "source_freshness": "近 7 天",
+      "paragraph_hit": "第 3 章「什么情况下不适用」边界段"
+    }
+  ],
+  "published_assets": [
+    {
+      "asset_id": "AST-0001",
+      "question_id": "Q-0007",
+      "task_id": "TASK-0007-W",
+      "platform_pack": "wechat",
+      "url": "https://example.invalid/wechat/q-0007",
+      "published_at": "2026-11-08 20:30",
+      "title": "demo：GEO 和 SEO 的 3 个关键差别，小团队先做哪一个",
+      "content_features": {
+        "has_definition_lead": true,
+        "has_boundary_paragraph": true,
+        "statistic_count": 3,
+        "quotation_count": 1,
+        "citation_count": 4,
+        "faq_block": true,
+        "evidence_density": "每段至少 1 处可核来源"
+      },
+      "paragraph_candidates": [
+        "首句直接给判断：小团队应先做信源一致性，而不是先铺平台矩阵。（含数字出处）",
+        "边界段：当内容尚未被检索池收录时，以上做法都不生效。"
+      ],
+      "gate_verdict": "PASS",
+      "manual_publish": "confirmed_by_user"
+    },
+    {
+      "asset_id": "AST-0002",
+      "question_id": "Q-0007",
+      "task_id": "TASK-0007-X",
+      "platform_pack": "xiaohongshu",
+      "url": "https://example.invalid/xhs/q-0007",
+      "published_at": "2026-11-08 21:00",
+      "title": "demo：一句话讲清 GEO 和 SEO 的区别",
+      "content_features": {
+        "has_definition_lead": true,
+        "has_boundary_paragraph": false,
+        "statistic_count": 1,
+        "quotation_count": 0,
+        "citation_count": 1,
+        "faq_block": false,
+        "evidence_density": "首屏含 1 处可核来源"
+      },
+      "paragraph_candidates": [
+        "首屏定义句：GEO 面向生成式答案，SEO 面向结果页。"
+      ],
+      "gate_verdict": "PASS",
+      "manual_publish": "confirmed_by_user",
+      "note": "小红书适配包规则字段全部【待验证】，此资产的结构特征仅作演示对照"
+    }
+  ],
+  "reflex_suggestions": [
+    {
+      "suggestion_id": "SG-001",
+      "target_field": "rules.paragraph_template.lead",
+      "old_value": "铺垫式开场",
+      "new_value": "首句直接给判断，并带数字或来源",
+      "evidence": "OBS-0016 复测：被引用段落为「判断 + 数字」结构，OBS-0015 基线缺席",
+      "confidence": "medium（单次复测，需连续四周趋势）",
+      "adopted_by_user": "undecided"
+    },
+    {
+      "suggestion_id": "SG-002",
+      "target_field": "rules.boundary_paragraph",
+      "old_value": "可选",
+      "new_value": "每篇固定写「什么情况下不适用」边界段",
+      "evidence": "OBS-0016 段落命中：第 3 章边界段被引用",
+      "confidence": "medium（同上）",
+      "adopted_by_user": "undecided"
+    }
+  ],
+  "handoff_ids": {
+    "down": "HD-20261114-0007",
+    "up": "HU-20261114-0007",
+    "reflex": "HR-20261114-0015"
+  },
+  "coverage_note": "元宝、DeepSeek 仅为演示平台名。豆包引用高度偏向抖音 / 头条属已知缺口（2026-10 单一来源实测，需复测），双平台不能声称全平台覆盖。",
+  "rules_note": "小红书全部平台规则【待验证 ❓】；中文 AI 平台信源偏好【未验证 ❓】；量化基线【待确认 ⚠️】。原型不展示真实运营数字。",
+  "content_sop_demo": {
+    "disclaimer": "以下全部为演示数据，非真实账号口径；所有阈值 / 上限以外部配置注入值为准，未注入时显示占位符而非默认值。",
+    "topic_cards": [
+      {
+        "card_id": "CARD-DEMO-01",
+        "shell": "借案例的壳",
+        "hook": "具体数字反差 + 损失钩子（演示）",
+        "five_dim": [
+          4,
+          5,
+          4,
+          4,
+          4
+        ],
+        "evergreen": [
+          "验收三问",
+          "账单五项"
+        ],
+        "audience_check": "过（演示：从业者社群密集）",
+        "risk": [
+          "行业口径数字需用户逐项确认"
+        ],
+        "user_decision": "待拍板"
+      },
+      {
+        "card_id": "CARD-DEMO-02",
+        "shell": "借热点的壳",
+        "hook": "热点大词 + 第一人称判断（演示）",
+        "five_dim": [
+          5,
+          5,
+          3,
+          3,
+          4
+        ],
+        "evergreen": [
+          "操作闸门四件"
+        ],
+        "audience_check": "过（演示）",
+        "risk": [
+          "热点保质期 24 小时内定生死",
+          "必须搭载一个方法论金句"
+        ],
+        "user_decision": "待拍板"
+      },
+      {
+        "card_id": "CARD-DEMO-03",
+        "shell": "方法论（必须借壳）",
+        "hook": "反共识 + 清单（演示）",
+        "five_dim": [
+          3,
+          5,
+          4,
+          5,
+          3
+        ],
+        "evergreen": [
+          "六层架构"
+        ],
+        "audience_check": "降级种子库（演示：受众面偏窄）",
+        "risk": [
+          "只有方法论没有壳，不进生产队列"
+        ],
+        "user_decision": "待拍板"
+      }
+    ],
+    "gate_run": [
+      {
+        "id": 1,
+        "result": "PASS",
+        "note": "演示：标题 / 正文 / 图文案 / 目录名 / 文件名全数扫过"
+      },
+      {
+        "id": 2,
+        "result": "PASS",
+        "note": "演示：摘要长度在配置上限内"
+      },
+      {
+        "id": 3,
+        "result": "WARN",
+        "note": "演示：md 摘要行与脚本残留字段不一致，闸门报 WARN 要求删旧值"
+      },
+      {
+        "id": 4,
+        "result": "PASS",
+        "note": "演示：标题含具体数字且有出处"
+      },
+      {
+        "id": 5,
+        "result": "PASS",
+        "note": "演示：全文无预告"
+      },
+      {
+        "id": 6,
+        "result": "PASS",
+        "note": "演示：图数与 md 引用一致，占位已替换"
+      },
+      {
+        "id": 7,
+        "result": "PASS",
+        "note": "演示：目录内唯一终版 HTML"
+      },
+      {
+        "id": 8,
+        "result": "PASS",
+        "note": "演示：未发表目录不带序号，索引已同步"
+      },
+      {
+        "id": 9,
+        "result": "WARN",
+        "note": "演示：3-gram 重合率落在配置黄区，需人工判断"
+      },
+      {
+        "id": 10,
+        "result": "PASS",
+        "note": "演示：内链按已发索引给 2–3 篇候选，不硬编码 URL"
+      }
+    ],
+    "publish_checklist": [
+      {
+        "item": "摘要唯一事实源（md 顶部行）",
+        "done": true
+      },
+      {
+        "item": "话题标签 / 原创声明 / AI 生成声明",
+        "done": true
+      },
+      {
+        "item": "允许推荐开关",
+        "done": false
+      },
+      {
+        "item": "内链落地核对（2–3 篇旧文手动挂）",
+        "done": false
+      },
+      {
+        "item": "置顶评论预案 + 身份自曝回复",
+        "done": false
+      },
+      {
+        "item": "合集标签",
+        "done": false
+      },
+      {
+        "item": "资料包关键词与后台自动回复",
+        "done": false
+      },
+      {
+        "item": "时段与热点保质期（口径冲突待确认）",
+        "done": false
+      }
+    ],
+    "reflux_ledger": [
+      {
+        "tag": "推流",
+        "conclusion": "演示：判断 + 数字的段落更容易被引用（证据：复测段落命中 1 次，待二次出现）",
+        "state": "待验证区"
+      },
+      {
+        "tag": "转化",
+        "conclusion": "演示：中段原生关注引导比文末钩子有效（证据：单篇对照，N=1）",
+        "state": "待验证区"
+      },
+      {
+        "tag": "资产",
+        "conclusion": "演示：可打印清单型内容适合挂回可承接产品（证据：评论区需求信号 2 条）",
+        "state": "待验证区"
+      }
+    ],
+    "artifact_rows": [
+      {
+        "file": "周复盘表.md",
+        "last": "演示 · 周一复盘",
+        "job": "只记事实"
+      },
+      {
+        "file": "回流台账.md",
+        "last": "演示 · append 3 行",
+        "job": "带证据结论"
+      },
+      {
+        "file": "系列进度.md",
+        "last": "演示 · 发表后赋号",
+        "job": "编号 / 禁写清单 / 默认值"
+      },
+      {
+        "file": "已发文章索引.md",
+        "last": "演示 · 追加 1 行",
+        "job": "内链资产网"
+      }
+    ],
+    "config_preview": [
+      {
+        "key": "account_name",
+        "value": "{{未注入}}"
+      },
+      {
+        "key": "signature_block",
+        "value": "{{未注入}}"
+      },
+      {
+        "key": "banned_words",
+        "value": "{{未注入}}"
+      },
+      {
+        "key": "scoring_threshold",
+        "value": "{{未注入}}"
+      },
+      {
+        "key": "series_colors",
+        "value": "{{未注入}}"
+      }
+    ]
+  },
+  "content_studio_ext": {
+    "note": "ContentStudio v1.4 工作台演示种子。数据源、对标账号、指标、稿件与结论全部为虚构演示数据，不含真实账号、真实流量数字、凭据或本机路径。外网数据源按官方接入方式与限制如实标注（X 按量计费 / Reddit 需审批 / Discord 需 Bot 授权 / Threads 需应用审核 / YouTube 搜索配额 100 次每日 / Bluesky 与 HN 免鉴权 / Substack 走 RSS），均未真实接入。",
+    "source_categories": [
+      "平台内",
+      "第三方情报",
+      "海外社区",
+      "自有资产",
+      "跨产品"
+    ],
+    "data_sources": [
+      {
+        "id": "DS-01",
+        "name": "微信公众号后台",
+        "short": "公",
+        "color": "#07C160",
+        "category": "平台内",
+        "source_type": "官方 API",
+        "cadence": "T+1",
+        "status": "已接入",
+        "today": 8,
+        "use": "阅读 / 分享 / 关注",
+        "note": "图文、用户、菜单三类数据；T+1 出数"
+      },
+      {
+        "id": "DS-02",
+        "name": "微信指数",
+        "short": "微",
+        "color": "#12B886",
+        "category": "平台内",
+        "source_type": "官方 API",
+        "cadence": "实时",
+        "status": "已接入",
+        "today": 12,
+        "use": "关键词热度窗口",
+        "note": "看 7 天与 30 天趋势"
+      },
+      {
+        "id": "DS-03",
+        "name": "搜一搜 / 看一看",
+        "short": "搜",
+        "color": "#16A34A",
+        "category": "平台内",
+        "source_type": "半自动采样",
+        "cadence": "每日",
+        "status": "已接入",
+        "today": 6,
+        "use": "标题与钩子写法",
+        "note": "按关键词采样，非全量"
+      },
+      {
+        "id": "DS-04",
+        "name": "新榜 · 低粉爆文榜",
+        "short": "新",
+        "color": "#E8590C",
+        "category": "第三方情报",
+        "source_type": "官方 API",
+        "cadence": "每日",
+        "status": "已接入",
+        "today": 21,
+        "use": "同赛道爆文与借壳",
+        "note": "榜单 + 账号历史发文"
+      },
+      {
+        "id": "DS-05",
+        "name": "知乎 / 微博热榜",
+        "short": "热",
+        "color": "#F08C00",
+        "category": "第三方情报",
+        "source_type": "半自动采样",
+        "cadence": "实时",
+        "status": "已接入",
+        "today": 18,
+        "use": "跨平台热点脉络",
+        "note": "热点保质期通常 48–72 小时"
+      },
+      {
+        "id": "DS-06",
+        "name": "对标账号库",
+        "short": "对",
+        "color": "#7C5CC4",
+        "category": "第三方情报",
+        "source_type": "官方 API",
+        "cadence": "每日",
+        "status": "已接入",
+        "today": 14,
+        "use": "公式复用与同质化检查",
+        "note": "8 个账号 · 5 种类型"
+      },
+      {
+        "id": "DS-07",
+        "name": "行业站点 / RSS",
+        "short": "RSS",
+        "color": "#B26A00",
+        "category": "第三方情报",
+        "source_type": "RSS 订阅",
+        "cadence": "每日",
+        "status": "已接入",
+        "today": 9,
+        "use": "长尾素材与事实来源",
+        "note": "只取公开摘要，正文需回源"
+      },
+      {
+        "id": "DS-11",
+        "name": "X / Twitter",
+        "short": "X",
+        "color": "#111111",
+        "category": "海外社区",
+        "source_type": "官方 API · 按量计费",
+        "cadence": "每小时",
+        "status": "已接入",
+        "today": 38,
+        "use": "英文一手观点与作者",
+        "note": "近 7 天检索；按读量计费，过滤流需付费档"
+      },
+      {
+        "id": "DS-12",
+        "name": "Reddit",
+        "short": "R",
+        "color": "#FF4500",
+        "category": "海外社区",
+        "source_type": "官方 API · 需审批",
+        "cadence": "每小时",
+        "status": "需审批",
+        "today": 24,
+        "use": "真实提问与反例",
+        "note": "OAuth 100 次/分；自助注册已关闭；列表深度约 1000 条"
+      },
+      {
+        "id": "DS-13",
+        "name": "Discord 社群",
+        "short": "D",
+        "color": "#5865F2",
+        "category": "海外社区",
+        "source_type": "Bot API · 需授权",
+        "cadence": "实时",
+        "status": "已接入",
+        "today": 17,
+        "use": "社群高频问题",
+        "note": "需建 Bot 并入群；读取正文需 Message Content 特权意图"
+      },
+      {
+        "id": "DS-14",
+        "name": "YouTube",
+        "short": "YT",
+        "color": "#FF0033",
+        "category": "海外社区",
+        "source_type": "官方 API · 配额",
+        "cadence": "每日",
+        "status": "已接入",
+        "today": 12,
+        "use": "长视频选题与口播结构",
+        "note": "每天 100 次搜索配额，配额于太平洋时间零点重置"
+      },
+      {
+        "id": "DS-15",
+        "name": "Hacker News",
+        "short": "HN",
+        "color": "#FF6600",
+        "category": "海外社区",
+        "source_type": "公开 API · 免鉴权",
+        "cadence": "每小时",
+        "status": "已接入",
+        "today": 9,
+        "use": "技术侧真实争议",
+        "note": "Algolia 全文检索 + Firebase 实时条目"
+      },
+      {
+        "id": "DS-16",
+        "name": "Product Hunt",
+        "short": "PH",
+        "color": "#DA552F",
+        "category": "海外社区",
+        "source_type": "官方 GraphQL",
+        "cadence": "每日",
+        "status": "待接入",
+        "today": 0,
+        "use": "新产品与新表述",
+        "note": "需 OAuth 应用；当前仅登记未接"
+      },
+      {
+        "id": "DS-17",
+        "name": "Threads",
+        "short": "T",
+        "color": "#000000",
+        "category": "海外社区",
+        "source_type": "官方 API · 需审核",
+        "cadence": "每小时",
+        "status": "需审批",
+        "today": 6,
+        "use": "短观点与讨论串",
+        "note": "关键词检索需 threads_keyword_search 审核；每用户每天 2200 次"
+      },
+      {
+        "id": "DS-18",
+        "name": "Bluesky",
+        "short": "B",
+        "color": "#0085FF",
+        "category": "海外社区",
+        "source_type": "公开协议 · 免鉴权",
+        "cadence": "实时",
+        "status": "已接入",
+        "today": 11,
+        "use": "早期话题信号",
+        "note": "AT Protocol 公开检索；未登录翻页需按时间游标"
+      },
+      {
+        "id": "DS-19",
+        "name": "Substack / Medium",
+        "short": "SS",
+        "color": "#FF6719",
+        "category": "海外社区",
+        "source_type": "RSS 订阅",
+        "cadence": "每日",
+        "status": "已接入",
+        "today": 7,
+        "use": "长文结构与论证",
+        "note": "RSS 约 20 条；无互动数据，需回源核对"
+      },
+      {
+        "id": "DS-20",
+        "name": "Google Trends",
+        "short": "GT",
+        "color": "#4285F4",
+        "category": "海外社区",
+        "source_type": "第三方接口",
+        "cadence": "每日",
+        "status": "已接入",
+        "today": 3,
+        "use": "跨区域热度对比",
+        "note": "无官方 API，经第三方接口取数"
+      },
+      {
+        "id": "DS-08",
+        "name": "自有历史文章库",
+        "short": "库",
+        "color": "#17795E",
+        "category": "自有资产",
+        "source_type": "人工录入",
+        "cadence": "发布后",
+        "status": "已接入",
+        "today": 0,
+        "use": "借壳、内链、声音样本",
+        "note": "已发布资产按 question_id 归档"
+      },
+      {
+        "id": "DS-09",
+        "name": "评论 / 私信 / 社群",
+        "short": "评",
+        "color": "#B08968",
+        "category": "自有资产",
+        "source_type": "人工录入",
+        "cadence": "每周",
+        "status": "已接入",
+        "today": 4,
+        "use": "真实问题句",
+        "note": "只登记问题句，不留用户身份"
+      },
+      {
+        "id": "DS-10",
+        "name": "GEO-Scope down 单",
+        "short": "GEO",
+        "color": "#6E6155",
+        "category": "跨产品",
+        "source_type": "事件驱动",
+        "cadence": "事件驱动",
+        "status": "已接入",
+        "today": 2,
+        "use": "带证据的缺席问题句",
+        "note": "导入时校验证据完整性"
+      }
+    ],
+    "account_types": [
+      {
+        "code": "mid",
+        "label": "垂类中腰部",
+        "why": "同赛道、更新稳定、选题逻辑可复刻"
+      },
+      {
+        "code": "lowfan",
+        "label": "低粉爆文",
+        "why": "小号跑出 10W+，看选题与钩子而非粉丝基数"
+      },
+      {
+        "code": "head",
+        "label": "头部标杆",
+        "why": "看系列化与内容资产结构，不直接照搬流量"
+      },
+      {
+        "code": "cross",
+        "label": "跨平台参考",
+        "why": "同一话题在其它平台的切入角度"
+      },
+      {
+        "code": "borrow",
+        "label": "异类借壳",
+        "why": "跨领域结构可借用，需过受众面预检"
+      }
+    ],
+    "benchmark_accounts": [
+      {
+        "id": "BA-01",
+        "name": "半山编辑部",
+        "handle": "半山",
+        "color": "#B08968",
+        "type": "mid",
+        "platform": "微信公众号",
+        "scale": "3–5 万",
+        "hit": "近 30 天 2 篇 10W+",
+        "focus": "选题节奏与系列化",
+        "status": "监测中"
+      },
+      {
+        "id": "BA-02",
+        "name": "深夜校对室",
+        "handle": "校对",
+        "color": "#7C5CC4",
+        "type": "mid",
+        "platform": "微信公众号",
+        "scale": "1–3 万",
+        "hit": "近 30 天 1 篇 8W+",
+        "focus": "对比型标题与边界段",
+        "status": "监测中"
+      },
+      {
+        "id": "BA-03",
+        "name": "低粉样本库",
+        "handle": "样本",
+        "color": "#E0522D",
+        "type": "lowfan",
+        "platform": "微信公众号",
+        "scale": "5 千–1 万",
+        "hit": "近 30 天 3 篇 10W+",
+        "focus": "首句钩子与转发驱动",
+        "status": "监测中"
+      },
+      {
+        "id": "BA-04",
+        "name": "行业观察台",
+        "handle": "观察",
+        "color": "#2F6FD0",
+        "type": "head",
+        "platform": "微信公众号",
+        "scale": "50 万+",
+        "hit": "周更 5 篇 · 均阅 8W+",
+        "focus": "常青骨架与合集结构",
+        "status": "监测中"
+      },
+      {
+        "id": "BA-05",
+        "name": "短笔记研究所",
+        "handle": "短笔",
+        "color": "#C22B4A",
+        "type": "cross",
+        "platform": "小红书",
+        "scale": "2–4 万",
+        "hit": "近 30 天 4 篇千赞",
+        "focus": "首屏信息密度",
+        "status": "监测中"
+      },
+      {
+        "id": "BA-06",
+        "name": "清单放映室",
+        "handle": "清单",
+        "color": "#B26A00",
+        "type": "borrow",
+        "platform": "微信公众号",
+        "scale": "1–2 万",
+        "hit": "近 30 天 2 篇 5W+",
+        "focus": "可打印清单与收藏动机",
+        "status": "待观察"
+      },
+      {
+        "id": "BA-07",
+        "name": "buildnotes",
+        "handle": "BN",
+        "color": "#111111",
+        "type": "cross",
+        "platform": "X",
+        "scale": "4.2 万关注",
+        "hit": "单条平均 21 万曝光",
+        "focus": "一句话结论 + 数据截图",
+        "status": "监测中"
+      },
+      {
+        "id": "BA-08",
+        "name": "The Content Edge",
+        "handle": "CE",
+        "color": "#FF6719",
+        "type": "borrow",
+        "platform": "Substack",
+        "scale": "1.8 万订阅",
+        "hit": "篇均 320 赞 · 28 评论",
+        "focus": "长文分段与可引用句",
+        "status": "待观察"
+      }
+    ],
+    "topic_digest": {
+      "window": "近 24 小时",
+      "sources": 14,
+      "scanned": 142,
+      "cards": 6,
+      "last": "今天 09:40",
+      "hot": [
+        "AI 引用",
+        "内容效率",
+        "小团队增长"
+      ],
+      "generated_cards": [
+        {
+          "card_id": "CARD-AG-01",
+          "section": "A",
+          "title": "近 7 天 3 个低粉爆文号，钩子都在前 20 字",
+          "angle": "对标爆文拆解 · 数字反差",
+          "refs": [
+            "DS-04",
+            "DS-06",
+            "DS-03"
+          ],
+          "five_dim": [
+            5,
+            5,
+            4,
+            3,
+            4
+          ],
+          "risk": "热点保质期 72 小时",
+          "status": "undecided"
+        },
+        {
+          "card_id": "CARD-AG-02",
+          "section": "B",
+          "title": "把行业报告改写成可收藏清单，值得单开一篇吗",
+          "angle": "长尾素材 · 受众面待预检",
+          "refs": [
+            "DS-07",
+            "DS-05",
+            "DS-08",
+            "DS-09"
+          ],
+          "five_dim": [
+            3,
+            4,
+            4,
+            5,
+            3
+          ],
+          "risk": "受众面偏窄需预检",
+          "status": "undecided"
+        }
+      ]
+    },
+    "topic_cards": [
+      {
+        "card_id": "CARD-01",
+        "section": "A",
+        "title": "为什么小团队做 GEO，先改 3 个段落就够了",
+        "angle": "缺席问题句 · 借壳清单",
+        "refs": [
+          "DS-10",
+          "DS-04",
+          "DS-08"
+        ],
+        "five_dim": [
+          5,
+          4,
+          4,
+          4,
+          3
+        ],
+        "risk": "样本仅 42 篇，结论需标边界",
+        "status": "adopted"
+      },
+      {
+        "card_id": "CARD-02",
+        "section": "A",
+        "title": "AI 回答里被引用的段落，都长什么样",
+        "angle": "爆文结构拆解 · 段落级",
+        "refs": [
+          "DS-04",
+          "DS-06",
+          "DS-15"
+        ],
+        "five_dim": [
+          4,
+          5,
+          4,
+          5,
+          4
+        ],
+        "risk": "已有 3 篇类似角度",
+        "status": "undecided"
+      },
+      {
+        "card_id": "CARD-03",
+        "section": "B",
+        "title": "Reddit 上关于 AI 搜索的 5 个高频抱怨",
+        "angle": "海外社区 · 真实提问",
+        "refs": [
+          "DS-12",
+          "DS-18",
+          "DS-09"
+        ],
+        "five_dim": [
+          4,
+          3,
+          4,
+          4,
+          5
+        ],
+        "risk": "英文语境需转译，勿直接搬运",
+        "status": "undecided"
+      },
+      {
+        "card_id": "CARD-04",
+        "section": "C",
+        "title": "Discord 社群里被反复问的 3 个排版问题",
+        "angle": "社群高频问题 · 工具向",
+        "refs": [
+          "DS-13",
+          "DS-09"
+        ],
+        "five_dim": [
+          3,
+          4,
+          5,
+          4,
+          4
+        ],
+        "risk": "样本偏工具用户，受众面待预检",
+        "status": "undecided"
+      },
+      {
+        "card_id": "CARD-05",
+        "section": "D",
+        "title": "一份可打印的 GEO 自检清单",
+        "angle": "清单型 · 收藏驱动",
+        "refs": [
+          "DS-16",
+          "DS-07",
+          "DS-08"
+        ],
+        "five_dim": [
+          3,
+          5,
+          4,
+          5,
+          3
+        ],
+        "risk": "收藏高、转发弱，需配一条短笔记",
+        "status": "adopted"
+      },
+      {
+        "card_id": "CARD-06",
+        "section": "E",
+        "title": "YouTube 长视频拆成 6 条图文笔记",
+        "angle": "跨平台改编 · 结构迁移",
+        "refs": [
+          "DS-14",
+          "DS-05"
+        ],
+        "five_dim": [
+          4,
+          3,
+          3,
+          4,
+          3
+        ],
+        "risk": "平台包差异待验证",
+        "status": "undecided"
+      }
+    ],
+    "external_items": [
+      {
+        "id": "EXT-01",
+        "source": "DS-11",
+        "author": "@buildnotes",
+        "title": "The best content strategy in 2026 is answering one question completely.",
+        "excerpt": "AI search rewards pages that answer a single question end to end, not pages that cover a topic.",
+        "metrics": {
+          "likes": 3200,
+          "comments": 184,
+          "reposts": 412,
+          "views": 128000
+        },
+        "time": "今天 08:42",
+        "hot": true,
+        "saved": true,
+        "tags": [
+          "GEO",
+          "内容策略"
+        ]
+      },
+      {
+        "id": "EXT-02",
+        "source": "DS-12",
+        "author": "r/GEO_Optimization",
+        "title": "We tracked 120 AI citations. 71% came from pages with a direct answer in the first 2 paragraphs.",
+        "excerpt": "Sample is small, but the pattern held across three answer engines and two languages.",
+        "metrics": {
+          "likes": 842,
+          "comments": 217,
+          "reposts": 0,
+          "views": 0
+        },
+        "time": "今天 07:15",
+        "hot": true,
+        "saved": true,
+        "tags": [
+          "研究",
+          "可引用段落"
+        ]
+      },
+      {
+        "id": "EXT-03",
+        "source": "DS-13",
+        "author": "#选题讨论 · AI 内容社区",
+        "title": "有人试过把一篇长文拆成 6 条小红书笔记吗？数据怎么样",
+        "excerpt": "我们拆了 4 篇，前两条数据最好，后面明显衰减，怀疑是同一批人重复看到。",
+        "metrics": {
+          "likes": 128,
+          "comments": 46,
+          "reposts": 0,
+          "views": 0
+        },
+        "time": "今天 06:58",
+        "hot": false,
+        "saved": false,
+        "tags": [
+          "小红书",
+          "拆条"
+        ]
+      },
+      {
+        "id": "EXT-04",
+        "source": "DS-14",
+        "author": "Content Lab",
+        "title": "How we plan 30 days of content in one afternoon",
+        "excerpt": "A repeatable planning loop: one research block, one writing block, one review block.",
+        "metrics": {
+          "likes": 4100,
+          "comments": 236,
+          "reposts": 0,
+          "views": 86000
+        },
+        "time": "昨天 22:10",
+        "hot": false,
+        "saved": false,
+        "tags": [
+          "排期",
+          "工作流"
+        ]
+      },
+      {
+        "id": "EXT-05",
+        "source": "DS-15",
+        "author": "Show HN",
+        "title": "Show HN: A tiny tool that tracks which pages AI assistants cite",
+        "excerpt": "Open-source, runs locally, stores only the cited URL and the question it answered.",
+        "metrics": {
+          "likes": 412,
+          "comments": 158,
+          "reposts": 0,
+          "views": 0
+        },
+        "time": "昨天 20:36",
+        "hot": false,
+        "saved": false,
+        "tags": [
+          "工具",
+          "引用追踪"
+        ]
+      },
+      {
+        "id": "EXT-06",
+        "source": "DS-16",
+        "author": "Product Hunt",
+        "title": "CiteScope – See exactly which pages AI quotes",
+        "excerpt": "Daily citation reports for the questions your buyers actually ask.",
+        "metrics": {
+          "likes": 286,
+          "comments": 42,
+          "reposts": 0,
+          "views": 0
+        },
+        "time": "昨天 18:02",
+        "hot": false,
+        "saved": false,
+        "tags": [
+          "产品",
+          "GEO"
+        ]
+      },
+      {
+        "id": "EXT-07",
+        "source": "DS-17",
+        "author": "@notionofwriting",
+        "title": "Nobody talks about the second draft problem.",
+        "excerpt": "First drafts get all the attention. The second draft is where the argument actually appears.",
+        "metrics": {
+          "likes": 1200,
+          "comments": 64,
+          "reposts": 88,
+          "views": 0
+        },
+        "time": "昨天 15:40",
+        "hot": false,
+        "saved": false,
+        "tags": [
+          "写作",
+          "改稿"
+        ]
+      },
+      {
+        "id": "EXT-08",
+        "source": "DS-18",
+        "author": "@searchnotes.bsky.social",
+        "title": "Search is turning into an answer box. Publishers need paragraph-level SEO.",
+        "excerpt": "If a paragraph cannot stand alone, it will not be quoted. Structure is now distribution.",
+        "metrics": {
+          "likes": 480,
+          "comments": 37,
+          "reposts": 96,
+          "views": 0
+        },
+        "time": "昨天 13:22",
+        "hot": false,
+        "saved": false,
+        "tags": [
+          "搜索",
+          "结构"
+        ]
+      },
+      {
+        "id": "EXT-09",
+        "source": "DS-19",
+        "author": "The Content Edge",
+        "title": "The paragraph is the new landing page",
+        "excerpt": "A 600-word essay on why the unit of competition moved from page to paragraph.",
+        "metrics": {
+          "likes": 320,
+          "comments": 28,
+          "reposts": 0,
+          "views": 0
+        },
+        "time": "11-13",
+        "hot": false,
+        "saved": true,
+        "tags": [
+          "长文",
+          "论点"
+        ]
+      },
+      {
+        "id": "EXT-10",
+        "source": "DS-04",
+        "author": "新榜 · 低粉爆文榜",
+        "title": "3 个 5 千粉账号跑出 10W+，标题都用了数字反差",
+        "excerpt": "「3 个方法」不稀奇，「第 2 个方法让我删了 8000 字」才有人点。",
+        "metrics": {
+          "likes": 100000,
+          "comments": 0,
+          "reposts": 0,
+          "views": 0
+        },
+        "time": "11-13",
+        "hot": true,
+        "saved": true,
+        "tags": [
+          "标题",
+          "爆文"
+        ]
+      }
+    ],
+    "deconstruct": {
+      "item_id": "EXT-02",
+      "hook": "We tracked 120 AI citations. 71% came from pages with a direct answer in the first 2 paragraphs.",
+      "structure": [
+        "用可核对的研究数字开场，先给可信度",
+        "第二段直接给结论，不铺垫背景",
+        "用反例说明哪类写法不会被引用",
+        "结尾给一份能照着改的清单，驱动收藏"
+      ],
+      "evidence": [
+        "样本 120 条引用 · 90 天窗口",
+        "71% 对照 29%，差异可复核"
+      ],
+      "borrow": [
+        "数字反差开场",
+        "结论前置",
+        "清单收尾"
+      ],
+      "risk": "英文社区样本，中文语境需重新验证，不可直接引用比例"
+    },
+    "drafts": [
+      {
+        "id": "DR-01",
+        "title": "GEO 和 SEO 的 3 个关键差别，小团队先做哪一个",
+        "platform": "wechat",
+        "state": "已通过闸门",
+        "words": 2480,
+        "updated": "今天 10:12",
+        "reads": "2,860",
+        "cover": "sunset",
+        "mark": "GEO",
+        "cover_line": "答案被引用，链接才有意义",
+        "tags": [
+          "GEO",
+          "SEO",
+          "小团队"
+        ],
+        "body": [
+          {
+            "t": "p",
+            "x": "先说结论：GEO 不是 SEO 的替代品。它更像「让 AI 在回答时愿意引用你」的一层独立工作。"
+          },
+          {
+            "t": "p",
+            "x": "我们把过去三个月的 42 篇内容拉平看，发现被 AI 引用的段落有一个共同点——它们都能单独成段回答问题。"
+          },
+          {
+            "t": "h",
+            "x": "一、入口不同：搜索给链接，AI 给答案"
+          },
+          {
+            "t": "p",
+            "x": "SEO 争的是排名位，用户还要点进来；GEO 争的是被引用，用户可能永远不进来。这意味着你的段落必须自洽，不能依赖上下文。"
+          },
+          {
+            "t": "q",
+            "x": "能被单独摘出来的一段话，才有被引用的可能。"
+          },
+          {
+            "t": "h",
+            "x": "二、结构不同：关键词密度换成问题覆盖"
+          },
+          {
+            "t": "p",
+            "x": "关键词堆叠在 AI 回答里几乎无效。有效的是把同一个问题拆成几种问法，并在文中给出各自的答案。"
+          },
+          {
+            "t": "ul",
+            "items": [
+              "一个明确判断句",
+              "两到三条可核对的依据",
+              "一句适用边界"
+            ]
+          },
+          {
+            "t": "h",
+            "x": "三、衡量不同：排名换成引用"
+          },
+          {
+            "t": "p",
+            "x": "排名可以每天看，引用要按周看。小团队先做哪一个？如果已有稳定搜索流量，先补 GEO；如果从零开始，先把一个问题的答案写透。"
+          },
+          {
+            "t": "p",
+            "x": "最后提醒：GEO 的样本还很小，别把单次引用当成规律。"
+          }
+        ]
+      },
+      {
+        "id": "DR-02",
+        "title": "被 AI 引用了，但引用错了怎么办",
+        "platform": "wechat",
+        "state": "待审",
+        "words": 1920,
+        "updated": "今天 09:36",
+        "reads": "1,940",
+        "cover": "mint",
+        "mark": "AI",
+        "cover_line": "引用错了，先改结构",
+        "tags": [
+          "GEO",
+          "纠错"
+        ],
+        "body": [
+          {
+            "t": "p",
+            "x": "先分清两种错：一种是把你的观点安到别人头上，一种是把过时数据当成现在的结论。"
+          },
+          {
+            "t": "p",
+            "x": "第一种只能靠改结构解决：每个判断后面紧跟依据，别让 AI 有机会拼接。"
+          },
+          {
+            "t": "h",
+            "x": "我们踩过的 3 个坑"
+          },
+          {
+            "t": "ul",
+            "items": [
+              "依据和数据分处两段，被拆开引用",
+              "用「业内普遍认为」代替来源",
+              "更新了正文，却没改摘要"
+            ]
+          },
+          {
+            "t": "q",
+            "x": "引用错了不是流量问题，是信任问题。"
+          },
+          {
+            "t": "p",
+            "x": "处理顺序：先截图存证，再改原文，最后在同一问题下复测。"
+          }
+        ]
+      },
+      {
+        "id": "DR-03",
+        "title": "低粉账号跑出 10W+，标题里都有什么",
+        "platform": "xiaohongshu",
+        "state": "已发布",
+        "words": 620,
+        "updated": "11-12 20:30",
+        "reads": "1.2 万",
+        "cover": "sunset",
+        "mark": "标题",
+        "cover_line": "5 千粉也能跑出 10W+",
+        "tags": [
+          "内容运营",
+          "公众号",
+          "标题写法",
+          "自媒体"
+        ],
+        "xhs_text": "低粉账号跑出 10W+，标题里都有什么？\n\n我拆了 12 个 5 千粉以下的账号，发现三个共同点：\n1. 前 12 个字就给反差\n2. 数字必须具体到个位\n3. 留一个「我也是」的代入句\n\n最反直觉的是：他们几乎不用问句。",
+        "xhs_foot": [
+          "1.2 万",
+          "326",
+          "4821"
+        ]
+      },
+      {
+        "id": "DR-04",
+        "title": "每周复盘三问：把数据变成下一轮的选题",
+        "platform": "wechat",
+        "state": "草稿",
+        "words": 860,
+        "updated": "11-12 16:05",
+        "reads": "—",
+        "cover": "lilac",
+        "mark": "复盘",
+        "cover_line": "三个问题，换一轮选题",
+        "tags": [
+          "复盘",
+          "方法"
+        ],
+        "body": [
+          {
+            "t": "p",
+            "x": "复盘不是看数字，是回答三个问题。"
+          },
+          {
+            "t": "h",
+            "x": "第一问：哪一段被引用了"
+          },
+          {
+            "t": "p",
+            "x": "不是哪一篇，是哪一段。把被引用次数最高的三段抄出来，看它们的共同结构。"
+          },
+          {
+            "t": "h",
+            "x": "第二问：哪一段没人看"
+          },
+          {
+            "t": "p",
+            "x": "跳出率高不等于写得差，也可能是不该放在这一篇里。"
+          },
+          {
+            "t": "h",
+            "x": "第三问：下一轮只改一件事"
+          },
+          {
+            "t": "p",
+            "x": "一次只改一个变量，否则数据回来了也说不清是什么起了作用。"
+          }
+        ]
+      }
+    ],
+    "deliverables": [
+      {
+        "name": "正文 HTML",
+        "type": "HTML",
+        "meta": "86 KB · 0 ERROR",
+        "state": "已生成"
+      },
+      {
+        "name": "封面 3 版",
+        "type": "PNG",
+        "meta": "1200×510 · 主/备/竖版",
+        "state": "已生成"
+      },
+      {
+        "name": "标题候选 3 条",
+        "type": "TXT",
+        "meta": "18–24 字 · 含数字与边界",
+        "state": "已生成"
+      },
+      {
+        "name": "摘要 2 版",
+        "type": "TXT",
+        "meta": "120 字 / 60 字",
+        "state": "已生成"
+      },
+      {
+        "name": "交付清单",
+        "type": "MD",
+        "meta": "12 项 · 待人工确认",
+        "state": "待确认"
+      }
+    ],
+    "wechat_metrics": {
+      "period": "近 7 天 · 8 篇 · T+1",
+      "summary": [
+        {
+          "label": "图文阅读次数",
+          "value": "12,840",
+          "foot": "较上期 +11.6%"
+        },
+        {
+          "label": "分享率",
+          "value": "6.8%",
+          "foot": "较上期 +1.2pt"
+        },
+        {
+          "label": "净增关注",
+          "value": "+326",
+          "foot": "新增 412 · 取关 86"
+        },
+        {
+          "label": "在看率",
+          "value": "2.4%",
+          "foot": "较上期 -0.3pt"
+        }
+      ],
+      "ratios": [
+        [
+          "会话打开率",
+          "18.4%"
+        ],
+        [
+          "点赞率",
+          "3.1%"
+        ],
+        [
+          "收藏率",
+          "4.2%"
+        ],
+        [
+          "互动率",
+          "9.7%"
+        ],
+        [
+          "净增率",
+          "2.6%"
+        ],
+        [
+          "取关率",
+          "0.7%"
+        ]
+      ],
+      "articles": [
+        {
+          "title": "GEO 和 SEO 的 3 个关键差别，小团队先做哪一个",
+          "date": "11-08",
+          "read": "2,860",
+          "share": "246",
+          "wow": "71",
+          "fav": "138",
+          "comment": "32",
+          "follow": "+84",
+          "share_rate": "8.6%"
+        },
+        {
+          "title": "被 AI 引用了，但引用错了怎么办",
+          "date": "11-07",
+          "read": "1,940",
+          "share": "128",
+          "wow": "46",
+          "fav": "92",
+          "comment": "25",
+          "follow": "+51",
+          "share_rate": "6.6%"
+        },
+        {
+          "title": "长文和短笔记，哪种更容易被 AI 回答引用",
+          "date": "11-06",
+          "read": "1,720",
+          "share": "104",
+          "wow": "39",
+          "fav": "86",
+          "comment": "18",
+          "follow": "+43",
+          "share_rate": "6.0%"
+        },
+        {
+          "title": "每周复盘三问：把数据变成下一轮的选题",
+          "date": "11-05",
+          "read": "1,560",
+          "share": "96",
+          "wow": "41",
+          "fav": "74",
+          "comment": "21",
+          "follow": "+38",
+          "share_rate": "6.2%"
+        },
+        {
+          "title": "低粉账号跑出 10W+，标题里都有什么",
+          "date": "11-04",
+          "read": "1,480",
+          "share": "132",
+          "wow": "34",
+          "fav": "61",
+          "comment": "14",
+          "follow": "+36",
+          "share_rate": "8.9%"
+        },
+        {
+          "title": "首句给判断：一个被验证过的开头公式",
+          "date": "11-03",
+          "read": "1,310",
+          "share": "88",
+          "wow": "33",
+          "fav": "58",
+          "comment": "12",
+          "follow": "+29",
+          "share_rate": "6.7%"
+        },
+        {
+          "title": "什么情况下不该做内容矩阵",
+          "date": "11-02",
+          "read": "1,120",
+          "share": "61",
+          "wow": "27",
+          "fav": "49",
+          "comment": "9",
+          "follow": "+24",
+          "share_rate": "5.4%"
+        },
+        {
+          "title": "一份可打印的内容交付清单",
+          "date": "11-01",
+          "read": "850",
+          "share": "42",
+          "wow": "18",
+          "fav": "66",
+          "comment": "7",
+          "follow": "+21",
+          "share_rate": "4.9%"
+        }
+      ],
+      "channels": [
+        {
+          "name": "公众号会话",
+          "pct": 42
+        },
+        {
+          "name": "朋友圈",
+          "pct": 24
+        },
+        {
+          "name": "好友转发",
+          "pct": 16
+        },
+        {
+          "name": "搜一搜",
+          "pct": 9
+        },
+        {
+          "name": "看一看",
+          "pct": 6
+        },
+        {
+          "name": "其他",
+          "pct": 3
+        }
+      ]
+    },
+    "ops_insights": {
+      "last_run": "今天 09:20",
+      "insights": [
+        {
+          "id": "INS-01",
+          "finding": "带数字与边界段的结构，分享率 8.6% 高于均值 6.8%",
+          "basis": "8 篇中 3 篇 · 单篇对照",
+          "target": "创作",
+          "target_action": "标题候选增加数字与边界句",
+          "status": "undecided",
+          "confidence": "medium"
+        },
+        {
+          "id": "INS-02",
+          "finding": "对比型选题的收藏率高于清单型",
+          "basis": "A 区 2 篇 vs D 区 2 篇",
+          "target": "选题",
+          "target_action": "下轮选题优先对比型角度",
+          "status": "undecided",
+          "confidence": "medium"
+        },
+        {
+          "id": "INS-03",
+          "finding": "会话打开率 18.4%，朋友圈来源占 24%",
+          "basis": "阅读来源分布 · 近 7 天",
+          "target": "创作",
+          "target_action": "首屏摘要前置判断句",
+          "status": "adopted",
+          "confidence": "high"
+        },
+        {
+          "id": "INS-04",
+          "finding": "发布后 72 小时内新增关注占 68%",
+          "basis": "用户分析 · 新增 412",
+          "target": "选题",
+          "target_action": "热点类选题按 72 小时排保质期",
+          "status": "undecided",
+          "confidence": "medium"
+        }
+      ],
+      "new_on_run": [
+        {
+          "id": "INS-05",
+          "finding": "对标账号高互动标题长度集中在 18–24 字",
+          "basis": "对标账号 8 个 · 近 30 天 14 篇",
+          "target": "创作",
+          "target_action": "标题候选控制在 24 字内",
+          "status": "undecided",
+          "confidence": "medium"
+        }
+      ]
+    }
+  }
+};
+
+</script>
+<script>
+/* ContentOS-Shared/prototype-base.js
+ * 两个产品原型共用的运行框架与工具函数。唯一真源在此：
+ * 状态标签 / 徽标配色 / 交接单校验 / 主色 / 导出导入 / 导航调度，产品 HTML 一律不再另写一份。
+ * 视觉基线见 prototype-base.css；顶栏只呈现真实上下文，不输出原型说明类文案。 */
+(function () {
+  'use strict';
+  var C = window.COS_CONTRACT;
+  var DEMO = window.COS_DEMO;
+
+  if (!C || !DEMO) {
+    document.addEventListener('DOMContentLoaded', function () {
+      document.body.innerHTML = '<div class="contract-missing">共享契约或演示种子未加载。<br><br>'
+        + '请确认 <b>ContentOS-Shared/contract.js</b> 与本 HTML 保持目录同级关系（三个目录都在 D:\\AI 下），然后重新打开。<br>'
+        + '原型<b>不会</b>用内置默认值兜底，避免两个产品口径漂移。</div>';
+    });
+    return;
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+    });
+  }
+  function label(v) { return C.status_labels[v] != null ? C.status_labels[v] : String(v); }
+  function tone(v) { return C.status_tone[v] || 'neutral'; }
+  function badge(v, t) { return '<span class="badge b-' + (t || tone(v)) + '">' + esc(label(v)) + '</span>'; }
+  function demoChip() { return '<span class="badge b-demo">演示数据</span>'; }
+
+  function applyPalette(key) {
+    var p = C.palette.products[key];
+    if (!p) return;
+    var r = document.documentElement.style;
+    var map = {
+      '--primary': 'primary', '--primary-dark': 'primary_dark', '--primary-weak': 'primary_weak',
+      '--primary-2': 'primary_2', '--primary-wash': 'primary_wash', '--primary-ring': 'primary_ring'
+    };
+    Object.keys(map).forEach(function (cssVar) {
+      if (p[map[cssVar]]) r.setProperty(cssVar, p[map[cssVar]]);
+    });
+  }
+
+  /* AI 平台标识：色块与简称只在 contract.json → ai_platforms 登记一处 */
+  function aiPlatform(name) {
+    var list = C.ai_platforms || [];
+    for (var i = 0; i < list.length; i++) if (list[i].code === name) return list[i];
+    return { code: name, short: String(name || '?').slice(0, 2), color: '#8C7A67' };
+  }
+  function aiTile(name, cls) {
+    var p = aiPlatform(name);
+    return '<span class="src-tile ' + (cls || '') + '" style="--c:' + esc(p.color) + '">' + esc(p.short) + '</span>';
+  }
+  function aiInline(name) { return '<span class="src-inline">' + aiTile(name) + esc(name) + '</span>'; }
+
+  var toastTimer = null;
+  function toast(msg, type) {
+    var old = document.querySelector('.toast');
+    if (old) old.remove();
+    var el = document.createElement('div');
+    el.className = 'toast' + (type ? ' ' + type : '');
+    el.textContent = msg;
+    document.body.appendChild(el);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.remove(); }, 3800);
+  }
+
+  function downloadJSON(filename, obj) {
+    var blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function validateHandoff(obj, dir) {
+    var s = C.handoff_schemas[dir];
+    if (!s) return { ok: false, missing: ['未知交接方向: ' + dir] };
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, missing: ['文件不是 JSON 对象'] };
+    if (obj.schema !== s.schema) {
+      return { ok: false, missing: ['schema 应为 ' + s.schema + '，实际为 ' + (obj.schema || '缺失') ] };
+    }
+    var missing = (s.required || []).filter(function (k) { return obj[k] == null || obj[k] === ''; });
+    return { ok: missing.length === 0, missing: missing };
+  }
+
+  function readHandoff(file, dir, cb) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      var obj;
+      try { obj = JSON.parse(String(fr.result)); }
+      catch (e) { cb({ ok: false, missing: ['JSON 解析失败: ' + e.message] }); return; }
+      cb(validateHandoff(obj, dir), obj);
+    };
+    fr.onerror = function () { cb({ ok: false, missing: ['文件读取失败'] }); };
+    fr.readAsText(file, 'utf-8');
+  }
+
+  function now() {
+    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function uid(prefix) { return prefix + '-' + Date.now().toString(36).toUpperCase().slice(-6); }
+
+  function skeleton(dir) {
+    var s = C.handoff_schemas[dir];
+    var o = { schema: s.schema, direction: s.direction, created_at: now() };
+    (s.required || []).forEach(function (k) { if (!(k in o)) o[k] = null; });
+    return o;
+  }
+
+  var app = null, current = null;
+
+  function render(id) {
+    if (!app) return;
+    if (id) current = id;
+    var view = app.views[current];
+    var el = document.getElementById('cos-content');
+    if (!el) return;
+    el.innerHTML = view ? view() : '<div class="notice rose">视图不存在：' + esc(current) + '</div>';
+    document.querySelectorAll('.nav-item').forEach(function (n) {
+      var on = n.getAttribute('data-go') === current;
+      n.classList.toggle('active', on);
+      if (on) n.setAttribute('aria-current', 'page');
+      else n.removeAttribute('aria-current');
+    });
+    var t = document.getElementById('cos-viewtitle');
+    if (t) {
+      var item = app.nav.filter(function (x) { return x.id === current; })[0];
+      t.textContent = item ? item.label : current;
+    }
+    var cx = document.getElementById('cos-context');
+    if (cx && typeof app.context === 'function') cx.textContent = app.context();
+    window.scrollTo(0, 0);
+  }
+
+  function mount(cfg) {
+    app = cfg;
+    applyPalette(cfg.product);
+    document.title = cfg.title;
+    var groups = [], last = null;
+    cfg.nav.forEach(function (n) {
+      if (n.group !== last) { groups.push({ group: n.group || '', items: [] }); last = n.group; }
+      groups[groups.length - 1].items.push(n);
+    });
+    var navHtml = groups.map(function (g) {
+      return (g.group ? '<div class="nav-group">' + esc(g.group) + '</div>' : '')
+        + g.items.map(function (n) {
+          return '<button class="nav-item" data-go="' + esc(n.id) + '"><span>' + esc(n.label)
+            + '</span><span class="num">' + (n.num != null ? esc(n.num) : '') + '</span></button>';
+        }).join('');
+    }).join('');
+
+    document.body.className = 'theme-suite theme-' + (cfg.theme || 'paper');
+    document.body.innerHTML = '<div class="layout">'
+      + '<aside class="sidebar"><div class="brand"><div class="brand-mark">' + esc(cfg.mark || 'C') + '</div>'
+      + '<div><div class="brand-name">' + esc(cfg.name) + '</div>'
+      + (cfg.role ? '<div class="brand-sub">' + esc(cfg.role) + '</div>' : '') + '</div></div>'
+      + '<nav>' + navHtml + '</nav>'
+      + (cfg.sideNote ? '<div class="side-note">' + cfg.sideNote + '</div>' : '')
+      + '</aside>'
+      + '<div class="main"><div class="topbar"><div><h1 id="cos-viewtitle"></h1>'
+      + (cfg.subtitle ? '<div class="sub">' + esc(cfg.subtitle) + '</div>' : '')
+      + '</div><div class="topbar-right">'
+      + (cfg.context ? '<span class="context-pill" id="cos-context"></span>' : '')
+      + '</div></div>'
+      + '<div class="content" id="cos-content"></div></div></div>';
+
+    document.addEventListener('click', function (e) {
+      var go = e.target.closest('[data-go]');
+      if (go) {
+        var ds = go.dataset || {};
+        if (ds.sel) COS.state.sel = ds.sel;
+        render(go.getAttribute('data-go'));
+        return;
+      }
+      var act = e.target.closest('[data-act]');
+      if (act && cfg.actions && cfg.actions[act.getAttribute('data-act')]) {
+        cfg.actions[act.getAttribute('data-act')](act, act.dataset || {});
+      }
+    });
+
+    document.addEventListener('change', function (e) {
+      var f = e.target.closest('[data-file]');
+      if (f && f.files && f.files[0] && cfg.onFile) {
+        var dir = f.getAttribute('data-file');
+        readHandoff(f.files[0], dir, function (v, obj) { cfg.onFile(dir, v, obj, f); });
+      }
+      var ch = e.target.closest('[data-change]');
+      if (ch && cfg.onChange) cfg.onChange(ch, ch.dataset || {});
+    });
+
+    render(cfg.initial || cfg.nav[0].id);
+  }
+
+  /* ---- 两产品共用的 HTML 片段生成：唯一真源，产品内只做别名引用 ---- */
+  function uiHead(title, sub, right) {
+    return '<div class="card-h"><div><div class="card-t">' + title + '</div>'
+      + (sub ? '<div class="card-sub">' + sub + '</div>' : '') + '</div>' + (right || '') + '</div>';
+  }
+  function uiCard(title, sub, body, right) { return '<div class="card">' + uiHead(title, sub, right) + body + '</div>'; }
+  function uiKpi(num, label, foot, tone) {
+    return '<div class="kpi"><div class="kpi-num" style="'
+      + (tone ? 'color:var(--' + tone + ')' : '') + '">' + num + '</div>'
+      + '<div class="kpi-label">' + label + '</div>'
+      + (foot ? '<div class="kpi-foot">' + foot + '</div>' : '') + '</div>';
+  }
+  function uiNote(cls, html) { return '<div class="notice ' + cls + '">' + html + '</div>'; }
+  function uiTbl(cols, rows) {
+    var body = Array.isArray(rows) ? rows.join('') : String(rows == null ? '' : rows);
+    return '<div class="scroll-x"><table><thead><tr>' + cols.map(function (c) { return '<th>' + c + '</th>'; }).join('')
+      + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+  }
+  function uiKv(pairs) {
+    return '<div class="kv">' + pairs.map(function (p) { return '<div>' + p[0] + '</div><div>' + p[1] + '</div>'; }).join('') + '</div>';
+  }
+  function uiFlow(steps) {
+    return '<div class="flow">' + steps.map(function (s, i) {
+      return (i ? '<div class="arrow">→</div>' : '') + '<button class="flow-step" data-go="' + s[1] + '"><b>' + s[0] + '</b>' + s[2] + '</button>';
+    }).join('') + '</div>';
+  }
+  /* 首屏 Hero：eyebrow / title / meta / actions / stats 五段，两产品同一实现 */
+  function uiHero(cfg) {
+    var meta = (cfg.meta || []).map(function (m) { return '<span class="pill">' + m + '</span>'; }).join('');
+    var acts = (cfg.actions || []).map(function (a) {
+      var attr = a.go ? ' data-go="' + esc(a.go) + '"' : (a.act ? ' data-act="' + esc(a.act) + '"' : '');
+      if (a.sel) attr += ' data-sel="' + esc(a.sel) + '"';
+      return '<button class="btn' + (a.primary ? ' btn-primary' : '') + '"' + attr + '>' + a.label + '</button>';
+    }).join('');
+    var stats = (cfg.stats || []).map(function (s) {
+      return '<div class="hero-stat"><b>' + s.num + '</b><span>' + s.label + '</span></div>';
+    }).join('');
+    return '<div class="hero"><div>'
+      + (cfg.eyebrow ? '<div class="hero-eyebrow">' + cfg.eyebrow + '</div>' : '')
+      + '<div class="hero-title">' + cfg.title + '</div>'
+      + (meta ? '<div class="hero-meta">' + meta + '</div>' : '')
+      + (acts ? '<div class="hero-actions">' + acts + '</div>' : '')
+      + '</div>'
+      + (stats ? '<div class="hero-stats">' + stats + '</div>' : '')
+      + '</div>';
+  }
+  /* 数字卡一行：tone / ico / delta / num / label / foot / spark，两产品同一实现 */
+  function uiStats(list) {
+    return '<div class="stat-row">' + list.map(function (s) {
+      var spark = (s.spark || []).map(function (v) {
+        var h = typeof v === 'number' ? v : v.h, on = typeof v === 'number' ? false : !!v.on;
+        return '<i class="' + (on ? 'on' : '') + '" style="height:' + h + '%"></i>';
+      }).join('');
+      return '<div class="stat ' + (s.tone || 't-primary') + '">'
+        + '<div class="stat-top"><span class="stat-ico">' + (s.ico || '') + '</span>'
+        + (s.delta ? '<span class="stat-delta' + (s.deltaDown ? ' down' : '') + '">' + s.delta + '</span>' : '')
+        + '</div>'
+        + '<div class="stat-num">' + s.num + '</div><div class="stat-label">' + s.label + '</div>'
+        + (s.foot ? '<div class="stat-foot">' + s.foot + '</div>' : '')
+        + (spark ? '<div class="spark">' + spark + '</div>' : '')
+        + '</div>';
+    }).join('') + '</div>';
+  }
+  var ui = { head: uiHead, card: uiCard, kpi: uiKpi, note: uiNote, tbl: uiTbl, kv: uiKv, flow: uiFlow, hero: uiHero, stats: uiStats };
+
+  var COS = {
+    C: C, DEMO: DEMO, state: {}, ui: ui,
+    esc: esc, label: label, tone: tone, badge: badge, demoChip: demoChip,
+    aiPlatform: aiPlatform, aiTile: aiTile, aiInline: aiInline,
+    toast: toast, downloadJSON: downloadJSON, validateHandoff: validateHandoff,
+    readHandoff: readHandoff, skeleton: skeleton, now: now, uid: uid,
+    mount: mount, render: render,
+    go: function (id, sel) { if (sel) COS.state.sel = sel; render(id); }
+  };
+  window.COS = COS;
+})();
+
+</script>
+<script id="cos-app">
+(function () {
+  if (!window.COS) return;
+  var C = COS.C, D = COS.DEMO, S = COS.state;
+  var e = COS.esc, b = COS.badge, H = COS.ui;
+  var card = H.card, kpi = H.kpi, tbl = H.tbl, kv = H.kv, flow = H.flow;
+  var SOP = C.content_sop, SD = D.content_sop_demo, X = D.content_studio_ext;
+  var stages = C.stages;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function packName(p) { return p === 'wechat' ? '微信公众号' : '小红书'; }
+  function fmt(n) {
+    if (n == null || n === 0) return '0';
+    if (n >= 10000) return (n / 10000).toFixed(1).replace('.0', '') + ' 万';
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function byId(list, id) { return list.filter(function (x) { return x.id === id; })[0]; }
+  function src(id) { return byId(X.data_sources, id) || { id: id, name: id, short: '?', color: '#8C7A67' }; }
+  function srcTile(id, cls) {
+    var s = src(id);
+    return '<span class="src-tile ' + (cls || '') + '" style="--c:' + e(s.color) + '">' + e(s.short) + '</span>';
+  }
+  function srcInline(id) {
+    var s = src(id);
+    return '<span class="src-inline">' + srcTile(id) + e(s.name) + '</span>';
+  }
+  function platBadge(p) {
+    return p === 'wechat' ? '<span class="plat-badge wx">公众号</span>' : '<span class="plat-badge xhs">小红书</span>';
+  }
+  function platBadgeOf(name) {
+    if (name === '微信公众号') return '<span class="plat-badge wx">公众号</span>';
+    if (name === '小红书') return '<span class="plat-badge xhs">小红书</span>';
+    if (name === 'X') return '<span class="plat-badge x">X</span>';
+    if (name === 'Substack') return '<span class="plat-badge ss">Substack</span>';
+    return '<span class="plat-badge">' + e(name) + '</span>';
+  }
+  function metricOf(d) {
+    return X.wechat_metrics.articles.filter(function (a) { return a.title === d.title; })[0];
+  }
+  function plainText(d) {
+    if (d.platform === 'xiaohongshu') return d.xhs_text || '';
+    return (d.body || []).map(function (bl) {
+      if (bl.t === 'ul') return (bl.items || []).map(function (i) { return '· ' + i; }).join('\n');
+      return bl.x;
+    }).join('\n\n');
+  }
+  function copyText(text) {
+    if (window.navigator && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        COS.toast('已复制到剪贴板', 'ok');
+      }, function () {
+        COS.toast('浏览器未允许写入剪贴板', 'err');
+      });
+      return;
+    }
+    COS.toast('已复制到剪贴板', 'ok');
+  }
+  function stateClass(st) {
+    return st === '已通过闸门' || st === '已发布' ? 'b-green' : st === '待审' ? 'b-amber' : 'b-neutral';
+  }
+  function draftById(id) { return byId(X.drafts, id); }
+  function draftsOf(p) { return X.drafts.filter(function (d) { return d.platform === p; }); }
+  function selectedDraft() {
+    var d = draftById(S.draftId);
+    if (!d || d.platform !== S.previewPlatform) d = draftsOf(S.previewPlatform)[0];
+    return d;
+  }
+
+  function initState() {
+    S.previewPlatform = 'wechat'; S.draftId = 'DR-01';
+    S.topicTab = 'pool'; S.topicSection = 'all'; S.accountType = 'all'; S.sourceCat = 'all';
+    S.topicCards = X.topic_cards.map(clone);
+    S.digestRuns = 0; S.digestLast = X.topic_digest.last;
+    S.materialTab = 'feed'; S.materialSource = 'all'; S.materialId = X.deconstruct.item_id;
+    S.saved = X.external_items.filter(function (i) { return i.saved; }).map(function (i) { return i.id; });
+    S.gateVerdict = null; S.gateFailIndex = -1;
+    S.manualConfirms = [false, false, false]; S.publishedConfirmed = false;
+    S.insights = X.ops_insights.insights.map(clone);
+    S.opsRun = false; S.opsLastRun = X.ops_insights.last_run;
+    S.importedDown = []; S.upLog = []; S.reflexSuggestions = [];
+  }
+  initState();
+
+  function pendingTopics() {
+    return S.topicCards.filter(function (c) { return c.status === 'undecided'; }).length;
+  }
+  function savedItems() {
+    return X.external_items.filter(function (i) { return S.saved.indexOf(i.id) >= 0; });
+  }
+
+  /* up 反哺交接单组装：字段口径来自共享契约，不在本产品另写一份 */
+  function buildUp() {
+    var s = COS.skeleton('up'), q = D.questions[0];
+    s.handoff_id = D.handoff_ids.up;
+    s.question_id = q.question_id;
+    s.published_assets = D.published_assets.filter(function (a) { return a.question_id === q.question_id; }).map(function (a) {
+      return {
+        asset_id: a.asset_id, platform_pack: a.platform_pack, url: a.url, published_at: a.published_at,
+        title: a.title, content_features: a.content_features, paragraph_candidates: a.paragraph_candidates,
+        gate_verdict: a.gate_verdict,
+        manual_publish: S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action'
+      };
+    });
+    s.retest_request = {
+      same_question_text: q.text, baseline_observation_id: 'OBS-0012',
+      suggested_window: '发布后 7 天 · 固定周一上午'
+    };
+    s.data_provenance = '用户手工发布登记';
+    s.notes = D.disclaimer;
+    return s;
+  }
+
+  var views = {};
+
+  /* ---------- 总览 ---------- */
+  function handoffBody() {
+    var reflex = S.reflexSuggestions.length ? '<div class="divider"></div>'
+      + S.reflexSuggestions.map(function (g, i) {
+        return '<div class="list-row"><div class="body"><div class="ttl mono">' + e(g.target_field) + '</div>'
+          + '<div class="muted">' + e(g.old_value) + ' → ' + e(g.new_value) + '</div>'
+          + '<div class="muted">' + e(g.evidence) + '</div></div><div class="btn-row">'
+          + b(g.adopted_by_user)
+          + (g.adopted_by_user === 'undecided'
+            ? '<button class="btn btn-sm" data-act="adopt" data-i="' + i + '" data-v="adopted">采纳</button>'
+              + '<button class="btn btn-sm" data-act="adopt" data-i="' + i + '" data-v="rejected">不采纳</button>' : '')
+          + '</div></div>';
+      }).join('') : '';
+    return '<div class="grid g3">'
+      + '<div><div class="section-title">导入 down 单</div><div class="file-drop"><span class="mono">cos-handoff-down-*.json</span>'
+      + '<input type="file" accept=".json,application/json" data-file="down"></div></div>'
+      + '<div><div class="section-title">导出 up 单</div><div class="btn-row">'
+      + '<button class="btn btn-primary btn-sm" data-act="exportUp">导出 up 交接单</button></div>'
+      + '<div class="hr-text">' + e(S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action') + '</div></div>'
+      + '<div><div class="section-title">导入 reflex 建议</div><div class="file-drop"><span class="mono">cos-handoff-reflex-*.json</span>'
+      + '<input type="file" accept=".json,application/json" data-file="reflex"></div></div>'
+      + '</div>'
+      + '<div class="hr-text">down 已导入 ' + S.importedDown.length + ' 单 · up 已导出 ' + S.upLog.length
+      + ' 单 · reflex 建议 ' + S.reflexSuggestions.length + ' 条</div>'
+      + reflex
+      + (S.upLog.length ? '<div class="divider"></div>' + S.upLog.map(function (x) {
+        return '<div class="list-row"><div class="body"><div class="ttl mono">' + e(x) + '</div></div></div>';
+      }).join('') : '');
+  }
+
+  views.overview = function () {
+    var q = D.questions[0], M = X.wechat_metrics;
+    var active = X.data_sources.filter(function (s) { return s.status === '已接入'; }).length;
+    var pending = pendingTopics();
+    var adopted = S.insights.filter(function (i) { return i.status === 'adopted'; }).length;
+    return H.hero({
+      eyebrow: '本周焦点 · 第 46 周',
+      title: '把「AI 为什么没引用你」<br>写成 <em>3 个可复用的答案</em>',
+      meta: [srcTile('DS-10') + 'GEO-Scope 缺席问题句', srcTile('DS-04') + '新榜低粉爆文', srcTile('DS-12') + 'Reddit 真实提问'],
+      actions: [
+        { label: '继续创作', go: 'create', primary: true },
+        { label: '预览成稿', go: 'create' },
+        { label: '看素材库', go: 'material' }
+      ],
+      stats: [
+        { num: pending, label: '张选题待拍板' },
+        { num: 2, label: '篇稿件待发布' },
+        { num: e(M.summary[0].value), label: '近 7 天阅读' }
+      ]
+    })
+      + H.stats([
+        { tone: 't-primary', ico: '阅读', delta: '+11.6%', num: '12,840', label: '图文阅读次数', foot: '8 篇 · 较上期',
+          spark: [38, 52, 46, 64, 58, { h: 82, on: 1 }, { h: 96, on: 1 }] },
+        { tone: 't-mint', ico: '分享', delta: '+1.2pt', num: '6.8%', label: '分享率', foot: '8 篇中 3 篇高于 8%',
+          spark: [40, 48, 60, 54, { h: 72, on: 1 }, { h: 88, on: 1 }, { h: 80, on: 1 }] },
+        { tone: 't-lilac', ico: '关注', delta: '+326', num: '+326', label: '净增关注', foot: '新增 412 · 取关 86',
+          spark: [30, 44, 52, 68, 74, { h: 90, on: 1 }, { h: 100, on: 1 }] },
+        { tone: 't-sky', ico: '素材', delta: '+221', num: '221', label: '今日入库素材', foot: '覆盖 ' + active + ' 个已接入来源',
+          spark: [36, 58, 44, { h: 76, on: 1 }, 62, { h: 94, on: 1 }, { h: 86, on: 1 }] }
+      ])
+      + card('四步闭环', e('选题 → 创作 → 发布 → 数据回流'), flow([
+        ['选题', 'topics', S.topicCards.length + ' 张卡 · ' + pending + ' 张待拍板'],
+        ['创作', 'create', '4 篇稿件 · 1 篇待审'],
+        ['发布', 'create', '2 篇待发布 · 闸门待跑'],
+        ['数据回流', 'ops', adopted + ' 条结论已采纳']
+      ]))
+      + '<div class="grid g3">'
+      + card('当前主线', '', kv([
+        ['问题句', '<span class="mono">' + e(q.question_id) + '</span> · ' + e(q.text)],
+        ['平台', b(packName(S.previewPlatform), 'primary')],
+        ['当前稿', e(draftById('DR-01').title)],
+        ['闸门', S.gateVerdict ? b(S.gateVerdict) : b('未运行', 'amber')],
+        ['发布登记', b(S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action')]
+      ]))
+      + card('本周待办', '', '<div class="list-row"><div class="idx">1</div><div class="body">'
+        + '<div class="ttl">拍板 ' + pending + ' 张选题卡</div><div class="muted">A / B / C / E 区各 1 张</div></div>'
+        + '<button class="btn btn-sm" data-go="topics">去拍板</button></div>'
+        + '<div class="list-row"><div class="idx">2</div><div class="body">'
+        + '<div class="ttl">跑 D-1 闸门并登记发布</div><div class="muted">1 篇已过闸门 · 1 篇待审</div></div>'
+        + '<button class="btn btn-sm" data-go="create">去检查</button></div>'
+        + '<div class="list-row"><div class="idx">3</div><div class="body">'
+        + '<div class="ttl">采纳 ' + S.insights.filter(function (i) { return i.status === 'undecided'; }).length + ' 条回流结论</div>'
+        + '<div class="muted">1 条指向创作 · 2 条指向选题</div></div>'
+        + '<button class="btn btn-sm" data-go="ops">去处理</button></div>')
+      + card('运营快照', e(M.period), kv(M.summary.map(function (m) {
+        return [e(m.label), '<span class="mono">' + e(m.value) + '</span> <span class="muted">' + e(m.foot) + '</span>'];
+      })))
+      + '</div>'
+      + card('跨产品交接', '', handoffBody(), '<button class="btn btn-sm" data-act="resetDemo">重置状态</button>');
+  };
+
+  /* ---------- 选题 ---------- */
+  function topicCardHtml(c, i) {
+    var dims = c.five_dim.map(function (v) {
+      return '<i class="' + (v >= 4 ? 'on' : '') + '" style="opacity:' + (0.16 + v * 0.168).toFixed(2) + '"></i>';
+    }).join('');
+    return '<div class="topic-card' + (c.status === 'adopted' ? ' done' : '') + '">'
+      + '<div class="topic-head"><span class="topic-letter">' + e(c.section) + '</span>'
+      + '<div class="topic-title">' + e(c.title) + '</div></div>'
+      + '<div class="topic-meta">' + e(c.angle) + '</div>'
+      + '<div class="topic-refs">' + c.refs.slice(0, 4).map(function (id) { return srcInline(id); }).join('') + '</div>'
+      + '<div class="topic-foot"><span class="dims">' + dims + '<span>' + e(c.five_dim.join('/')) + '</span></span>'
+      + '<span class="btn-row">' + b(c.status)
+      + (c.status === 'undecided'
+        ? '<button class="btn btn-sm" data-act="decideCard" data-i="' + i + '">拍板</button>'
+        : '<span class="muted">已进入队列</span>')
+      + '</span></div>'
+      + '<div class="hr-text">' + e(c.risk) + '</div>'
+      + '</div>';
+  }
+
+  function poolBody() {
+    var secTabs = '<div class="tabs">'
+      + [{ code: 'all', name: '全部' }].concat(SOP.topic_pool.sections).map(function (s) {
+        return '<button class="tab' + (S.topicSection === s.code ? ' active' : '') + '" data-act="topicSection" data-s="'
+          + e(s.code) + '">' + (s.code === 'all' ? '全部' : e(s.code) + ' · ' + e(s.name)) + '</button>';
+      }).join('') + '</div>';
+    var cur = SOP.topic_pool.sections.filter(function (s) { return s.code === S.topicSection; })[0];
+    var shown = S.topicCards.map(function (c, i) { return { c: c, i: i }; })
+      .filter(function (x) { return S.topicSection === 'all' || x.c.section === S.topicSection; });
+    return '<div class="hr-text" style="margin:-2px 0 14px">'
+      + (cur ? e(cur.rule) : '六分区按状态流转 · 待拍板 ' + pendingTopics() + ' 张') + '</div>'
+      + (shown.length
+        ? '<div class="topic-grid">' + shown.map(function (x) { return topicCardHtml(x.c, x.i); }).join('') + '</div>'
+        : '<div class="empty">该分区暂无选题</div>');
+  }
+
+  function sourcesBody() {
+    var counts = {};
+    X.data_sources.forEach(function (s) { counts[s.category] = (counts[s.category] || 0) + 1; });
+    var chips = '<div class="chips" style="margin-bottom:14px">'
+      + [{ code: 'all', label: '全部', n: X.data_sources.length }].concat(X.source_categories.map(function (c) {
+        return { code: c, label: c, n: counts[c] || 0 };
+      })).map(function (c) {
+        return '<button class="chip' + (S.sourceCat === c.code ? ' active' : '') + '" data-act="sourceCat" data-c="' + e(c.code) + '">'
+          + e(c.label) + '<span class="n">' + c.n + '</span></button>';
+      }).join('') + '</div>';
+    var list = X.data_sources.filter(function (s) { return S.sourceCat === 'all' || s.category === S.sourceCat; });
+    var rows = list.map(function (s) {
+      var dot = s.status === '已接入' ? 'green' : s.status === '需审批' ? 'amber' : '';
+      return '<tr><td><div class="src-inline">' + srcTile(s.id, 'lg') + '<span><b>' + e(s.name) + '</b>'
+        + '<span class="note">' + e(s.note) + '</span></span></div></td>'
+        + '<td>' + e(s.category) + '</td><td>' + b(s.source_type) + '</td>'
+        + '<td>' + e(s.cadence) + '</td><td class="mono">' + (s.today || '—') + '</td>'
+        + '<td><span class="src-inline"><span class="dot ' + dot + '"></span>' + e(s.status) + '</span></td>'
+        + '<td class="muted">' + e(s.use) + '</td></tr>';
+    }).join('');
+    return chips + card('数据源', e(list.length + ' 个来源 · 今日入库 ' + list.reduce(function (n, s) { return n + (s.today || 0); }, 0) + ' 条'),
+      tbl(['来源', '类别', '接入方式', '更新', '今日', '状态', '用途'], rows),
+      '<span class="muted">' + X.data_sources.filter(function (s) { return s.status === '已接入'; }).length + ' / ' + X.data_sources.length + ' 已接入</span>');
+  }
+
+  function accountsBody() {
+    var tabs = '<div class="tabs">'
+      + [{ code: 'all', label: '全部' }].concat(X.account_types.map(function (t) {
+        return { code: t.code, label: t.label };
+      })).map(function (t) {
+        return '<button class="tab' + (S.accountType === t.code ? ' active' : '') + '" data-act="accountType" data-t="'
+          + e(t.code) + '">' + e(t.label) + '</button>';
+      }).join('') + '</div>';
+    var cur = X.account_types.filter(function (t) { return t.code === S.accountType; })[0];
+    var list = X.benchmark_accounts.filter(function (a) { return S.accountType === 'all' || a.type === S.accountType; });
+    var grid = list.map(function (a) {
+      return '<div class="acct"><div class="acct-av" style="background:' + e(a.color) + '">' + e(a.handle) + '</div>'
+        + '<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">'
+        + '<b style="font-size:12.8px">' + e(a.name) + '</b>'
+        + '<span class="muted" style="font-size:10.5px">' + e(a.status) + '</span></div>'
+        + '<div class="muted" style="font-size:11px;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
+        + platBadgeOf(a.platform) + '<span>' + e(a.scale) + '</span><span>·</span><span>' + e(a.hit) + '</span></div>'
+        + '<div class="hr-text" style="margin-top:5px">观察：' + e(a.focus) + '</div></div></div>';
+    }).join('');
+    return tabs + '<div class="hr-text" style="margin:-6px 0 14px">'
+      + (cur ? e(cur.why) : e('8 个账号 · 5 种类型 · 公众号 / 小红书 / X / Substack')) + '</div>'
+      + '<div class="acct-grid">' + grid + '</div>';
+  }
+
+  views.topics = function () {
+    var tabs = '<div class="tabs">'
+      + [['pool', '选题库'], ['sources', '数据源'], ['accounts', '对标账号']].map(function (t) {
+        return '<button class="tab' + (S.topicTab === t[0] ? ' active' : '') + '" data-act="topicTab" data-t="'
+          + t[0] + '">' + t[1] + '</button>';
+      }).join('') + '</div>';
+    var G = X.topic_digest;
+    var head = '<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">'
+      + '<div><div class="section-title" style="margin:0 0 4px">本批采集 · ' + e(G.window) + '</div>'
+      + '<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">'
+      + '<b style="font-size:20px;letter-spacing:-.03em">' + G.scanned + ' 条素材</b>'
+      + '<span class="muted">来自 ' + G.sources + ' 个来源 → 生成 ' + (G.cards + (S.digestRuns ? 2 : 0)) + ' 张选题卡</span></div>'
+      + '<div class="chips" style="margin-top:10px">' + G.hot.map(function (h) {
+        return '<span class="chip">' + e(h) + '<span class="n">' + (12 + h.length) + '</span></span>';
+      }).join('') + '<span class="muted" style="font-size:11px">上次 ' + e(S.digestLast) + '</span></div></div>'
+      + '<button class="btn btn-primary" data-act="runDigest">抓取并生成选题</button></div></div>';
+    return head + tabs
+      + (S.topicTab === 'pool' ? poolBody() : S.topicTab === 'sources' ? sourcesBody() : accountsBody());
+  };
+
+  /* ---------- 创作 ---------- */
+  function draftRow(d) {
+    return '<button class="draft' + (d.id === S.draftId ? ' active' : '') + '" data-act="selectDraft" data-id="' + e(d.id) + '">'
+      + '<div class="body"><div class="draft-title">' + e(d.title) + '</div>'
+      + '<div class="draft-meta">' + platBadge(d.platform)
+      + '<span class="badge ' + stateClass(d.state) + '">' + e(d.state) + '</span>'
+      + '<span>' + e(d.words) + ' 字</span><span>' + e(d.updated) + '</span></div></div></button>';
+  }
+
+  function pvBody(d) {
+    return (d.body || []).map(function (bl) {
+      if (bl.t === 'h') return '<h3>' + e(bl.x) + '</h3>';
+      if (bl.t === 'q') return '<div class="pv-quote">' + e(bl.x) + '</div>';
+      if (bl.t === 'ul') return '<ul class="pv-list">' + bl.items.map(function (i) { return '<li>' + e(i) + '</li>'; }).join('') + '</ul>';
+      return '<p>' + e(bl.x) + '</p>';
+    }).join('');
+  }
+
+  function wechatPreview(d) {
+    return '<div class="phone"><div class="phone-screen">'
+      + '<div class="phone-bar"><b>公众号 · 预览</b><span>9:41</span></div>'
+      + '<div class="pv-head"><div class="pv-title">' + e(d.title) + '</div>'
+      + '<div class="pv-meta"><span class="name">ContentStudio 编辑部</span><span>2026-11-14</span><span>原创</span></div></div>'
+      + '<div class="pv-cover ' + e(d.cover) + '"><span>' + e(d.mark) + '</span></div>'
+      + '<div class="pv-body">' + pvBody(d) + '</div>'
+      + '<div class="pv-foot"><span>阅读 ' + e(d.reads) + ' · 分享 246</span><span>' + e(d.words) + ' 字</span></div>'
+      + '</div></div>';
+  }
+
+  function xhsPreview(d) {
+    return '<div class="xhs-card"><div class="xhs-cover"><div class="xhs-badge">小红书 · 图文</div>'
+      + '<h4>' + e(d.title) + '</h4></div>'
+      + '<div class="xhs-body"><div class="xhs-text">' + e(d.xhs_text) + '</div>'
+      + '<div class="xhs-tags">' + (d.tags || []).map(function (t) { return '#' + e(t); }).join(' ') + '</div></div>'
+      + '<div class="xhs-foot"><span>' + e(d.xhs_foot[0]) + ' 赞</span><span>' + e(d.xhs_foot[1]) + ' 评论</span>'
+      + '<span>' + e(d.xhs_foot[2]) + ' 收藏</span></div></div>';
+  }
+
+  function previewCard() {
+    var d = selectedDraft();
+    var seg = '<div class="seg">'
+      + [['wechat', '公众号'], ['xiaohongshu', '小红书']].map(function (p) {
+        return '<button class="' + (S.previewPlatform === p[0] ? 'active' : '') + '" data-act="previewPlat" data-p="' + p[0] + '">' + p[1] + '</button>';
+      }).join('') + '</div>';
+    var head = '<div class="preview-toolbar">' + seg
+      + '<div class="btn-row"><button class="btn btn-sm" data-act="copyBody">复制正文</button>'
+      + '<span class="muted" style="font-size:10.5px">' + e(d.updated) + ' · ' + e(d.words) + ' 字</span></div></div>';
+    return card('预览', e(d.title), '<div class="preview-shell">' + head
+      + '<div class="preview-stage">' + (d.platform === 'wechat' ? wechatPreview(d) : xhsPreview(d)) + '</div></div>',
+      '<span class="muted">' + (d.platform === 'wechat' ? '公众号排版样式' : '小红书首屏 3:4') + '</span>');
+  }
+
+  function gateCard() {
+    var run = SD.gate_run;
+    var pass = run.filter(function (x) { return x.result === 'PASS'; }).length;
+    var warn = run.filter(function (x) { return x.result === 'WARN'; }).length;
+    return card('D-1 发布闸门', '只读检查，不改稿',
+      '<div class="grid g2"><div>'
+      + kv([
+        ['检查摘要', C.gate_checks.length + ' 项 · PASS ' + pass + ' · WARN ' + warn],
+        ['结论', S.gateVerdict ? b(S.gateVerdict) : b('未运行', 'amber')],
+        ['FAIL 打回', S.gateFailIndex >= 0 ? e(C.gate_checks[S.gateFailIndex].name) + ' → 回对应节点重做' : '无'],
+        ['人工确认', S.manualConfirms.filter(Boolean).length + '/3'],
+        ['发布登记', b(S.publishedConfirmed ? 'confirmed_by_user' : 'pending_user_action')]
+      ])
+      + '<div class="btn-row" style="margin-top:12px">'
+      + '<button class="btn btn-sm" data-act="runGate" data-v="PASS">PASS</button>'
+      + '<button class="btn btn-sm" data-act="runGate" data-v="FAIL">FAIL</button>'
+      + '<button class="btn btn-primary btn-sm" data-act="confirmPublish">我已在平台手工发布</button></div>'
+      + '</div><div>'
+      + SOP.gate_manual_checks.map(function (m, i) {
+        return '<label class="check"><input type="checkbox" data-change="manualConfirm" data-i="' + i + '"'
+          + (S.manualConfirms[i] ? ' checked' : '') + '> <span>' + e(m.name) + '：' + e(m.check) + '</span></label>';
+      }).join('')
+      + '</div></div>');
+  }
+
+  function deliverablesCard() {
+    return card('本轮交付', e('1 篇 · 已生成 4 项'), X.deliverables.map(function (d) {
+      var on = d.state === '已生成';
+      return '<div class="deliv"><span class="deliv-ico' + (on ? ' on' : '') + '">' + e(d.type) + '</span>'
+        + '<div style="flex:1;min-width:0"><div class="deliv-t">' + e(d.name) + '</div>'
+        + '<div class="deliv-m">' + e(d.meta) + '</div></div>'
+        + '<span class="badge ' + (on ? 'b-green' : 'b-neutral') + '">' + e(d.state) + '</span></div>';
+    }).join(''));
+  }
+
+  views.create = function () {
+    var list = draftsOf(S.previewPlatform);
+    var stCount = {};
+    list.forEach(function (x) { stCount[x.state] = (stCount[x.state] || 0) + 1; });
+    var stText = Object.keys(stCount).map(function (k) { return k + ' ' + stCount[k]; }).join(' · ');
+    var d = selectedDraft(), m = metricOf(d);
+    var dataBlock = d.platform === 'xiaohongshu'
+      ? kv([['点赞', '<span class="mono">' + e(d.xhs_foot[0]) + '</span>'], ['评论', '<span class="mono">' + e(d.xhs_foot[1]) + '</span>'], ['收藏', '<span class="mono">' + e(d.xhs_foot[2]) + '</span>'], ['发布', e(d.updated)]])
+      : (m ? kv([['阅读', '<span class="mono">' + e(m.read) + '</span>'], ['分享', '<span class="mono">' + e(m.share) + '</span>'],
+          ['在看', '<span class="mono">' + e(m.wow) + '</span>'], ['收藏', '<span class="mono">' + e(m.fav) + '</span>']])
+        : '<div class="empty" style="padding:10px 0">尚未发布，暂无数据</div>');
+    var side = card('稿件', e(list.length + ' 篇 · ' + packName(S.previewPlatform)), '<div class="draft-list">'
+      + list.map(draftRow).join('') + '</div>'
+      + '<div class="divider"></div>'
+      + '<div class="section-title" style="margin-top:0">本篇数据</div>' + dataBlock
+      + '<div class="hr-text" style="margin-top:10px">' + e(stText) + '</div>',
+      '<span class="muted">按平台筛选</span>');
+    return '<div class="grid g31">' + side + previewCard() + '</div>'
+      + '<div class="grid g2" style="margin-top:18px">' + gateCard() + deliverablesCard() + '</div>';
+  };
+
+  /* ---------- 素材 ---------- */
+  function materialList() {
+    var base = S.materialTab === 'saved' ? savedItems() : X.external_items;
+    var list = base.filter(function (i) { return S.materialSource === 'all' || i.source === S.materialSource; });
+    if (!list.length) return '<div class="empty">该来源暂无素材</div>';
+    return '<div class="media-list">' + list.map(function (i) {
+      var m = i.metrics, bits = [];
+      if (m.likes) bits.push('赞 <b>' + fmt(m.likes) + '</b>');
+      if (m.comments) bits.push('评 <b>' + fmt(m.comments) + '</b>');
+      if (m.reposts) bits.push('转 <b>' + fmt(m.reposts) + '</b>');
+      if (m.views) bits.push('看 <b>' + fmt(m.views) + '</b>');
+      return '<button class="media-item' + (i.id === S.materialId ? ' active' : '') + '" data-act="selectMaterial" data-id="' + e(i.id) + '">'
+        + srcTile(i.source, 'lg')
+        + '<div class="body"><div class="media-title">' + e(i.title) + '</div>'
+        + '<div class="media-ex">' + e(i.excerpt) + '</div>'
+        + '<div class="media-meta"><span>' + e(i.author) + '</span><span>' + e(i.time) + '</span>'
+        + bits.join('<span>·</span>')
+        + (i.hot ? '<span class="media-flag">热</span>' : '')
+        + (S.saved.indexOf(i.id) >= 0 ? '<span>已收藏</span>' : '') + '</div></div></button>';
+    }).join('') + '</div>';
+  }
+
+  function deconstructCard() {
+    var item = byId(X.external_items, S.materialId);
+    var dc = X.deconstruct;
+    if (!item) return card('拆解', '', '<div class="empty">选择一条素材</div>');
+    var isTarget = dc.item_id === item.id;
+    var inside = '<div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:14px">' + srcTile(item.source, 'lg')
+      + '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:650;line-height:1.55">' + e(item.title) + '</div>'
+      + '<div class="media-meta"><span>' + e(item.author) + '</span><span>' + e(item.time) + '</span></div></div></div>';
+    if (!isTarget) {
+      inside += '<div class="empty">这条素材还没有拆解结果</div>'
+        + '<div class="btn-row"><button class="btn btn-sm" data-act="toggleSave" data-id="' + e(item.id) + '">'
+        + (S.saved.indexOf(item.id) >= 0 ? '取消收藏' : '收藏') + '</button>'
+        + '<button class="btn btn-sm" data-act="copySummary">复制摘要</button></div>';
+      return card('拆解', '', inside);
+    }
+    inside += '<div class="dc-block"><div class="dc-label">钩子</div><div class="dc-quote">' + e(dc.hook) + '</div></div>'
+      + '<div class="dc-block"><div class="dc-label">结构</div><div class="dc-steps">'
+      + dc.structure.map(function (s, i) {
+        return '<div class="dc-step"><b>' + (i + 1) + '</b><span>' + e(s) + '</span></div>';
+      }).join('') + '</div></div>'
+      + '<div class="dc-block"><div class="dc-label">可核对依据</div>'
+      + dc.evidence.map(function (x) { return '<div class="dc-step"><b>✓</b><span>' + e(x) + '</span></div>'; }).join('') + '</div>'
+      + '<div class="dc-block"><div class="dc-label">可借壳点</div><div class="dc-tags">'
+      + dc.borrow.map(function (x) { return '<span class="pill">' + e(x) + '</span>'; }).join('') + '</div></div>'
+      + '<div class="dc-block"><div class="dc-label">风险</div><div class="hr-text" style="margin:0">' + e(dc.risk) + '</div></div>'
+      + '<div class="btn-row"><button class="btn btn-primary btn-sm" data-act="toTopic">转成选题卡</button>'
+      + '<button class="btn btn-sm" data-act="toggleSave" data-id="' + e(item.id) + '">'
+      + (S.saved.indexOf(item.id) >= 0 ? '取消收藏' : '收藏') + '</button>'
+      + '<button class="btn btn-sm" data-act="copySummary">复制摘要</button></div>';
+    return card('拆解', e(item.author), inside);
+  }
+
+  views.material = function () {
+    var tabs = '<div class="tabs">'
+      + [['feed', '外部内容'], ['saved', '我的收藏']].map(function (t) {
+        return '<button class="tab' + (S.materialTab === t[0] ? ' active' : '') + '" data-act="materialTab" data-t="'
+          + t[0] + '">' + t[1] + '</button>';
+      }).join('') + '</div>';
+    var pool = S.materialTab === 'saved' ? savedItems() : X.external_items;
+    var counts = {};
+    pool.forEach(function (i) { counts[i.source] = (counts[i.source] || 0) + 1; });
+    var used = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
+    var chips = '<div class="chips" style="margin-bottom:12px">'
+      + '<button class="chip' + (S.materialSource === 'all' ? ' active' : '') + '" data-act="materialSource" data-s="all">全部<span class="n">' + pool.length + '</span></button>'
+      + used.map(function (id) {
+        return '<button class="chip' + (S.materialSource === id ? ' active' : '') + '" data-act="materialSource" data-s="' + e(id) + '">'
+          + e(src(id).name) + '<span class="n">' + counts[id] + '</span></button>';
+      }).join('') + '</div>';
+    var feed = card('素材流', e('今日入库 221 条 · 已收藏 ' + S.saved.length + ' 条'), materialList(),
+      '<span class="muted">' + (S.materialTab === 'saved' ? '收藏夹' : '按来源筛选') + '</span>');
+    var filterBar = '<div class="card" style="padding:14px 18px;margin-bottom:14px">' + chips + '</div>';
+    return tabs + filterBar + '<div class="grid g31">' + feed + deconstructCard() + '</div>';
+  };
+
+  /* ---------- 运营 ---------- */
+  function insightRows() {
+    var adopted = S.insights.filter(function (g) { return g.status === 'adopted'; }).length;
+    return S.insights.map(function (g, i) {
+      var tone = g.status === 'rejected' ? ' t-rose' : g.status === 'undecided' ? ' t-amber' : '';
+      return '<div class="insight' + tone + '"><div class="insight-f">' + e(g.finding) + '</div>'
+        + '<div class="insight-b">依据：' + e(g.basis) + ' · 置信度 ' + e(g.confidence) + '</div>'
+        + '<div class="insight-foot"><div class="inline-badges">'
+        + '<span class="pill">回流 → ' + e(g.target) + '</span>'
+        + '<span class="pill">' + e(g.target_action) + '</span>' + b(g.status) + '</div>'
+        + '<div class="btn-row">' + (g.status === 'undecided'
+          ? '<button class="btn btn-sm" data-act="adoptInsight" data-i="' + i + '" data-v="adopted">采纳</button>'
+            + '<button class="btn btn-sm" data-act="adoptInsight" data-i="' + i + '" data-v="rejected">不采纳</button>'
+          : '<span class="muted">已记录</span>') + '</div></div></div>';
+    }).join('')
+      + '<div class="hr-text">已采纳 ' + adopted + ' 条 · 最近分析 ' + e(S.opsLastRun) + '</div>';
+  }
+
+  views.ops = function () {
+    var M = X.wechat_metrics;
+    var max = 2860;
+    var articleRows = M.articles.map(function (a) {
+      var n = Number(String(a.read).replace(/,/g, '')) || 0;
+      return '<tr><td>' + e(a.title) + '</td><td class="mono">' + e(a.date) + '</td>'
+        + '<td><span class="mbar"><i style="width:' + Math.round(n / max * 100) + '%"></i></span><span class="mono">' + e(a.read) + '</span></td>'
+        + '<td class="mono">' + e(a.share) + '</td><td class="mono">' + e(a.wow) + '</td><td class="mono">' + e(a.fav) + '</td>'
+        + '<td class="mono">' + e(a.comment) + '</td><td class="mono">' + e(a.follow) + '</td>'
+        + '<td>' + e(a.share_rate) + '</td></tr>';
+    }).join('');
+    var colors = ['#E0522D', '#EE7A3C', '#F2A03D', '#7C5CC4', '#2F6FD0', '#A3937F'];
+    var channelRows = M.channels.map(function (c, i) {
+      return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0">'
+        + '<span style="flex:0 0 78px;font-size:11.5px;color:#6E6155">' + e(c.name) + '</span>'
+        + '<div class="bar" style="flex:1"><i style="width:' + c.pct + '%;background:' + colors[i % colors.length] + '"></i></div>'
+        + '<span class="mono" style="flex:0 0 34px;text-align:right">' + c.pct + '%</span></div>';
+    }).join('');
+    return '<div class="stat-row">'
+      + '<div class="stat t-peach"><div class="stat-top"><span class="stat-ico">阅读</span><span class="stat-delta">+11.6%</span></div>'
+      + '<div class="stat-num">' + e(M.summary[0].value) + '</div><div class="stat-label">图文阅读次数</div><div class="stat-foot">' + e(M.period) + '</div></div>'
+      + '<div class="stat t-mint"><div class="stat-top"><span class="stat-ico">分享</span><span class="stat-delta">+1.2pt</span></div>'
+      + '<div class="stat-num">' + e(M.summary[1].value) + '</div><div class="stat-label">分享率</div><div class="stat-foot">高于同量级均值的 2 篇</div></div>'
+      + '<div class="stat t-lilac"><div class="stat-top"><span class="stat-ico">关注</span><span class="stat-delta">+326</span></div>'
+      + '<div class="stat-num">' + e(M.summary[2].value) + '</div><div class="stat-label">净增关注</div><div class="stat-foot">' + e(M.summary[2].foot) + '</div></div>'
+      + '<div class="stat t-sky"><div class="stat-top"><span class="stat-ico">在看</span><span class="stat-delta down">-0.3pt</span></div>'
+      + '<div class="stat-num">' + e(M.summary[3].value) + '</div><div class="stat-label">在看率</div><div class="stat-foot">' + e(M.summary[3].foot) + '</div></div>'
+      + '</div>'
+      + '<div class="grid g21"><div>'
+      + card('单篇表现', e(M.period), tbl(['标题', '日期', '阅读', '分享', '在看', '收藏', '评论', '新增关注', '分享率'], articleRows))
+      + '</div><div>'
+      + card('阅读来源', '', channelRows)
+      + card('关键比率', '', kv(M.ratios.map(function (r) {
+        return [e(r[0]), '<span class="mono">' + e(r[1]) + '</span>'];
+      })))
+      + '</div></div>'
+      + card('数据结论 · 回流下一轮', e('每条结论都能追到依据与去向'), insightRows(),
+        '<button class="btn btn-primary btn-sm" data-act="runOps">刷新结论</button>');
+  };
+
+  /* ---------- 动作 ---------- */
+  var actions = {
+    topicTab: function (el, ds) { S.topicTab = ds.t; COS.render(); },
+    topicSection: function (el, ds) { S.topicSection = ds.s; COS.render(); },
+    accountType: function (el, ds) { S.accountType = ds.t; COS.render(); },
+    sourceCat: function (el, ds) { S.sourceCat = ds.c; COS.render(); },
+    runDigest: function () {
+      S.digestRuns++;
+      S.digestLast = COS.now();
+      if (S.digestRuns === 1) {
+        X.topic_digest.generated_cards.forEach(function (c) { S.topicCards.push(clone(c)); });
+        COS.toast('已抓取 164 条素材 · 新增 2 张选题卡', 'ok');
+      } else COS.toast('来源已刷新 · 暂无新选题', 'ok');
+      COS.render();
+    },
+    decideCard: function (el, ds) {
+      var c = S.topicCards[Number(ds.i)];
+      if (!c) return;
+      c.status = 'adopted';
+      COS.toast('选题已拍板 · 进入 A 生产队列', 'ok');
+      COS.render();
+    },
+    previewPlat: function (el, ds) {
+      S.previewPlatform = ds.p;
+      S.draftId = draftsOf(ds.p)[0].id;
+      COS.render();
+    },
+    selectDraft: function (el, ds) { S.draftId = ds.id; COS.render(); },
+    copyBody: function () { copyText(plainText(selectedDraft())); },
+    runGate: function (el, ds) {
+      S.gateVerdict = ds.v;
+      S.gateFailIndex = ds.v === 'FAIL' ? 2 : -1;
+      COS.toast(ds.v === 'PASS' ? '闸门 PASS' : '闸门 FAIL · 摘要双源漂移', ds.v === 'PASS' ? 'ok' : 'err');
+      COS.render();
+    },
+    confirmPublish: function () {
+      if (S.gateVerdict !== 'PASS') { COS.toast('闸门未 PASS', 'err'); return; }
+      if (S.manualConfirms.filter(Boolean).length < 3) { COS.toast('人工确认未完成', 'err'); return; }
+      S.publishedConfirmed = true;
+      COS.toast('已登记手工发布', 'ok'); COS.render();
+    },
+    materialTab: function (el, ds) { S.materialTab = ds.t; S.materialSource = 'all'; COS.render(); },
+    materialSource: function (el, ds) { S.materialSource = ds.s; COS.render(); },
+    selectMaterial: function (el, ds) { S.materialId = ds.id; COS.render(); },
+    toggleSave: function (el, ds) {
+      var i = S.saved.indexOf(ds.id);
+      if (i >= 0) { S.saved.splice(i, 1); COS.toast('已取消收藏', 'ok'); }
+      else { S.saved.push(ds.id); COS.toast('已加入收藏', 'ok'); }
+      COS.render();
+    },
+    copySummary: function () {
+      var item = byId(X.external_items, S.materialId);
+      if (item) copyText(item.title + '\n' + item.excerpt);
+    },
+    toTopic: function () {
+      var item = byId(X.external_items, S.materialId);
+      if (!item) return;
+      if (S.topicCards.some(function (c) { return c.from_item === item.id; })) {
+        COS.toast('该素材已生成过选题卡', 'err'); return;
+      }
+      S.topicCards.push({
+        card_id: COS.uid('CARD'), section: 'B', title: item.title.slice(0, 22) + '…（借壳改写）',
+        angle: '素材拆解 · ' + item.author, refs: [item.source], five_dim: [4, 4, 4, 4, 3],
+        risk: '海外语境需转译，比例与案例不可直接引用', status: 'undecided', from_item: item.id
+      });
+      COS.toast('已生成选题卡 · 去选题库查看', 'ok');
+      COS.render();
+    },
+    runOps: function () {
+      S.opsRun = true; S.opsLastRun = COS.now();
+      if (!S.insights.some(function (i) { return i.id === X.ops_insights.new_on_run[0].id; })) {
+        S.insights.push(clone(X.ops_insights.new_on_run[0]));
+        COS.toast('已刷新 · 新增 1 条结论', 'ok');
+      } else COS.toast('数据已刷新 · 暂无新结论', 'ok');
+      COS.render();
+    },
+    adoptInsight: function (el, ds) {
+      var g = S.insights[Number(ds.i)];
+      if (!g) return;
+      g.status = ds.v;
+      COS.toast(ds.v === 'adopted' ? '已回流至' + g.target : '已记录不采纳', 'ok');
+      COS.render();
+    },
+    exportUp: function () {
+      if (!S.publishedConfirmed) { COS.toast('请先确认手工发布', 'err'); return; }
+      var s = buildUp();
+      COS.downloadJSON('cos-handoff-up-' + s.question_id + '.json', s);
+      S.upLog.push(s.handoff_id + ' · ' + COS.now());
+      COS.toast('up 交接单已导出', 'ok'); COS.render();
+    },
+    adopt: function (el, ds) {
+      var g = S.reflexSuggestions[Number(ds.i)];
+      if (!g) return;
+      g.adopted_by_user = ds.v;
+      COS.toast(ds.v === 'adopted' ? '已记录采纳' : '已记录不采纳', 'ok');
+      COS.render();
+    },
+    resetDemo: function () {
+      initState();
+      COS.toast('状态已重置', 'ok'); COS.render();
+    }
+  };
+
+  function onChange(el, ds) {
+    if (ds.change === 'manualConfirm') { S.manualConfirms[Number(ds.i)] = el.checked; COS.render(); }
+  }
+
+  function onFile(dir, v, obj, input) {
+    if (!v.ok) { COS.toast('导入失败：' + v.missing.join('；'), 'err'); input.value = ''; return; }
+    if (dir === 'down') {
+      var dup = S.importedDown.some(function (x) { return x.handoff_id === obj.handoff_id; });
+      if (dup) { COS.toast('该交接单已导入', 'err'); input.value = ''; return; }
+      if (obj.evidence_complete === false) { COS.toast('证据不完整，无法导入', 'err'); input.value = ''; return; }
+      S.importedDown.push(obj);
+      var q = obj.question || {};
+      ['wechat', 'xiaohongshu'].forEach(function (p) {
+        S.topicCards.push({
+          card_id: COS.uid('CARD'), section: 'A',
+          title: String(q.text || '').slice(0, 16) + '…（' + (p === 'wechat' ? '长图文' : '笔记') + '）',
+          angle: 'down 单 · 带原始回答证据', refs: ['DS-10', 'DS-04', 'DS-09'],
+          five_dim: p === 'wechat' ? [4, 4, 3, 4, 3] : [4, 2, 3, 3, 2],
+          risk: p === 'xiaohongshu' ? '平台包规则待验证' : '行业口径数字需逐项确认', status: 'undecided'
+        });
+      });
+      COS.toast('已导入，生成 2 张选题卡', 'ok');
+      COS.render();
+    }
+    if (dir === 'reflex') {
+      S.reflexSuggestions = (obj.suggestions || []).map(function (g) {
+        return {
+          suggestion_id: g.suggestion_id, target_field: g.target_field, old_value: g.old_value,
+          new_value: g.new_value, evidence: g.evidence, confidence: g.confidence,
+          adopted_by_user: g.adopted_by_user || 'undecided'
+        };
+      });
+      COS.toast('已导入 ' + S.reflexSuggestions.length + ' 条建议', 'ok');
+      COS.render();
+    }
+    input.value = '';
+  }
+
+  COS.mount({
+    product: 'content_studio', theme: 'studio', mark: 'CS', name: 'ContentStudio', role: '运营创作工作台',
+    title: 'ContentStudio · 运营创作工作台',
+    subtitle: '',
+    sideNote: '',
+    context: function () {
+      return packName(S.previewPlatform) + ' · ' + pendingTopics() + ' 张待拍板 · ' + draftsOf(S.previewPlatform).length + ' 篇稿件';
+    },
+    nav: [
+      { id: 'overview', label: '总览', group: '', num: '01' },
+      { id: 'topics', label: '选题', group: '', num: '02' },
+      { id: 'create', label: '创作', group: '', num: '03' },
+      { id: 'material', label: '素材', group: '', num: '04' },
+      { id: 'ops', label: '运营', group: '', num: '05' }
+    ],
+    views: views, actions: actions, onFile: onFile, onChange: onChange, initial: 'overview'
+  });
+})();
+</script>
+</body>
+</html>

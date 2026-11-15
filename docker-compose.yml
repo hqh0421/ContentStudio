@@ -1,0 +1,26 @@
+services:
+  contentstudio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: contentstudio:0.2.0
+    container_name: contentstudio
+    ports:
+      # 默认只绑本机；局域网访问改成 "8787:8787"，并同时设置 AUTH_USER/AUTH_PASS
+      - "127.0.0.1:8787:8787"
+    environment:
+      DATA_DIR: /data
+      APP_VERSION: "0.2.0"
+      NODE_NO_WARNINGS: "1"
+      # 模型走 OpenAI 兼容协议，也可以用面板配置；环境变量优先级低于面板
+      # LLM_API_KEY: sk-xxx
+      # DEEPSEEK_API_KEY: sk-xxx
+      # 公众号指标补齐
+      # WECHAT_APPID: wx...
+      # WECHAT_APPSECRET: ...
+      # 公网暴露前设置：
+      # AUTH_USER: admin
+      # AUTH_PASS: change-me
+    volumes:
+      - ./app/data:/data
+    restart: unless-stopped

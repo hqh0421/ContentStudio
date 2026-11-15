@@ -1,0 +1,37 @@
+# 依赖
+node_modules/
+app/node_modules/
+
+# 运行数据：真实文章、封面、数据库、备份（186MB+，含运营数据）
+app/data/*
+!app/data/.gitkeep
+
+# 数据库与备份
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+app/data/backups/
+
+# 本地临时
+.tmp-*
+*.log
+data-dev/
+app/data-dev/
+
+# 项目记忆与工具产物
+.workbuddy/
+.screenshots/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+
+# 环境与密钥
+.env
+.env.local
+*.pem

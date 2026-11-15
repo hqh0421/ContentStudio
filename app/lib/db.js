@@ -1,0 +1,167 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const DATA_DIR = process.env.DATA_DIR || path.resolve(process.cwd(), 'data');
+const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'contentstudio.db');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(path.join(DATA_DIR, 'media'), { recursive: true });
+
+export const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA foreign_keys = ON');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS articles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  no INTEGER,
+  title TEXT NOT NULL,
+  title_norm TEXT NOT NULL UNIQUE,
+  slug TEXT,
+  platform TEXT NOT NULL DEFAULT 'wechat',
+  status TEXT NOT NULL DEFAULT 'draft',
+  published_at TEXT,
+  type TEXT,
+  topic TEXT,
+  industry TEXT,
+  summary TEXT,
+  content_md TEXT,
+  cover_path TEXT,
+  media_dir TEXT,
+  reads INTEGER,
+  shares INTEGER,
+  follows INTEGER,
+  favorites INTEGER,
+  msgid TEXT,
+  source TEXT DEFAULT 'manual',
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_articles_platform ON articles(platform, status);
+CREATE INDEX IF NOT EXISTS idx_articles_reads ON articles(reads DESC);
+
+CREATE TABLE IF NOT EXISTS metrics_daily (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT,
+  msgid TEXT,
+  title TEXT,
+  reads_people INTEGER,
+  reads INTEGER,
+  shares_people INTEGER,
+  shares INTEGER,
+  favorites INTEGER,
+  delivered INTEGER,
+  UNIQUE(date, msgid)
+);
+
+CREATE TABLE IF NOT EXISTS read_sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  period_start TEXT,
+  period_end TEXT,
+  scene TEXT,
+  reads INTEGER,
+  shares INTEGER,
+  UNIQUE(period_start, period_end, scene)
+);
+
+CREATE TABLE IF NOT EXISTS follower_sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT,
+  code TEXT,
+  source TEXT,
+  follows INTEGER,
+  unfollows INTEGER,
+  UNIQUE(date, code)
+);
+
+CREATE TABLE IF NOT EXISTS topics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  section TEXT NOT NULL DEFAULT 'A',
+  title TEXT NOT NULL,
+  angle TEXT,
+  status TEXT NOT NULL DEFAULT 'undecided',
+  refs_json TEXT DEFAULT '[]',
+  five_dim_json TEXT DEFAULT '[3,3,3,3,3]',
+  risk TEXT,
+  source_article_id INTEGER,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_topics_section ON topics(section, status);
+
+CREATE TABLE IF NOT EXISTS publications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  article_id INTEGER NOT NULL,
+  platform TEXT NOT NULL,
+  url TEXT,
+  published_at TEXT,
+  gate_verdict TEXT,
+  manual_publish TEXT DEFAULT 'confirmed_by_user',
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS insight_status (
+  insight_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'undecided',
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id TEXT PRIMARY KEY,
+  skill_id TEXT NOT NULL,
+  task TEXT,
+  params_json TEXT DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'running',
+  model TEXT,
+  steps_json TEXT DEFAULT '[]',
+  result_json TEXT,
+  error TEXT,
+  prompt_tokens INTEGER DEFAULT 0,
+  completion_tokens INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_created ON agent_runs(created_at DESC);
+`);
+
+/** 幂等补列：老库升级时不用重建表 */
+function ensureColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some(c => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
+}
+ensureColumn('topics', 'origin', "origin TEXT DEFAULT 'manual'");
+ensureColumn('topics', 'run_id', 'run_id TEXT');
+
+export function getSetting(key, fallback = null) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : fallback;
+}
+
+export function setSetting(key, value) {
+  db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(key, String(value));
+}
+
+export function transaction(fn) {
+  db.exec('BEGIN');
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export { DATA_DIR, DB_PATH };

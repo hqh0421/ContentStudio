@@ -1,0 +1,130 @@
+{
+  "analyses": [
+    {
+      "id": "ca-20261114-contentstudio-v13",
+      "timestamp": "2026-11-14T21:46:00+08:00",
+      "competitors": ["新榜", "易撰", "壹伴助手", "西瓜数据", "BuzzSumo", "Semrush Content Toolkit", "扣子 Coze", "继续用现有土办法"],
+      "feature_focus": "选题情报 / 对标账号 / 公众号运营数据 / AI 创作流水线 / 回流闭环",
+      "analysis_depth": "detailed",
+      "feature_matrix": {
+        "多源选题情报": {
+          "our_product": "v1.2: not_offered; v1.3_target: supported",
+          "新榜": { "status": "supported", "confidence": "high", "source": { "url": "https://www.newrank.cn/", "fetched_at": "2026-11-14" } },
+          "易撰": { "status": "supported", "confidence": "low", "source": { "url": "https://www.yizhuan5.com/Common/Notice/Document", "fetched_at": "2026-11-14" } },
+          "壹伴助手": { "status": "partial", "confidence": "low", "source": { "url": "https://yiban.io/geo/43515", "fetched_at": "2026-11-14" } },
+          "西瓜数据": { "status": "supported", "confidence": "high", "source": { "url": "https://data.xiguaji.com/about/features", "fetched_at": "2026-11-14" } },
+          "BuzzSumo": { "status": "supported", "confidence": "high", "source": { "url": "https://buzzsumo.com/pricing?page_id=134990046013", "fetched_at": "2026-11-14" } },
+          "Semrush": { "status": "supported", "confidence": "high", "source": { "url": "https://nl.semrush.com/contentshake/ai-writer/", "fetched_at": "2026-11-14" } },
+          "扣子": { "status": "unknown", "confidence": "low", "source": { "url": "https://docs.coze.cn/what_is_coze", "fetched_at": "2026-11-14" } }
+        },
+        "对标账号分类与监测": {
+          "our_product": "v1.2: not_offered; v1.3_target: supported",
+          "新榜": { "status": "supported", "confidence": "high", "source": { "url": "https://www.newrank.cn/", "fetched_at": "2026-11-14" } },
+          "易撰": { "status": "supported", "confidence": "low", "source": { "url": "https://www.yizhuan5.com/Common/Notice/Document", "fetched_at": "2026-11-14" } },
+          "西瓜数据": { "status": "supported", "confidence": "high", "source": { "url": "https://data.xiguaji.com/about/features", "fetched_at": "2026-11-14" } },
+          "BuzzSumo": { "status": "partial", "confidence": "high", "source": { "url": "https://buzzsumo.com/pricing?page_id=134990046013", "fetched_at": "2026-11-14" } }
+        },
+        "数据驱动选题 Agent 产出选题卡或 Brief": {
+          "our_product": "v1.2: not_offered; v1.3_target: supported",
+          "BuzzSumo": { "status": "supported", "confidence": "high", "source": { "url": "https://buzzsumo.com/pricing?page_id=134990046013", "fetched_at": "2026-11-14" } },
+          "Semrush": { "status": "supported", "confidence": "high", "source": { "url": "https://de.semrush.com/contentshake/vs-chatgpt/", "fetched_at": "2026-11-14" } },
+          "新榜": { "status": "partial", "confidence": "high", "source": { "url": "https://newrank.cn/resource", "fetched_at": "2026-11-14" } }
+        },
+        "公众号后台常用指标分析": {
+          "our_product": "v1.2: not_offered; v1.3_target: supported",
+          "西瓜数据": { "status": "supported", "confidence": "high", "source": { "url": "https://data.xiguaji.com/help/detail/29.html", "fetched_at": "2026-11-14" } },
+          "壹伴助手": { "status": "supported", "confidence": "low", "source": { "url": "https://yiban.io/geo/43515", "fetched_at": "2026-11-14" } },
+          "新榜": { "status": "supported", "confidence": "high", "source": { "url": "https://www.newrank.cn/", "fetched_at": "2026-11-14" } }
+        },
+        "分析 Agent 产出策略结论": {
+          "our_product": "v1.2: not_offered; v1.3_target: supported",
+          "Semrush": { "status": "supported", "confidence": "high", "source": { "url": "https://nl.semrush.com/contentshake/ai-writer/", "fetched_at": "2026-11-14" } },
+          "扣子": { "status": "supported", "confidence": "high", "source": { "url": "https://docs.coze.cn/what_is_coze", "fetched_at": "2026-11-14" } },
+          "壹伴助手": { "status": "partial", "confidence": "low", "source": { "url": "https://yiban.io/geo/43515", "fetched_at": "2026-11-14" } }
+        },
+        "结论回流下一轮创作": {
+          "our_product": "v1.2: partial; v1.3_target: supported",
+          "Semrush": { "status": "partial", "confidence": "medium", "source": { "url": "https://nl.semrush.com/contentshake/ai-writer/", "fetched_at": "2026-11-14" } },
+          "扣子": { "status": "partial", "confidence": "medium", "source": { "url": "https://docs.coze.cn/what_is_coze", "fetched_at": "2026-11-14" } },
+          "其余": { "status": "unknown", "confidence": "low", "source": { "url": "https://www.newrank.cn/", "fetched_at": "2026-11-14" } }
+        },
+        "多 Agent 流水线生成": {
+          "our_product": "v1.2: partial; v1.3_target: supported",
+          "扣子": { "status": "supported", "confidence": "high", "source": { "url": "https://docs.coze.cn/what_is_coze", "fetched_at": "2026-11-14" } },
+          "Semrush": { "status": "partial", "confidence": "high", "source": { "url": "https://www.coze.cn/open/docs/cozespace", "fetched_at": "2026-11-14" } }
+        },
+        "人工拍板与只读发布闸门": {
+          "our_product": "v1.2: supported; v1.3_target: supported",
+          "竞品": { "status": "unknown", "confidence": "low", "source": { "url": "https://buzzsumo.com/pricing?page_id=134990046013", "fetched_at": "2026-11-14" } }
+        },
+        "一键发布与矩阵任务考核": {
+          "our_product": "strategic_omission",
+          "新榜": { "status": "supported", "confidence": "high", "source": { "url": "https://newrank.cn/resource", "fetched_at": "2026-11-14" } },
+          "壹伴助手": { "status": "supported", "confidence": "low", "source": { "url": "https://yiban.io/geo/43515", "fetched_at": "2026-11-14" } },
+          "Semrush": { "status": "supported", "confidence": "high", "source": { "url": "https://nl.semrush.com/contentshake/ai-writer/", "fetched_at": "2026-11-14" } }
+        }
+      },
+      "gaps": {
+        "missing_features": [
+          { "feature": "多源选题数据接入 + 分类型对标账号", "supported_by": ["新榜", "易撰", "西瓜数据", "BuzzSumo"], "confidence": "high" },
+          { "feature": "数据驱动选题 Agent 产出选题卡 / Brief", "supported_by": ["BuzzSumo", "Semrush Content Toolkit"], "confidence": "high" },
+          { "feature": "公众号常用指标 → 分析结论 → 回流创作", "supported_by": ["西瓜数据", "壹伴助手", "Semrush Content Toolkit"], "confidence": "medium" },
+          { "feature": "多 Agent 接力 + 显式产物", "supported_by": ["扣子 Coze", "Semrush Content Toolkit"], "confidence": "high" }
+        ],
+        "unique_advantages": [
+          { "feature": "D-1 只读闸门 + 四处人工拍板 + 证据链", "confidence": "low", "basis": "7 家官方功能页均未出现同类机制；未命中不等于不存在" },
+          { "feature": "down / up / reflex 三向交接单闭环", "confidence": "high", "basis": "内部契约 ContentOS-Shared/跨产品双向交接协议.md" },
+          { "feature": "零真实账号口径、单文件离线可演示完整闭环", "confidence": "high", "basis": "内部构建链 build.js / verify-prototypes.js" }
+        ],
+        "strategic_omissions": ["一键发布", "矩阵任务派发与积分考核", "多租户权限", "广告投放与报价", "跨平台一键分发"]
+      },
+      "opportunities": [
+        { "opportunity": "把竞品分段的数据能力收成单人编辑部的闭环：多源选题 Agent → 流水线 Agent → 公众号数据 → 分析 Agent 回流", "confidence": "medium", "basis": "7 家各自只覆盖一段；官方页未见端到端闭环" },
+        { "opportunity": "数据源与对标账号做成可插拔配置，不自研采集", "confidence": "medium", "basis": "BuzzSumo API / 扣子 MCP / 新榜矩阵通已覆盖采集" },
+        { "opportunity": "结论回流保留人工采纳，与只读闸门共同构成可信边界", "confidence": "medium", "basis": "S9 打分优化 + 内部 SOP 红线" }
+      ],
+      "recommendations": [
+        { "recommendation": "11 段视图收敛为总览 / 选题 / 创作 / 运营四个大模块，验证脚本期望数同步改为 4", "priority": "high", "owner_side_next_step": "重写 content-studio.src.html 的 nav 与 views；更新 verify-prototypes.js", "data_point": "竞品按选题→创作→运营分段（S1/S5/S8/S9）+ 用户本轮反馈模块过多" },
+        { "recommendation": "选题页新增 10 个数据源、5 类对标账号，选题卡逐张列出多源参考依据", "priority": "high", "owner_side_next_step": "demo-seed.json 增加 content_studio_ext；build.js 加引用一致性自检", "data_point": "S1/S3/S6/S8 的榜单、爆文、作者监控、Question Analyzer" },
+        { "recommendation": "运营页只做公众号常用指标 + 分析 Agent 结论，每条结论写明回流去向与采纳状态", "priority": "high", "owner_side_next_step": "指标名沿用公众号后台口径；回流记录进页面状态", "data_point": "S7 用户分析/图文分析字段；S5/S6 数据分析；S9 content scoring" },
+        { "recommendation": "创作页改 8 个 Agent 接力，保留 D-1 闸门与手工发布 guard", "priority": "high", "owner_side_next_step": "agent_roles 映射写入 ext，阶段定义仍只来自 contract.json", "data_point": "S9/S11/S12 + 内部创作内核契约" },
+        { "recommendation": "真实平台 API 接入列为 Later，首版只展示接入状态与用途", "priority": "medium", "owner_side_next_step": "原型不接真实数据；PRD 标注后续评估", "data_point": "S8 API / S11 MCP / S2 矩阵通" }
+      ],
+      "fact_inference_separation": {
+        "facts": "各产品官方页列出的功能名、公众号后台指标字段、内部交接单契约",
+        "inferences": "闭环机会、独有优势、模块收敛决策、战略取舍；均带 basis 与 confidence"
+      },
+      "unknowns": ["易撰当前套餐与功能细节（官方帮助文档 404）", "壹伴 30+ 数据维度具体字段", "7 家是否支持分析结论自动写回下一轮创作配置", "各产品定价与用户规模（本次不纳入决策）"]
+    }
+  ],
+  "search_record": {
+    "search_queries_used": [
+      "新榜 2026 公众号 选题 爆文 数据 对标账号 功能 官网",
+      "易撰 2026 自媒体 选题库 爆文素材 数据分析 功能",
+      "壹伴助手 2026 微信公众号 数据分析 AI 写作 编辑器 功能",
+      "BuzzSumo 2026 content discovery topic research competitor analysis features",
+      "微信公众平台 公众号 数据统计 指标 阅读次数 分享 收藏 新增关注人数 官方说明 2026",
+      "西瓜数据 2026 公众号 对标账号 监测 爆文 数据 功能",
+      "Semrush ContentShake AI 2026 content ideas generate briefs features official",
+      "扣子 Coze 2026 内容创作 工作流 智能体 选题 生成 官方 介绍"
+    ],
+    "sources_accessed": [
+      { "url": "https://www.newrank.cn/", "title": "新榜官网", "used_for": "榜单/创作者工具/数据工具核验" },
+      { "url": "https://newrank.cn/resource", "title": "新榜介绍", "used_for": "矩阵通/GEO 数智核验" },
+      { "url": "https://www.yizhuan5.com/Common/Notice/Document", "title": "易撰帮助文档", "used_for": "自媒体库/爆文精选/作者监控（404，索引快照）" },
+      { "url": "https://www.pmkg.net/sites/1201.html", "title": "易撰功能第三方汇编", "used_for": "话题库/作者监测补充" },
+      { "url": "https://yiban.io/geo/43515", "title": "壹伴自营评测文", "used_for": "AI 写作+数据分析功能名核验（低置信）" },
+      { "url": "https://data.xiguaji.com/about/features", "title": "西瓜数据功能介绍", "used_for": "对比/监控/趋势核验" },
+      { "url": "https://data.xiguaji.com/help/detail/29.html", "title": "公众号后台数据说明", "used_for": "指标字段核验" },
+      { "url": "https://buzzsumo.com/pricing?page_id=134990046013", "title": "BuzzSumo 官方功能表", "used_for": "Ideas/Brief/Analyzer 核验" },
+      { "url": "https://nl.semrush.com/contentshake/ai-writer/", "title": "Semrush Content Toolkit", "used_for": "生成/打分/brand voice 核验" },
+      { "url": "https://de.semrush.com/contentshake/vs-chatgpt/", "title": "ContentShake 官方对比页", "used_for": "数据驱动选题核验" },
+      { "url": "https://docs.coze.cn/what_is_coze", "title": "扣子官方文档", "used_for": "多 Agent/技能/MCP/Panel 核验" },
+      { "url": "https://www.coze.cn/open/docs/cozespace", "title": "扣子产品文档", "used_for": "全流程创作工作流核验" },
+      { "url": "https://www.jizhil.com/gzhdata/15189.html", "title": "公众号实时数据指南", "used_for": "指标四类划分参考" }
+    ],
+    "fetched_at": "2026-11-14"
+  },
+  "report_path": "docs/product/competitive-analysis/自媒体创作运营产品对标-2026-11-14.md",
+  "last_updated": "2026-11-14T21:46:00+08:00"
+}
