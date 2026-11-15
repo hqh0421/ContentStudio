@@ -194,6 +194,81 @@ CREATE TABLE IF NOT EXISTS pipeline_runs (
   finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_created ON pipeline_runs(created_at DESC);
+
+/* 后台发表记录：微信 freepublish/batchget 或「发表记录.csv」。
+   与业务发布登记表 publications（闸门 + 人工确认）语义不同，不混用。 */
+CREATE TABLE IF NOT EXISTS wechat_publish_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  msgid TEXT NOT NULL UNIQUE,
+  title TEXT,
+  published_at TEXT,
+  publish_type TEXT,
+  article_id INTEGER,
+  url TEXT,
+  source TEXT DEFAULT 'csv',
+  pulled_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pub_records_date ON wechat_publish_records(published_at DESC);
+
+/* 单篇详情：后台「文章转化.csv」的完读率 / 阅读时长 / 点赞在看 / 分享回流等。
+   这些是 datacube 单篇接口的数据，账号未认证时以导出为准。 */
+CREATE TABLE IF NOT EXISTS article_details (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  msgid TEXT NOT NULL UNIQUE,
+  article_id INTEGER,
+  title TEXT,
+  published_at TEXT,
+  captured_at TEXT,
+  read_uv INTEGER,
+  follow_after_read_uv INTEGER,
+  share_uv INTEGER,
+  collection_uv INTEGER,
+  finished_read_ratio REAL,
+  avg_read_time REAL,
+  like_cnt INTEGER,
+  zaikan_cnt INTEGER,
+  comment_cnt INTEGER,
+  listen_uv INTEGER,
+  st_send_uv INTEGER,
+  st_read_pv INTEGER,
+  st_fans_share_pv INTEGER,
+  st_all_share_pv INTEGER,
+  st_read_in_share_scene_pv INTEGER,
+  source TEXT DEFAULT 'csv'
+);
+CREATE INDEX IF NOT EXISTS idx_article_details_article ON article_details(article_id);
+
+CREATE TABLE IF NOT EXISTS article_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  article_id INTEGER,
+  comment_id TEXT NOT NULL UNIQUE,
+  article_title TEXT,
+  article_published_at TEXT,
+  nickname TEXT,
+  commented_at TEXT,
+  content TEXT,
+  likes INTEGER,
+  featured TEXT,
+  pinned TEXT,
+  author_reaction TEXT,
+  author_replied TEXT,
+  reply TEXT,
+  article_comment_total INTEGER,
+  pulled_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_comments_article ON article_comments(article_id, commented_at DESC);
+
+CREATE TABLE IF NOT EXISTS promotion_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT,
+  article_id INTEGER,
+  title TEXT,
+  beans REAL,
+  cny REAL,
+  observed_follows INTEGER,
+  note TEXT,
+  UNIQUE(date, title)
+);
 `);
 
 /** 幂等补列：老库升级时不用重建表 */

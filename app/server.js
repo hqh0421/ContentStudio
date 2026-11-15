@@ -9,7 +9,8 @@ import { chat, publicConfig } from './lib/llm.js';
 import { publicImage, generateCover, coverHistory } from './lib/image.js';
 import {
   publicWechat, checkConnection, pushDraft, draftHistory,
-  listRemoteDrafts, syncAll, deleteDraft
+  listRemoteDrafts, syncAll, deleteDraft,
+  pullPublicationRecords, fetchPublishedArticle
 } from './lib/wechat.js';
 import {
   IMPORT_DIR, discoverSources, importMetrics
@@ -19,7 +20,7 @@ import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 
 const PORT = Number(process.env.PORT || 8787);
-const APP_VERSION = process.env.APP_VERSION || '0.3.1';
+const APP_VERSION = process.env.APP_VERSION || '0.3.2';
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const AUTH_USER = process.env.AUTH_USER || '';
@@ -265,8 +266,13 @@ app.get('/api/metrics', (req, res) => {
     files: discoverSources(IMPORT_DIR).map(s => ({ label: s.label, file: s.file, mtime: s.mtime, rows: null })),
     lastImport: getSetting('last_csv_import_at') || ''
   };
+  const extra = {
+    publishRecords: db.prepare('SELECT COUNT(*) n FROM wechat_publish_records').get().n,
+    articleDetails: db.prepare('SELECT COUNT(*) n FROM article_details').get().n,
+    comments: db.prepare('SELECT COUNT(*) n FROM article_comments').get().n
+  };
   res.json({
-    articles, byType, byWeek, sources, followers, trend, csv,
+    articles, byType, byWeek, sources, followers, trend, csv, extra,
     coverage: articles.length ? +(measured / articles.length * 100).toFixed(1) : 0
   });
 });
@@ -506,6 +512,90 @@ app.post('/api/covers/generate', wrap(async (req, res) => {
   res.json(out);
 }));
 
+/* ---------------- 发布记录 / 单篇详情（在线优先，48001 自动降级后台导出） ---------------- */
+
+function publicationList(q = '', limit = 200) {
+  const items = db.prepare(`SELECT p.*, a.title AS local_title, a.status AS article_status
+      FROM wechat_publish_records p LEFT JOIN articles a ON a.id = p.article_id
+      ORDER BY (p.published_at IS NULL), p.published_at DESC, p.id DESC LIMIT ?`)
+    .all(Math.min(500, Math.max(1, limit)));
+  const total = db.prepare('SELECT COUNT(*) n FROM wechat_publish_records').get().n;
+  const matched = db.prepare('SELECT COUNT(*) n FROM wechat_publish_records WHERE article_id IS NOT NULL').get().n;
+  return {
+    items: q ? items.filter(r => String(r.title || '').includes(q) || String(r.msgid).includes(q)) : items,
+    total, matched, unmatched: total - matched,
+    lastPull: getSetting('last_publication_pull_at') || ''
+  };
+}
+
+/** 单篇详情聚合：文章 + 累计 + 转化 + 发布记录 + 每日明细 + 评论 + 封面 + 草稿。 */
+function articleDetailBundle(id) {
+  const a = db.prepare('SELECT * FROM articles WHERE id = ?').get(id);
+  if (!a) return null;
+  const msgid = String(a.msgid || '');
+  const key = msgid || '__none__';
+  return {
+    article: articleDetail(a),
+    detail: db.prepare('SELECT * FROM article_details WHERE article_id=? OR msgid=? ORDER BY id DESC LIMIT 1').get(id, key),
+    record: db.prepare('SELECT * FROM wechat_publish_records WHERE article_id=? OR msgid=? ORDER BY id DESC LIMIT 1').get(id, key),
+    registered: db.prepare('SELECT * FROM publications WHERE article_id=? ORDER BY id DESC LIMIT 1').get(id),
+    daily: db.prepare(`SELECT date,reads_people,reads,shares_people,shares,favorites,delivered FROM metrics_daily
+        WHERE msgid=? OR title=? ORDER BY date DESC LIMIT 14`).all(key, a.title).reverse(),
+    comments: db.prepare('SELECT * FROM article_comments WHERE article_id=? ORDER BY commented_at DESC LIMIT 30').all(id),
+    covers: db.prepare('SELECT id,url,provider,model,created_at FROM cover_generations WHERE article_id=? ORDER BY id DESC LIMIT 6').all(id),
+    drafts: db.prepare(`SELECT id,media_id,title,status,pushed_at FROM wechat_drafts
+        WHERE article_id=? AND status<>'deleted' ORDER BY id DESC LIMIT 5`).all(id)
+  };
+}
+
+app.get('/api/publications', (req, res) => {
+  res.json(publicationList(String(req.query.q || ''), Number(req.query.limit) || 200));
+});
+
+app.post('/api/publications/pull', wrap(async (req, res) => {
+  let source = 'wechat-api', fallback_reason = '', pulled = null, imported = null;
+  try {
+    pulled = await pullPublicationRecords();
+  } catch (err) {
+    if (!/48001|未授权/.test(err.message)) throw err;
+    source = 'csv';
+    fallback_reason = err.message;
+    imported = importMetrics({});
+  }
+  setSetting('last_publication_pull_at', new Date().toISOString());
+  res.json({ source, fallback_reason, pulled, imported, ...publicationList() });
+}));
+
+app.get('/api/articles/:id/detail', (req, res) => {
+  const bundle = articleDetailBundle(Number(req.params.id));
+  if (!bundle) return res.status(404).json({ error: '文章不存在' });
+  res.json(bundle);
+});
+
+app.post('/api/articles/:id/detail/pull', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const before = articleDetailBundle(id);
+  if (!before) return res.status(404).json({ error: '文章不存在' });
+  const key = String(before.record?.msgid || before.article.msgid || '');
+  let source = 'wechat-api', fallback_reason = '', online = null;
+  if (!key) {
+    source = 'csv';
+    fallback_reason = '这篇文章没有 msgid，无法调用在线单篇接口，已改用后台导出刷新';
+  } else {
+    try {
+      online = await fetchPublishedArticle(key);
+    } catch (err) {
+      if (!/48001|未授权/.test(err.message)) throw err;
+      source = 'csv';
+      fallback_reason = err.message;
+    }
+  }
+  // 在线接口只给正文 / 链接，指标仍以导出为准；两条通道都刷新一次数据
+  const imported = importMetrics({});
+  setSetting('last_detail_pull_at', new Date().toISOString());
+  res.json({ source, fallback_reason, online, imported, ...articleDetailBundle(id) });
+}));
+
 /* ---------------- 后台导出 CSV 导入（datacube 未授权时的数据主通道） ---------------- */
 app.get('/api/metrics/sources', (req, res) => {
   res.json({ dir: IMPORT_DIR, items: discoverSources(IMPORT_DIR), lastImport: getSetting('last_csv_import_at') || '' });
@@ -515,7 +605,7 @@ app.post('/api/metrics/import', wrap(async (req, res) => {
   const { dry_run = false, overwrite = false } = req.body || {};
   const out = importMetrics({ dryRun: Boolean(dry_run), overwrite: Boolean(overwrite) });
   if (!out.files.length) {
-    return res.status(400).json({ error: `没有找到后台导出的 CSV。把「文章累计 / 文章明细 / 每日总览 / 发表记录 / 阅读来源 / 关注来源」放到 ${IMPORT_DIR}（或直接在下方上传文件）`, ...out });
+    return res.status(400).json({ error: `没有找到后台导出的 CSV。把「发表记录 / 文章累计 / 文章明细 / 每日总览 / 阅读来源 / 关注来源 / 文章转化 / 文章评论 / 投流记录」放到 ${IMPORT_DIR}（或直接在下方上传文件）`, ...out });
   }
   res.json(out);
 }));
@@ -523,15 +613,15 @@ app.post('/api/metrics/import', wrap(async (req, res) => {
 app.post('/api/metrics/import/upload', wrap(async (req, res) => {
   const files = (req.body || {}).files;
   if (!Array.isArray(files) || !files.length) return res.status(400).json({ error: '没有收到 CSV 文件' });
-  if (files.length > 10 || files.some(f => typeof f.text !== 'string' || f.text.length > 2 * 1024 * 1024)) {
-    return res.status(400).json({ error: '最多 10 个 CSV，且单个文件不超过 2MB' });
+  if (files.length > 12 || files.some(f => typeof f.text !== 'string' || f.text.length > 2 * 1024 * 1024)) {
+    return res.status(400).json({ error: '最多 12 个 CSV，且单个文件不超过 2MB' });
   }
   const out = importMetrics({
     texts: files.map(f => ({ name: String(f.name || ''), text: f.text })),
     dryRun: Boolean((req.body || {}).dry_run),
     overwrite: Boolean((req.body || {}).overwrite)
   });
-  if (!out.files.length) return res.status(400).json({ error: '文件名不在支持的六类导出之列', ...out });
+  if (!out.files.length) return res.status(400).json({ error: '文件名不在支持的九类导出之列', ...out });
   res.json(out);
 }));
 

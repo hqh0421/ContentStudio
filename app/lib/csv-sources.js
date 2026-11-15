@@ -11,7 +11,10 @@ export const CSV_FILES = [
   { key: 'daily', name: '文章明细.csv', label: '文章每日明细' },
   { key: 'overview', name: '每日总览.csv', label: '每日总览' },
   { key: 'readSources', name: '阅读来源.csv', label: '阅读来源' },
-  { key: 'followSources', name: '关注来源.csv', label: '关注来源' }
+  { key: 'followSources', name: '关注来源.csv', label: '关注来源' },
+  { key: 'conversions', name: '文章转化.csv', label: '单篇转化详情' },
+  { key: 'comments', name: '文章评论.csv', label: '文章评论' },
+  { key: 'promotions', name: '投流记录.csv', label: '投流记录' }
 ];
 
 /** 扫描目录及其「每日数据」子目录，每类文件取 mtime 最新的一份。 */

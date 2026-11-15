@@ -1,4 +1,4 @@
-# 部署与运维（0.3.1）
+# 部署与运维（0.3.2）
 
 ## 1. 前置
 
@@ -19,7 +19,7 @@ node scripts/backup.mjs
 cd ..
 
 # 2) 构建镜像（显式版本）
-docker build -t contentstudio:0.3.1 .
+docker build -t contentstudio:0.3.2 .
 
 # 3) 启动
 docker compose up -d
@@ -210,7 +210,7 @@ Agent 工具也暴露了 `generate_cover` / `push_wechat_draft` / `list_wechat_d
 
 ### 12.6 后台导出 CSV 通道（0.3.1）
 
-支持六类文件，自动取 mtime 最新的一份：`发表记录.csv`、`文章累计.csv`、`文章明细.csv`、`每日总览.csv`、`阅读来源.csv`、`关注来源.csv`。
+支持九类文件，自动取 mtime 最新的一份：`发表记录.csv`、`文章累计.csv`、`文章明细.csv`、`每日总览.csv`、`阅读来源.csv`、`关注来源.csv`、`文章转化.csv`（单篇详情）、`文章评论.csv`、`投流记录.csv`。
 
 ```
 # 宿主机执行：把后台最新导出复制进容器能读到的数据卷
@@ -223,6 +223,20 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: application/json' -d '{}'
 ```
 
-也可以不复制文件，直接在运营页「上传 CSV」多选这六个文件。数据卷位置：`app/data/import/`，已被 `.gitignore` 排除。
+也可以不复制文件，直接在运营页「上传 CSV」多选这九个文件（单次最多 12 个、每个不超过 2MB）。数据卷位置：`app/data/import/`，已被 `.gitignore` 排除。
 
 **口径保护**：默认只填补 `reads IS NULL` 的文章，不覆盖已有累计指标，避免新旧导出口径不同把历史数字改小；需要强制刷新时传 `overwrite: true`。`发表记录` 只补空的 `msgid` 与发表日期，不改稿件状态。每日明细、总览、来源分布按唯一键 upsert，可重复导入。解析与写库只有一份实现：`app/lib/metrics-csv.js`；文件名与「取最新」规则在 `app/lib/csv-sources.js`，全量导入脚本 `import-wechat.mjs` 与运行版接口共用。
+
+### 12.7 发布记录、单篇详情与存储说明（0.3.2）
+
+同一 AppID 下 `freepublish/batchget`（发布记录）、`freepublish/get`（单篇详情）、`comment/list`（评论）同样返回 `48001`；`draft/batchget`、`draft/get`、`material/*` 正常。因此这两项能力也是**在线优先 + 后台导出兜底**：
+
+| 动作 | 入口 | 在线通道 | 降级 |
+|:--|:--|:--|:--|
+| 拉发布记录 | 运营页「拉取发布记录」 / `POST /api/publications/pull` | `freepublish/batchget` 分页拉全量，写 `wechat_publish_records(source='wechat-api')` | 48001 → 跑九类 CSV 导入，返回 `source='csv'` 与原因，UI 如实标注 |
+| 拉单篇详情 | 单篇表现「查看」→ 弹层「重新拉取这一篇」 / `POST /api/articles/:id/detail/pull` | `freepublish/get` 取正文与原文链接 | 48001 / 无 msgid → 刷新 CSV 后返回聚合详情 |
+| 查看单篇详情 | `GET /api/articles/:id/detail` | 聚合 `articles` + `article_details` + `wechat_publish_records` + `metrics_daily` + `article_comments` + 封面 + 草稿 | 只读，不依赖在线接口 |
+
+九类导出新增落库位置：`发表记录.csv` → `wechat_publish_records`（含未匹配到本地文章的记录）；`文章转化.csv` → `article_details`（完读率、平均阅读时长、点赞在看、分享回流阅读等）；`文章评论.csv` → `article_comments`；`投流记录.csv` → `promotion_records`。业务发布登记表 `publications`（D-1 闸门 + 人工确认）语义不同，保持独立。**`文章转化.csv` 是单篇快照，只用于填补 `articles.reads` 的空缺，即使 `overwrite:true` 也不覆盖已有累计值**。
+
+**存储形态**：结构化数据全部在 **SQLite 数据库**（Node 22 内置 `node:sqlite`），运行文件为 `/data/contentstudio.db`，经 `./app/data:/data` 卷持久化，容器内路径与宿主机 `app/data/contentstudio.db` 是同一份；配置存 `settings` 表，凭据只在本机 `.env`（不入库）。**本地文件**仅用于非结构化资产：封面与媒体文件 `app/data/media/`、后台导出原件 `app/data/import/`、导入报告 `app/data/import-report.json`、备份 `app/data/backups/`。备份走 `POST /api/admin/backup`（服务进程内在线备份，不要外部进程直接复制运行中的 SQLite）。

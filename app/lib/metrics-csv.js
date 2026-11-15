@@ -1,9 +1,10 @@
 /**
  * 公众号后台导出 CSV 的唯一解析 / 入库入口。
  *
- * 背景：该 AppID 的 datacube 数据接口返回 48001（未授权），草稿箱与素材接口正常。
- * 因此运营数据以「后台导出 CSV」为权威来源：导入脚本、REST 接口、一键流水线
- * 的拉数据步骤全部复用本模块，不再各自写第二份 CSV 解析与写库逻辑。
+ * 背景：该 AppID 的 datacube / freepublish / comment 数据接口均返回 48001（未授权），
+ * 草稿箱与素材接口正常。因此运营数据以「后台导出 CSV」为权威来源：导入脚本、
+ * REST 接口、发布记录拉取、单篇详情拉取、一键流水线的拉数据步骤全部复用本模块，
+ * 不再各自写第二份 CSV 解析与写库逻辑。支持九类导出（见 csv-sources.js）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -100,19 +101,20 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
     return parseCsv(text);
   };
 
-  const data = {
-    publish: read('publish'), cumulative: read('cumulative'), daily: read('daily'),
-    overview: read('overview'), readSources: read('readSources'), followSources: read('followSources')
-  };
+  const data = Object.fromEntries(CSV_FILES.map(f => [f.key, read(f.key)]));
   const idx = articleIndex();
   const stats = {
     root: texts ? '前端上传' : root, dryRun, overwrite,
     files: sources.map(s => ({ key: s.key, label: s.label, file: s.file, mtime: s.mtime, rows: data[s.key].length })),
-    articles: { matched: 0, filled: 0, overwritten: 0, msgidFilled: 0, dateFilled: 0 },
+    articles: { matched: 0, filled: 0, overwritten: 0, msgidFilled: 0, dateFilled: 0, filledFromConversions: 0 },
     daily: { rows: data.daily.length },
     overview: { rows: data.overview.length },
     readSources: { rows: data.readSources.length },
     followSources: { rows: data.followSources.length },
+    publishRecords: { rows: data.publish.length, matched: 0, upserted: 0 },
+    details: { rows: data.conversions.length, matched: 0, upserted: 0 },
+    comments: { rows: data.comments.length, matched: 0, upserted: 0 },
+    promotions: { rows: data.promotions.length, upserted: 0 },
     samples: []
   };
 
@@ -149,6 +151,76 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
     if (stats.samples.length < 5) stats.samples.push(`#${a.id} ${String(r['标题'] || a.title).slice(0, 22)} 阅读 ${reads}`);
   }
 
+  /* 发表记录：完整落后台记录表（含未匹配到本地文章的两条），并关联 article_id */
+  const recordKey = r => String(r.msgid || '').trim() || `title:${normTitle(r['标题'] || '')}`;
+  const publishRows = data.publish.map(r => {
+    const a = matchArticle(idx, r);
+    if (a) stats.publishRecords.matched++;
+    return {
+      msgid: recordKey(r), title: String(r['标题'] || ''),
+      published_at: normDate(r['发表日期']), publish_type: String(r['发表类型'] || ''),
+      article_id: a?.id ?? null, url: '', source: 'csv', pulled_at: new Date().toISOString()
+    };
+  }).filter(r => r.msgid && r.msgid !== 'title:');
+  stats.publishRecords.upserted = publishRows.length;
+
+  /* 单篇详情：后台「文章转化」导出，含完读率、阅读时长、点赞在看、分享回流 */
+  const detailRows = data.conversions.map(r => {
+    const a = matchArticle(idx, r);
+    if (a) stats.details.matched++;
+    return {
+      msgid: recordKey(r), article_id: a?.id ?? null, title: String(r['标题'] || ''),
+      published_at: normDate(r['发表日期']), captured_at: String(r['抓取时间'] || ''),
+      read_uv: num(r.read_uv), follow_after_read_uv: num(r.follow_after_read_uv),
+      share_uv: num(r.share_uv), collection_uv: num(r.collection_uv),
+      finished_read_ratio: num(r.finished_read_pv_ratio), avg_read_time: num(r.avg_article_read_time),
+      like_cnt: num(r.like_cnt), zaikan_cnt: num(r.zaikan_cnt), comment_cnt: num(r.comment_cnt),
+      listen_uv: num(r.listen_uv), st_send_uv: num(r.st_send_uv), st_read_pv: num(r.st_read_pv),
+      st_fans_share_pv: num(r.st_fans_share_pv), st_all_share_pv: num(r.st_all_share_pv),
+      st_read_in_share_scene_pv: num(r.st_read_in_share_scene_pv), source: 'csv'
+    };
+  }).filter(r => r.msgid && r.msgid !== 'title:');
+  stats.details.upserted = detailRows.length;
+
+  /* 转化数据是单篇快照，只用来填补 articles.reads 的空缺，绝不覆盖已有累计值 */
+  const conversionFill = [];
+  for (const r of data.conversions) {
+    const a = matchArticle(idx, r);
+    if (!a || a.reads != null) continue;
+    const uv = num(r.read_uv);
+    if (uv == null || uv <= 0) continue;
+    conversionFill.push({ id: a.id, reads: uv });
+    stats.articles.filledFromConversions++;
+  }
+
+  /* 评论：按标题关联文章，保留后台的精选 / 置顶 / 作者回复 */
+  const commentRows = data.comments.map(r => {
+    const a = matchArticle(idx, { msgid: '', '标题': r['文章标题'] });
+    if (a) stats.comments.matched++;
+    return {
+      article_id: a?.id ?? null, comment_id: String(r['评论ID'] || '').trim(),
+      article_title: String(r['文章标题'] || ''), article_published_at: String(r['发表时间'] || ''),
+      nickname: String(r['昵称'] || ''), commented_at: String(r['评论时间'] || ''),
+      content: String(r['内容'] || ''), likes: num(r['点赞']),
+      featured: String(r['精选'] || ''), pinned: String(r['置顶'] || ''),
+      author_reaction: String(r['作者回应'] || ''), author_replied: String(r['作者回复'] || ''),
+      reply: String(r['回复'] || ''), article_comment_total: num(r['文章评论总数']),
+      pulled_at: String(r['拉取时间'] || '')
+    };
+  }).filter(r => r.comment_id);
+  stats.comments.upserted = commentRows.length;
+
+  /* 投流记录（当前导出为空表，保留能力） */
+  const promotionRows = data.promotions.map(r => {
+    const a = matchArticle(idx, { msgid: '', '标题': r['文章标题'] });
+    return {
+      date: normDate(r['日期']), article_id: a?.id ?? null, title: String(r['文章标题'] || ''),
+      beans: num(r['豆数']), cny: num(r['约合人民币']),
+      observed_follows: num(r['当日观察新增关注']), note: String(r['备注'] || '')
+    };
+  }).filter(r => r.date);
+  stats.promotions.upserted = promotionRows.length;
+
   if (!dryRun) {
     const updPub = db.prepare(`UPDATE articles SET msgid=COALESCE(?,msgid), published_at=COALESCE(?,published_at),
         updated_at=datetime('now','localtime') WHERE id=?`);
@@ -171,6 +243,41 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
     const updFollow = db.prepare(`INSERT INTO follower_sources(date,code,source,follows,unfollows)
         VALUES(?,?,?,?,?) ON CONFLICT(date,code) DO UPDATE SET
         follows=excluded.follows, unfollows=excluded.unfollows`);
+    const updPublishRecord = db.prepare(`INSERT INTO wechat_publish_records(
+        msgid,title,published_at,publish_type,article_id,url,source,pulled_at) VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(msgid) DO UPDATE SET title=excluded.title, published_at=excluded.published_at,
+        publish_type=excluded.publish_type, article_id=COALESCE(excluded.article_id,wechat_publish_records.article_id),
+        url=COALESCE(NULLIF(excluded.url,''),wechat_publish_records.url),
+        source=excluded.source, pulled_at=excluded.pulled_at`);
+    const updDetail = db.prepare(`INSERT INTO article_details(
+        msgid,article_id,title,published_at,captured_at,read_uv,follow_after_read_uv,share_uv,collection_uv,
+        finished_read_ratio,avg_read_time,like_cnt,zaikan_cnt,comment_cnt,listen_uv,
+        st_send_uv,st_read_pv,st_fans_share_pv,st_all_share_pv,st_read_in_share_scene_pv,source)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(msgid) DO UPDATE SET article_id=COALESCE(excluded.article_id,article_details.article_id),
+        title=excluded.title, published_at=excluded.published_at, captured_at=excluded.captured_at,
+        read_uv=excluded.read_uv, follow_after_read_uv=excluded.follow_after_read_uv,
+        share_uv=excluded.share_uv, collection_uv=excluded.collection_uv,
+        finished_read_ratio=excluded.finished_read_ratio, avg_read_time=excluded.avg_read_time,
+        like_cnt=excluded.like_cnt, zaikan_cnt=excluded.zaikan_cnt, comment_cnt=excluded.comment_cnt,
+        listen_uv=excluded.listen_uv, st_send_uv=excluded.st_send_uv, st_read_pv=excluded.st_read_pv,
+        st_fans_share_pv=excluded.st_fans_share_pv, st_all_share_pv=excluded.st_all_share_pv,
+        st_read_in_share_scene_pv=excluded.st_read_in_share_scene_pv, source=excluded.source`);
+    const updComment = db.prepare(`INSERT INTO article_comments(
+        article_id,comment_id,article_title,article_published_at,nickname,commented_at,content,likes,
+        featured,pinned,author_reaction,author_replied,reply,article_comment_total,pulled_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(comment_id) DO UPDATE SET
+        article_id=COALESCE(excluded.article_id,article_comments.article_id),
+        article_title=excluded.article_title, nickname=excluded.nickname,
+        commented_at=excluded.commented_at, content=excluded.content, likes=excluded.likes,
+        featured=excluded.featured, pinned=excluded.pinned, author_reaction=excluded.author_reaction,
+        author_replied=excluded.author_replied, reply=excluded.reply,
+        article_comment_total=excluded.article_comment_total, pulled_at=excluded.pulled_at`);
+    const updPromotion = db.prepare(`INSERT INTO promotion_records(
+        date,article_id,title,beans,cny,observed_follows,note) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(date,title) DO UPDATE SET article_id=COALESCE(excluded.article_id,promotion_records.article_id),
+        beans=excluded.beans, cny=excluded.cny, observed_follows=excluded.observed_follows, note=excluded.note`);
+    const fillReads = db.prepare('UPDATE articles SET reads=?, updated_at=datetime(\'now\',\'localtime\') WHERE id=? AND reads IS NULL');
 
     db.exec('BEGIN');
     try {
@@ -196,6 +303,26 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
         const d = normDate(r['日期']);
         if (!d) continue;
         updFollow.run(d, String(r['来源码'] || ''), String(r['来源'] || ''), num(r['新增关注']), num(r['取消关注']));
+      }
+      for (const p of conversionFill) fillReads.run(p.reads, p.id);
+      for (const r of publishRows) {
+        updPublishRecord.run(r.msgid, r.title, r.published_at, r.publish_type,
+          r.article_id, r.url, r.source, r.pulled_at);
+      }
+      for (const r of detailRows) {
+        updDetail.run(r.msgid, r.article_id, r.title, r.published_at, r.captured_at,
+          r.read_uv, r.follow_after_read_uv, r.share_uv, r.collection_uv,
+          r.finished_read_ratio, r.avg_read_time, r.like_cnt, r.zaikan_cnt, r.comment_cnt,
+          r.listen_uv, r.st_send_uv, r.st_read_pv, r.st_fans_share_pv, r.st_all_share_pv,
+          r.st_read_in_share_scene_pv, r.source);
+      }
+      for (const r of commentRows) {
+        updComment.run(r.article_id, r.comment_id, r.article_title, r.article_published_at,
+          r.nickname, r.commented_at, r.content, r.likes, r.featured, r.pinned,
+          r.author_reaction, r.author_replied, r.reply, r.article_comment_total, r.pulled_at);
+      }
+      for (const r of promotionRows) {
+        updPromotion.run(r.date, r.article_id, r.title, r.beans, r.cny, r.observed_follows, r.note);
       }
       db.exec('COMMIT');
     } catch (err) { db.exec('ROLLBACK'); throw err; }

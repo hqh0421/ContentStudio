@@ -148,7 +148,8 @@ function summarize(key, out) {
   if (key === 'push') return `草稿 media_id ${String(out.media_id).slice(0, 16)}…${out.updated ? '（已更新）' : ''}`;
   if (key === 'metrics') {
     if (out.source === 'csv') {
-      return `数据接口未授权，已改由后台导出 CSV 补入：${out.daily?.rows || 0} 行每日明细 · ${out.overview?.rows || 0} 天总览 · 补齐 ${out.articles?.filled || 0} 篇`;
+      const filled = (out.articles?.filled || 0) + (out.articles?.filledFromConversions || 0);
+      return `在线数据接口未授权，已改由后台导出 CSV 补入：${out.files?.length || 0} 类 / ${out.daily?.rows || 0} 行明细 · ${out.publishRecords?.rows || 0} 条发布记录 · ${out.details?.rows || 0} 篇单篇详情 · ${out.comments?.rows || 0} 条评论 · 新补 ${filled} 篇指标`;
     }
     return `补回 ${out.articles?.matched || 0} 篇 · 失败 ${out.articles?.failed?.length || 0} 天`;
   }

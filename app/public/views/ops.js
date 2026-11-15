@@ -1,12 +1,13 @@
 import { api } from '../api.js';
-import { esc, fmt, pct, shortDate } from '../format.js';
-import { card, badge, empty, toast } from '../ui.js';
+import { esc, fmt, pct, shortDate, statusLabel } from '../format.js';
+import { card, badge, empty, toast, openModal } from '../ui.js';
 
 const state = { q: '', sort: 'reads', notice: '' };
 
 export async function render(root, params, ctx) {
-  const [m, ov, ins, hist] = await Promise.all([
-    api.get('/metrics'), api.get('/overview'), api.get('/insights'), api.get('/wechat/sync/history')
+  const [m, ov, ins, hist, pubs] = await Promise.all([
+    api.get('/metrics'), api.get('/overview'), api.get('/insights'),
+    api.get('/wechat/sync/history'), api.get('/publications')
   ]);
   const lastSync = hist.items?.[0];
   const t = ov.totals;
@@ -36,6 +37,7 @@ export async function render(root, params, ctx) {
       <button class="btn btn-primary btn-sm" id="import-csv">导入最新导出数据</button>
       <button class="btn btn-sm" id="upload-csv">上传 CSV</button>
       <input type="file" id="csv-files" accept=".csv" multiple hidden>
+      <button class="btn btn-sm" id="pull-pubs">拉取发布记录</button>
       <button class="btn btn-sm" id="sync-recent">拉取最近 7 天</button>
       <button class="btn btn-sm" id="sync-missing">补历史缺口</button>
     </div>
@@ -57,7 +59,7 @@ export async function render(root, params, ctx) {
           <div class="toolbar-right"><select id="sort" style="width:auto"><option value="reads" ${state.sort === 'reads' ? 'selected' : ''}>按阅读</option><option value="date" ${state.sort === 'date' ? 'selected' : ''}>按日期</option></select></div>
         </div>
         <div class="scroll-x"><table class="ops-table">
-          <thead><tr><th>标题</th><th>日期</th><th>阅读</th><th>分享</th><th>关注</th><th>分享率</th></tr></thead>
+          <thead><tr><th>标题</th><th>日期</th><th>阅读</th><th>分享</th><th>关注</th><th>分享率</th><th>详情</th></tr></thead>
           <tbody>${rows.length ? rows.map(a => `<tr>
             <td class="title-cell"><a href="#/create?id=${a.id}" style="color:inherit"><span>${esc(a.title)}</span></a><div class="muted" style="font-size:10.5px">${esc(a.type || '未分类')}</div></td>
             <td class="mono">${esc(shortDate(a.published_at))}</td>
@@ -65,7 +67,8 @@ export async function render(root, params, ctx) {
             <td class="mono">${fmt(a.shares)}</td>
             <td class="mono">${fmt(a.follows)}</td>
             <td>${a.share_rate != null ? pct(a.share_rate, 2) : '—'}</td>
-          </tr>`).join('') : `<tr><td colspan="6">${empty('没有匹配的篇目')}</td></tr>`}</tbody>
+            <td><button class="btn btn-sm" data-detail="${a.id}">查看</button></td>
+          </tr>`).join('') : `<tr><td colspan="7">${empty('没有匹配的篇目')}</td></tr>`}</tbody>
         </table></div>`)}
     </div>
     <div>
@@ -87,6 +90,19 @@ export async function render(root, params, ctx) {
     ${trendRows.map(x => `<div class="source-row"><span class="name mono">${esc(shortDate(x.date))}</span><div class="bar"><i style="width:${Math.round((x.reads_people || 0) / trendMax * 100)}%"></i></div><span class="n">${fmt(x.reads_people)} 阅读</span><span class="muted" style="font-size:10.5px;min-width:118px;text-align:right">+${fmt(x.follows)} 关注 · 累计 ${fmt(x.cumulative_follows)}</span></div>`).join('')}
   `) : ''}
 
+  ${card('发布记录 · 单篇详情', `${pubs.total} 条后台发表记录 · 已匹配 ${pubs.matched} 篇 · 单篇详情 ${m.extra?.articleDetails ?? 0} 篇 · 评论 ${m.extra?.comments ?? 0} 条`, pubs.items.length
+    ? `<div class="scroll-x"><table class="ops-table">
+        <thead><tr><th>标题</th><th>发表日期</th><th>msgid</th><th>关联</th></tr></thead>
+        <tbody>${pubs.items.slice(0, 8).map(p => `<tr>
+          <td class="title-cell"><span>${esc(p.title)}</span></td>
+          <td class="mono">${esc(shortDate(p.published_at))}</td>
+          <td class="mono">${esc(p.msgid)}</td>
+          <td>${p.article_id ? `<a href="#/create?id=${p.article_id}" style="color:inherit">#${p.article_id}</a>` : badge('未匹配', 'b-amber')}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      <div class="muted" style="font-size:11px;margin-top:10px">点「拉取发布记录」刷新；上方单篇表现每行「查看」可看该篇完读率、阅读时长、评论与每日明细。</div>`
+    : empty('还没有发布记录，点「拉取发布记录」'))}
+
   ${card('数据结论 · 回流下一轮', `${ins.items.length} 条 · ${adopted} 条已采纳`, ins.items.length ? ins.items.map(i => `
     <div class="insight ${i.tone === 'amber' ? 't-amber' : i.tone === 'rose' ? 't-rose' : ''}">
       <div class="insight-f">${esc(i.finding)}</div>
@@ -98,7 +114,7 @@ export async function render(root, params, ctx) {
     </div>`).join('') : empty('暂无结论：先补齐指标'))}
   `;
 
-  const describeImport = r => `已导入 ${r.files.length} 类导出：每日明细 ${r.daily.rows} 行 · 总览 ${r.overview.rows} 天 · 阅读来源 ${r.readSources.rows} 行 · 关注来源 ${r.followSources.rows} 行；补齐 ${r.articles.filled} 篇指标、${r.articles.msgidFilled} 个 msgid、${r.articles.dateFilled} 个发表日期`;
+  const describeImport = r => `已导入 ${r.files?.length ?? 0} 类导出：发布记录 ${r.publishRecords?.rows ?? 0} 条 · 单篇详情 ${r.details?.rows ?? 0} 篇 · 评论 ${r.comments?.rows ?? 0} 条 · 每日明细 ${r.daily?.rows ?? 0} 行 · 总览 ${r.overview?.rows ?? 0} 天；补齐 ${(r.articles?.filled ?? 0) + (r.articles?.filledFromConversions ?? 0)} 篇指标（其中转化数据补 ${r.articles?.filledFromConversions ?? 0} 篇）、${r.articles?.msgidFilled ?? 0} 个 msgid、${r.articles?.dateFilled ?? 0} 个发表日期`;
   const refresh = async msg => { state.notice = msg; await render(root, params, ctx); };
 
   const doImport = async btn => {
@@ -162,6 +178,70 @@ export async function render(root, params, ctx) {
       }
     } finally { btn.disabled = false; }
   };
+  const doPullPubs = async btn => {
+    const box = root.querySelector('#sync-result');
+    btn.disabled = true;
+    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在拉取公众号发布记录…</div>';
+    try {
+      const r = await api.post('/publications/pull', {});
+      const via = r.source === 'csv'
+        ? '在线发布接口未授权（48001），已自动改用后台导出 CSV'
+        : '来自公众号在线发布接口';
+      await refresh(`${via} · 共 ${r.total} 条，已匹配 ${r.matched} 篇本地文章${r.unmatched ? ` · ${r.unmatched} 条待匹配` : ''}`);
+      toast('发布记录已更新');
+    } catch (err) {
+      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+      toast('拉取失败，请看页面上的说明', 'err');
+    } finally { btn.disabled = false; }
+  };
+
+  const openDetail = async id => {
+    let b;
+    try { b = await api.get(`/articles/${id}/detail`); }
+    catch (err) { return toast(err.message, 'err'); }
+    const a = b.article, d = b.detail || {};
+    const val = (v, suffix = '') => v == null ? '—' : `${fmt(v)}${suffix}`;
+    const cells = [
+      ['累计阅读', fmt(a.reads)], ['累计分享', fmt(a.shares)],
+      ['新增关注', fmt(a.follows)], ['收藏', fmt(a.favorites)],
+      ['单篇阅读人数', val(d.read_uv)], ['读后关注', val(d.follow_after_read_uv)],
+      ['完读率', d.finished_read_ratio != null ? pct(d.finished_read_ratio * 100, 1) : '—'],
+      ['平均阅读时长', val(d.avg_read_time, ' 秒')],
+      ['点赞', val(d.like_cnt)], ['在看', val(d.zaikan_cnt)],
+      ['评论数', val(d.comment_cnt)], ['听全文', val(d.listen_uv)],
+      ['分享回流阅读', val(d.st_read_in_share_scene_pv)],
+      ['后台评论条数', b.comments.length ? String(b.comments.length) : '—']
+    ];
+    const body = `
+      <div class="detail-wrap">
+      <div class="detail-meta">msgid ${esc(a.msgid || b.record?.msgid || '未登记')} · 发表 ${esc(a.published_at || b.record?.published_at || '未登记')} · ${esc(statusLabel(a.status))}${d.source ? ` · 详情来源 ${esc(d.source)}` : ' · 暂无单篇转化导出'}${b.record?.url ? ` · <a href="${esc(b.record.url)}" target="_blank" rel="noopener">原文链接</a>` : ''}</div>
+      <div class="detail-grid">${cells.map(([k, v]) => `<div class="detail-cell"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>
+      <h4 class="detail-h">每日明细 · 最近 ${b.daily.length} 天</h4>
+      ${b.daily.length ? `<div class="scroll-x"><table class="ops-table"><thead><tr><th>日期</th><th>阅读人数</th><th>阅读次数</th><th>分享</th><th>收藏</th></tr></thead>
+        <tbody>${b.daily.map(x => `<tr><td class="mono">${esc(x.date)}</td><td class="mono">${fmt(x.reads_people)}</td><td class="mono">${fmt(x.reads)}</td><td class="mono">${fmt(x.shares)}</td><td class="mono">${fmt(x.favorites)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="muted" style="font-size:11.5px">这篇没有每日明细导出</div>'}
+      <h4 class="detail-h">读者评论 · ${b.comments.length} 条</h4>
+      ${b.comments.length ? b.comments.slice(0, 6).map(c => `<div class="detail-comment"><div class="who">${esc(c.nickname || '匿名')} <span class="muted">${esc(c.commented_at || '')}${c.likes ? ` · ${fmt(c.likes)} 赞` : ''}${c.pinned === '是' ? ' · 置顶' : ''}</span></div><div class="txt">${esc(c.content)}</div>${c.reply ? `<div class="reply">作者回复：${esc(c.reply)}</div>` : ''}</div>`).join('')
+        : '<div class="muted" style="font-size:11.5px">后台评论导出里没有这篇</div>'}
+      ${b.registered ? `<div class="detail-meta" style="margin-top:12px">站内发布登记：${esc(b.registered.published_at || '')} · 闸门 ${esc(b.registered.gate_verdict || '')} · ${esc(b.registered.manual_publish || '')}</div>` : ''}
+      </div>
+    `;
+    const modal = openModal({
+      title: esc(String(a.title).slice(0, 42)),
+      sub: '单篇详情 · 累计指标 + 后台转化 + 每日明细 + 评论',
+      body, okText: '重新拉取这一篇', cancelText: '关闭', width: 760,
+      onOk: async () => {
+        const r = await api.post(`/articles/${id}/detail/pull`, {});
+        toast(r.source === 'csv' ? '在线单篇接口未授权，已用后台导出刷新' : '已刷新单篇详情');
+        modal.close();
+        openDetail(id);
+        return false;
+      }
+    });
+  };
+
+  root.querySelector('#pull-pubs')?.addEventListener('click', e => doPullPubs(e.currentTarget));
+  root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => openDetail(Number(el.dataset.detail))));
   root.querySelector('#import-csv')?.addEventListener('click', e => doImport(e.currentTarget));
   const uploadBtn = root.querySelector('#upload-csv');
   const csvInput = root.querySelector('#csv-files');

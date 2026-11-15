@@ -51,7 +51,7 @@ function friendly(code, msg) {
   }
   if (code === 40013) return 'AppID 不正确（40013）';
   if (code === 40125) return 'AppSecret 不正确或已重置（40125）';
-  if (code === 48001) return '公众号未开放「数据统计」接口权限（48001），草稿箱与素材接口不受影响。要自动拉数据需完成微信认证；也可以直接在运营页「导入最新导出数据」用后台 CSV 补齐（推荐）';
+  if (code === 48001) return '公众号未开放「数据统计 / 发布记录 / 单篇详情」接口权限（48001），草稿箱与素材接口不受影响。要自动拉取需完成微信认证；未认证时会自动改用后台导出 CSV（推荐）';
   if (code === 45009) return '接口调用超过限额，稍后再试（45009）';
   return `${code || '未知错误'} ${text}`.trim();
 }
@@ -368,6 +368,69 @@ export async function syncAll(options = {}) {
       new Date().toISOString().slice(0, 10),
       articles.matched, articles.updated, articles.failed?.[0] || null);
   return result;
+}
+
+/* ---------------- 发布记录 / 单篇详情（在线通道；48001 时由上层降级 CSV） ---------------- */
+
+/** 把 freepublish 返回的一条记录归一成与「发表记录.csv」一致的形状。 */
+function normalizePublished(item) {
+  const news = item?.content?.news_item?.[0] || {};
+  const stamp = Number(item?.update_time || 0);
+  return {
+    msgid: String(item?.article_id || news.msgid || '').trim(),
+    title: String(news.title || ''),
+    url: String(news.url || ''),
+    published_at: stamp ? new Date(stamp * 1000).toISOString().slice(0, 10) : '',
+    publish_type: '发表',
+    source: 'wechat-api'
+  };
+}
+
+/**
+ * 在线拉全部已发表记录并写 wechat_publish_records。
+ * 公众号未认证时 freepublish/batchget 返回 48001，错误原样抛给上层决定降级。
+ */
+export async function pullPublicationRecords({ maxPages = 10 } = {}) {
+  const all = [];
+  for (let page = 0; page < maxPages; page++) {
+    const json = await wx('/cgi-bin/freepublish/batchget', {
+      method: 'POST', body: { offset: page * 20, count: 20, no_content: 1 }
+    });
+    const items = (json.item || []).map(normalizePublished).filter(x => x.msgid);
+    all.push(...items);
+    if (items.length < 20 || all.length >= Number(json.total_count || 0)) break;
+  }
+  const idx = new Map(db.prepare('SELECT id,title_norm FROM articles').all().map(r => [r.title_norm, r.id]));
+  const write = db.prepare(`INSERT INTO wechat_publish_records(
+      msgid,title,published_at,publish_type,article_id,url,source,pulled_at) VALUES(?,?,?,?,?,?,?,?)
+      ON CONFLICT(msgid) DO UPDATE SET title=excluded.title, published_at=excluded.published_at,
+      publish_type=excluded.publish_type, article_id=COALESCE(excluded.article_id,wechat_publish_records.article_id),
+      url=COALESCE(NULLIF(excluded.url,''),wechat_publish_records.url),
+      source=excluded.source, pulled_at=excluded.pulled_at`);
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    for (const r of all) {
+      write.run(r.msgid, r.title, r.published_at, r.publish_type,
+        idx.get(normTitle(r.title)) ?? null, r.url, r.source, now);
+    }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  const total = db.prepare('SELECT COUNT(*) n FROM wechat_publish_records').get().n;
+  return { fetched: all.length, total, source: 'wechat-api' };
+}
+
+/** 在线读一篇已发表文章的正文与链接（不含指标；指标通道仍是 datacube / CSV）。 */
+export async function fetchPublishedArticle(articleId) {
+  const json = await wx('/cgi-bin/freepublish/get', {
+    method: 'POST', body: { article_id: String(articleId) }
+  });
+  const news = json?.news_item?.[0] || json?.content?.news_item?.[0] || {};
+  return {
+    article_id: String(articleId), title: String(news.title || ''),
+    url: String(news.url || ''), digest: String(news.digest || ''),
+    content_html: String(news.content || ''), source: 'wechat-api'
+  };
 }
 
 /** 设置面板用：只做只读探测，不写任何外部数据。 */

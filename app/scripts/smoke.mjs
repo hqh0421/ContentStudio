@@ -118,5 +118,19 @@ const upload = await post('/api/metrics/import/upload', {
 check('CSV 上传通道（干跑）', upload.status === 200 && upload.data?.files?.length === 1 && upload.data?.dryRun === true,
   `识别 ${upload.data?.files?.[0]?.label || '未识别'} ${upload.data?.overview?.rows ?? 0} 行`);
 
+check('九类后台导出可见', (csvSources.data?.items?.length ?? 0) >= 9,
+  `${csvSources.data?.items?.length ?? 0} 类`);
+check('运营页含发布 / 详情 / 评论计数', metrics.data?.extra != null,
+  `发布 ${metrics.data?.extra?.publishRecords ?? 0} · 详情 ${metrics.data?.extra?.articleDetails ?? 0} · 评论 ${metrics.data?.extra?.comments ?? 0}`);
+const publications = await get('/api/publications');
+check('发布记录接口', publications.status === 200 && Array.isArray(publications.data?.items),
+  `${publications.data?.total ?? 0} 条 · 已匹配 ${publications.data?.matched ?? 0} 篇`);
+const firstArticle = await get('/api/articles?limit=1');
+const firstId = firstArticle.data?.items?.[0]?.id || 1;
+const detailBundle = await get(`/api/articles/${firstId}/detail`);
+check('单篇详情聚合接口', detailBundle.status === 200 && detailBundle.data?.article?.id === firstId
+  && Array.isArray(detailBundle.data?.daily) && Array.isArray(detailBundle.data?.comments),
+  `#${firstId} 每日明细 ${detailBundle.data?.daily?.length ?? 0} 天 · 评论 ${detailBundle.data?.comments?.length ?? 0} 条`);
+
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);
