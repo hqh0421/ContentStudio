@@ -163,10 +163,10 @@ export async function render(root, params, ctx) {
       toast('数据已同步');
     } catch (err) {
       if (/48001|未授权/.test(err.message)) {
-        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">该公众号未开放数据接口，正在自动改用后台导出 CSV…</div>';
+        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">该公众号没有数据统计接口权限，正在自动改用后台导出 CSV…</div>';
         try {
           const r = await api.post('/metrics/import', {});
-          await refresh(`公众号数据接口未授权（48001），已自动改用后台导出 CSV：${describeImport(r)}`);
+          await refresh(`数据接口未开放（48001，个人主体订阅号无此权限），已自动改用后台导出 CSV：${describeImport(r)}`);
           toast('已改用 CSV 导入');
         } catch (e2) {
           box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}；CSV 导入也失败：${esc(e2.message)}</div>`;
@@ -185,7 +185,7 @@ export async function render(root, params, ctx) {
     try {
       const r = await api.post('/publications/pull', {});
       const via = r.source === 'csv'
-        ? '在线发布接口未授权（48001），已自动改用后台导出 CSV'
+        ? '在线发布接口未开放（48001，个人主体订阅号无此权限），已自动改用后台导出 CSV'
         : '来自公众号在线发布接口';
       await refresh(`${via} · 共 ${r.total} 条，已匹配 ${r.matched} 篇本地文章${r.unmatched ? ` · ${r.unmatched} 条待匹配` : ''}`);
       toast('发布记录已更新');

@@ -149,7 +149,7 @@ function summarize(key, out) {
   if (key === 'metrics') {
     if (out.source === 'csv') {
       const filled = (out.articles?.filled || 0) + (out.articles?.filledFromConversions || 0);
-      return `在线数据接口未授权，已改由后台导出 CSV 补入：${out.files?.length || 0} 类 / ${out.daily?.rows || 0} 行明细 · ${out.publishRecords?.rows || 0} 条发布记录 · ${out.details?.rows || 0} 篇单篇详情 · ${out.comments?.rows || 0} 条评论 · 新补 ${filled} 篇指标`;
+      return `在线数据接口未开放（个人主体订阅号无此权限），已改由后台导出 CSV 补入：${out.files?.length || 0} 类 / ${out.daily?.rows || 0} 行明细 · ${out.publishRecords?.rows || 0} 条发布记录 · ${out.details?.rows || 0} 篇单篇详情 · ${out.comments?.rows || 0} 条评论 · 新补 ${filled} 篇指标`;
     }
     return `补回 ${out.articles?.matched || 0} 篇 · 失败 ${out.articles?.failed?.length || 0} 天`;
   }
