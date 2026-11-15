@@ -3,24 +3,32 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: contentstudio:0.2.0
+    image: contentstudio:0.3.0
     container_name: contentstudio
     ports:
       # 默认只绑本机；局域网访问改成 "8787:8787"，并同时设置 AUTH_USER/AUTH_PASS
       - "127.0.0.1:8787:8787"
+    # 本机凭据不进镜像、不入库：GLM / 公众号 / 可选的 OpenAI Key 都从这里注入
+    env_file:
+      - .env
     environment:
       DATA_DIR: /data
-      APP_VERSION: "0.2.0"
+      APP_VERSION: "0.3.0"
       NODE_NO_WARNINGS: "1"
-      # 模型走 OpenAI 兼容协议，也可以用面板配置；环境变量优先级低于面板
-      # LLM_API_KEY: sk-xxx
-      # DEEPSEEK_API_KEY: sk-xxx
-      # 公众号指标补齐
-      # WECHAT_APPID: wx...
-      # WECHAT_APPSECRET: ...
+      CS_IN_DOCKER: "1"
+      # 容器内访问宿主机的 7892 代理（Windows/macOS Docker Desktop 也兼容）
+      CONTENTSTUDIO_PROXY: "http://host.docker.internal:7892"
       # 公网暴露前设置：
       # AUTH_USER: admin
       # AUTH_PASS: change-me
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Docker Desktop 的 DNS 转发偶发 EAI_AGAIN；给一组公共解析器，
+    # 同时由 lib/net.js 在直连 DNS 失败时自动经 7892 代理重试一次。
+    dns:
+      - 223.5.5.5
+      - 114.114.114.114
+      - 8.8.8.8
     volumes:
       - ./app/data:/data
     restart: unless-stopped

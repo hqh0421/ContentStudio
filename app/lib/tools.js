@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db } from './db.js';
 import { LIMITS } from './llm.js';
+import { generateCover, coverHistory } from './image.js';
+import { pushDraft, draftHistory, listRemoteDrafts, syncAll } from './wechat.js';
 
 const SECTIONS = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sections.json'), 'utf8'));
 const SECTION_CODES = SECTIONS.sections.map(s => s.code);
@@ -92,7 +94,7 @@ function saveTopic(input) {
   return { id: Number(info.lastInsertRowid), section, title };
 }
 
-function saveDraft(input) {
+export function saveDraft(input) {
   const title = String(input.title || '').trim();
   const md = String(input.content_md || '').trim();
   if (!title) throw new Error('save_draft 需要 title');
@@ -130,6 +132,36 @@ function saveDraft(input) {
     VALUES(?, ?, ?, 'draft', ?, ?, 'agent')
   `).run(title.slice(0, 200), titleNorm, platform, summary, md);
   return { id: Number(info.lastInsertRowid), existed: false, title, platform };
+}
+
+function getArticle({ article_id } = {}) {
+  const row = db.prepare(`SELECT id,title,platform,status,summary,content_md,cover_path,published_at,reads,shares
+                          FROM articles WHERE id = ?`).get(Number(article_id));
+  if (!row) throw new Error(`稿件 #${article_id} 不存在`);
+  return { ...row, content_md: String(row.content_md || '').slice(0, 6000) };
+}
+
+async function generateCoverTool({ article_id, prompt } = {}) {
+  return generateCover({ article_id, prompt: prompt || '' });
+}
+
+async function pushWechatDraft({ article_id, update_media_id = '' } = {}) {
+  const history = draftHistory(Number(article_id));
+  return pushDraft(article_id, { update_media_id: update_media_id || history[0]?.media_id || '' });
+}
+
+async function listWechatDrafts({ offset = 0, count = 10, article_id } = {}) {
+  const out = await listRemoteDrafts(offset, count);
+  if (article_id) out.local = draftHistory(Number(article_id));
+  return out;
+}
+
+async function fetchWechatMetrics({ mode = 'recent', days = 7 } = {}) {
+  return syncAll({ mode, days: Number(days) || 7 });
+}
+
+function listCovers({ article_id } = {}) {
+  return { covers: coverHistory(Number(article_id)) };
 }
 
 async function searchHotTopics({ platforms } = {}) {
@@ -234,6 +266,69 @@ const DEFINITIONS = [
       },
       required: ['title', 'content_md']
     }
+  },
+  {
+    name: 'get_article',
+    description: '读指定稿件的标题、摘要、正文、封面与状态。生成封面或推草稿前必须先读。',
+    parameters: {
+      type: 'object',
+      properties: { article_id: { type: 'integer', description: '稿件 id' } },
+      required: ['article_id']
+    }
+  },
+  {
+    name: 'generate_cover',
+    description: '按稿件主题生成公众号封面图（ChatGPT 或智谱 CogView），保存到素材库并写回稿件封面。',
+    parameters: {
+      type: 'object',
+      properties: {
+        article_id: { type: 'integer', description: '稿件 id' },
+        prompt: { type: 'string', description: '自定义绘图提示词；留空则按标题与摘要自动构造' }
+      },
+      required: ['article_id']
+    }
+  },
+  {
+    name: 'list_covers',
+    description: '查某篇稿件历史生成过的封面。',
+    parameters: {
+      type: 'object',
+      properties: { article_id: { type: 'integer' } },
+      required: ['article_id']
+    }
+  },
+  {
+    name: 'push_wechat_draft',
+    description: '把稿件（含封面与正文图片）推送到微信公众号草稿箱。已有草稿则更新，不重复新建。',
+    parameters: {
+      type: 'object',
+      properties: {
+        article_id: { type: 'integer', description: '稿件 id' },
+        update_media_id: { type: 'string', description: '指定要更新的草稿 media_id；留空则自动复用已推送过的' }
+      },
+      required: ['article_id']
+    }
+  },
+  {
+    name: 'list_wechat_drafts',
+    description: '列出公众号后台草稿箱现有草稿，以及本篇稿件在本站的推送记录。',
+    parameters: {
+      type: 'object',
+      properties: {
+        offset: { type: 'integer' }, count: { type: 'integer' }, article_id: { type: 'integer' }
+      }
+    }
+  },
+  {
+    name: 'fetch_wechat_metrics',
+    description: '从公众号 datacube 拉取文章阅读/分享/收藏与用户增减数据，写回本站运营指标。',
+    parameters: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['recent', 'missing'], description: 'recent 刷新最近 N 天；missing 补历史缺口' },
+        days: { type: 'integer', description: 'recent 模式的天数，1-30，默认 7' }
+      }
+    }
   }
 ];
 
@@ -243,7 +338,13 @@ const HANDLERS = {
   list_topics: listTopics,
   search_hot_topics: searchHotTopics,
   save_topic: saveTopic,
-  save_draft: saveDraft
+  save_draft: saveDraft,
+  get_article: getArticle,
+  generate_cover: generateCoverTool,
+  list_covers: listCovers,
+  push_wechat_draft: pushWechatDraft,
+  list_wechat_drafts: listWechatDrafts,
+  fetch_wechat_metrics: fetchWechatMetrics
 };
 
 export function toolSchemas(names) {

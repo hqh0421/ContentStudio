@@ -64,5 +64,30 @@ check('render 去 H1 并保留加粗', renderRes.status === 200 && !render.html.
 const media = await fetch(BASE + (first.cover_path || '/media/0/none'));
 check('封面可访问', media.status === 200, `${media.headers.get('content-type')} ${first.cover_path || ''}`);
 
+check('文章详情含封面与草稿记录', Array.isArray(detail.data.covers) && Array.isArray(detail.data.wechat_drafts));
+
+const connections = await get('/api/connections');
+check('连接总览四段齐全', connections.status === 200
+  && !!connections.data.model && !!connections.data.image
+  && !!connections.data.wechat && !!connections.data.net,
+  `模型 ${connections.data?.model?.ready ? '就绪' : '待配'} · 封面 ${connections.data?.image?.label} · 公众号 ${connections.data?.wechat?.ready ? '已配' : '待配'}`);
+check('流水线四步已下发', connections.data?.pipeline?.steps?.length === 4,
+  (connections.data?.pipeline?.steps || []).map(s => s.key).join(' → '));
+check('ChatGPT 代理已启用', connections.data?.net?.openaiProxied === true,
+  connections.data?.net?.url);
+
+const covers = await get('/api/covers?article_id=' + first.id);
+check('封面历史接口', covers.status === 200 && Array.isArray(covers.data.items));
+
+const wxDrafts = await get('/api/wechat/drafts?article_id=' + first.id + '&count=1');
+check('草稿箱接口可降级', wxDrafts.status === 200 && Array.isArray(wxDrafts.data.local),
+  wxDrafts.data?.error ? '公众号接口当前不可达（已如实返回）' : `后台共 ${wxDrafts.data?.remote?.total_count} 条草稿`);
+
+const syncHistory = await get('/api/wechat/sync/history');
+check('同步记录接口', syncHistory.status === 200 && Array.isArray(syncHistory.data.items));
+
+const pipes = await get('/api/pipeline/runs');
+check('流水线任务记录可读', pipes.status === 200 && Array.isArray(pipes.data.items), `${pipes.data?.items?.length} 条`);
+
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

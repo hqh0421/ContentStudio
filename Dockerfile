@@ -5,7 +5,7 @@ ENV NODE_ENV=production \
     NODE_NO_WARNINGS=1 \
     PORT=8787 \
     DATA_DIR=/data \
-    APP_VERSION=0.2.0
+    APP_VERSION=0.3.0
 
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --omit=dev

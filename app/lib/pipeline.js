@@ -1,0 +1,161 @@
+/**
+ * 一键成稿流水线：写稿 → 封面 → 推公众号草稿箱 → 拉运营数据。
+ * 每一步都落库，前端轮询可见；单步 REST 与 Agent 工具复用同一批 lib 函数。
+ */
+import { randomUUID } from 'node:crypto';
+import { db } from './db.js';
+import { runSync } from './agent.js';
+import { generateCover } from './image.js';
+import { pushDraft, draftHistory, syncAll } from './wechat.js';
+
+const STEP_LABELS = {
+  draft: '生成正文',
+  cover: '生成封面',
+  push: '推送草稿箱',
+  metrics: '拉取运营数据'
+};
+const ALL_STEPS = Object.keys(STEP_LABELS);
+
+function persist(id, patch) {
+  const fields = Object.keys(patch);
+  if (!fields.length) return;
+  db.prepare(`UPDATE pipeline_runs SET ${fields.map(f => `${f} = ?`).join(', ')} WHERE id = ?`)
+    .run(...fields.map(f => patch[f]), id);
+}
+
+export function getPipeline(id) {
+  const row = db.prepare('SELECT * FROM pipeline_runs WHERE id = ?').get(id);
+  if (!row) return null;
+  return {
+    id: row.id,
+    article_id: row.article_id,
+    requested: JSON.parse(row.requested_json || '[]'),
+    steps: JSON.parse(row.steps_json || '[]'),
+    status: row.status,
+    current_step: row.current_step,
+    result: row.result_json ? JSON.parse(row.result_json) : null,
+    error: row.error,
+    created_at: row.created_at,
+    finished_at: row.finished_at
+  };
+}
+
+export function listPipelines(limit = 20) {
+  return db.prepare(`SELECT id,article_id,status,current_step,error,created_at,finished_at
+                     FROM pipeline_runs ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(limit);
+}
+
+async function draftStep(articleId, options) {
+  const before = db.prepare('SELECT title,summary,content_md FROM articles WHERE id = ?').get(articleId);
+  const task = `为稿件 #${articleId}「${before.title}」写一篇可直接发布的公众号成稿。`
+    + `调用 save_draft 必须传 article_id=${articleId} 写回这篇，不要新建。`
+    + `角度参考：${before.summary || '按标题自行判断'}。正文要求小标题分段、开头给判断、结尾给行动建议。`
+    + (options.task ? ` 补充要求：${String(options.task).slice(0, 300)}` : '');
+  const run = await runSync({ skill: 'draft', task, params: { article_id: articleId } });
+  const after = db.prepare('SELECT content_md,title FROM articles WHERE id = ?').get(articleId);
+  const grew = String(after.content_md || '').length > String(before.content_md || '').length + 120;
+  if (!grew) {
+    if (run.error) throw new Error(`写作任务失败：${run.error}`);
+    throw new Error('写作任务没有写回正文，请检查模型是否调用了 save_draft');
+  }
+  return { run_id: run.id, title: after.title, chars: String(after.content_md || '').length };
+}
+
+async function coverStep(articleId, options) {
+  return generateCover({ article_id: articleId, prompt: options.cover_prompt || '' });
+}
+
+async function pushStep(articleId, options) {
+  const history = draftHistory(articleId);
+  const updateId = options.new_draft ? '' : (history[0]?.media_id || '');
+  return pushDraft(articleId, { update_media_id: updateId, author: options.author || '' });
+}
+
+async function metricsStep(options) {
+  return syncAll({
+    mode: options.metrics_mode || 'recent',
+    days: Number(options.metrics_days) || 7,
+    dryRun: false
+  });
+}
+
+const HANDLERS = {
+  draft: draftStep,
+  cover: coverStep,
+  push: pushStep,
+  metrics: metricsStep
+};
+
+async function execute(id, articleId, steps, options) {
+  const records = [];
+  const result = {};
+  let fatal = '';
+
+  for (const key of steps) {
+    const step = { key, label: STEP_LABELS[key], status: 'running', started_at: new Date().toISOString() };
+    records.push(step);
+    persist(id, { steps_json: JSON.stringify(records), current_step: key });
+    const started = Date.now();
+    try {
+      const out = await HANDLERS[key](articleId, options);
+      step.status = 'ok';
+      step.ms = Date.now() - started;
+      step.detail = summarize(key, out);
+      result[key] = out;
+    } catch (err) {
+      step.status = 'error';
+      step.ms = Date.now() - started;
+      step.error = err.message;
+      result[key] = { error: err.message };
+      // 写稿失败后面没有意义，其余步骤失败继续跑完并如实汇总
+      if (key === 'draft') { fatal = err.message; break; }
+    }
+    persist(id, { steps_json: JSON.stringify(records) });
+  }
+
+  persist(id, {
+    steps_json: JSON.stringify(records),
+    status: fatal ? 'failed' : 'done',
+    current_step: '',
+    error: fatal || '',
+    result_json: JSON.stringify(result),
+    finished_at: new Date().toISOString()
+  });
+}
+
+function summarize(key, out) {
+  if (!out || out.error) return out?.error || '';
+  if (key === 'draft') return `正文 ${out.chars} 字`;
+  if (key === 'cover') return `${out.label} · ${Math.round(out.bytes / 1024)}KB`;
+  if (key === 'push') return `草稿 media_id ${String(out.media_id).slice(0, 16)}…${out.updated ? '（已更新）' : ''}`;
+  if (key === 'metrics') return `补回 ${out.articles?.matched || 0} 篇 · 失败 ${out.articles?.failed?.length || 0} 天`;
+  return '';
+}
+
+export function startPipeline({ article_id, steps, options = {} } = {}) {
+  const id = Number(article_id);
+  const row = db.prepare('SELECT id,status FROM articles WHERE id = ?').get(id);
+  if (!row) {
+    const err = new Error(`稿件 #${article_id} 不存在`);
+    err.status = 404;
+    throw err;
+  }
+  const want = Array.isArray(steps) && steps.length
+    ? [...new Set(steps.filter(s => ALL_STEPS.includes(s)))]
+    : ALL_STEPS;
+  if (!want.length) {
+    const err = new Error('没有选择任何步骤');
+    err.status = 400;
+    throw err;
+  }
+  const runId = `pipe_${randomUUID().slice(0, 8)}`;
+  db.prepare(`INSERT INTO pipeline_runs(id,article_id,requested_json,steps_json,status,current_step)
+              VALUES(?,?,?,'[]','running','')`)
+    .run(runId, id, JSON.stringify(want));
+  execute(runId, id, want, options).catch(err => {
+    persist(runId, { status: 'failed', error: err.message, finished_at: new Date().toISOString() });
+  });
+  return { id: runId, article_id: id, steps: want };
+}
+
+export { ALL_STEPS, STEP_LABELS };

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from './db.js';
 import { chat, resolveConfig, LIMITS, SKILLS } from './llm.js';
 import { buildSkillText, loadSkill } from './skills.js';
-import { toolSchemas, runTool } from './tools.js';
+import { toolSchemas, runTool, saveDraft } from './tools.js';
 
 const ACTIVE = new Map();
 const MAX_CONCURRENT = 2;
@@ -39,6 +39,30 @@ function summarizeArgs(args) {
     else out[k] = v;
   }
   return JSON.stringify(out).slice(0, 240);
+}
+
+function cleanDraft(text) {
+  return String(text || '')
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*/i, '')
+    .replace(/```\s*$/, '')
+    .replace(/^\s{0,3}#\s+[^\n]*\n/, '')
+    .trim();
+}
+
+/**
+ * 小模型常忽略工具调用、直接把成稿贴在回复里。
+ * 这时把回复正文当作 save_draft 的入参写回原稿，避免任务「看起来完成却没落库」。
+ * 落库仍走 tools.js 的 saveDraft，保持唯一实现。
+ */
+async function autoSaveDraft(skillKey, task, params, text) {
+  if (SKILLS[skillKey]?.output !== 'draft') return null;
+  const id = Number(params?.article_id || String(task || '').match(/article_id=(\d+)/)?.[1] || 0);
+  const md = cleanDraft(text);
+  if (!id || md.length < 200) return null;
+  const row = db.prepare('SELECT id,title,summary,status FROM articles WHERE id = ?').get(id);
+  if (!row || !['draft', 'scheduled'].includes(row.status)) return null;
+  return saveDraft({ article_id: id, title: row.title, content_md: md, summary: row.summary || '' });
 }
 
 function persistRun(id, patch) {
@@ -105,6 +129,17 @@ async function execute(runId, skillKey, task, params) {
       }
 
       if (!calls.length) {
+        if (!artifacts.some(a => a.kind === 'draft')) {
+          try {
+            const auto = await autoSaveDraft(skillKey, task, params, msg.content);
+            if (auto) {
+              artifacts.push({ kind: 'draft', ...auto });
+              steps.push({ type: 'tool', turn, name: 'save_draft', args: '自动写回（模型未调用工具）', status: 'ok' });
+            }
+          } catch (err) {
+            steps.push({ type: 'tool', turn, name: 'save_draft', args: '自动写回', status: 'error', error: err.message });
+          }
+        }
         const result = {
           summary: String(msg.content || '').trim(),
           artifacts,
@@ -118,7 +153,7 @@ async function execute(runId, skillKey, task, params) {
           completion_tokens: completionTokens,
           finished_at: new Date().toISOString()
         });
-        return;
+        return result;
       }
 
       messages.push({
@@ -150,8 +185,12 @@ async function execute(runId, skillKey, task, params) {
         last.ms = out.ms;
         if (!out.ok) last.error = out.error;
 
-        if (out.ok && (name === 'save_topic' || name === 'save_draft')) {
-          artifacts.push({ kind: name === 'save_topic' ? 'topic' : 'draft', ...out.raw });
+        const kind = {
+          save_topic: 'topic', save_draft: 'draft',
+          generate_cover: 'cover', push_wechat_draft: 'wechat_draft'
+        }[name];
+        if (out.ok && kind && out.raw && typeof out.raw === 'object') {
+          artifacts.push({ kind, ...out.raw });
         }
 
         messages.push({
@@ -181,6 +220,7 @@ async function execute(runId, skillKey, task, params) {
       completion_tokens: completionTokens,
       finished_at: new Date().toISOString()
     });
+    return result;
   } catch (err) {
     persistRun(runId, {
       status: 'failed',
@@ -190,11 +230,12 @@ async function execute(runId, skillKey, task, params) {
       completion_tokens: completionTokens,
       finished_at: new Date().toISOString()
     });
+    return { summary: '', artifacts, error: err.message, turns: steps.length };
   }
 }
 
-export function startRun({ skill, task, params }) {
-  const skillKey = SKILLS[skill] ? skill : 'topic';
+function createRun({ skill, task, params }, defaultSkill = 'topic') {
+  const skillKey = SKILLS[skill] ? skill : defaultSkill;
   const cfg = resolveConfig();
   if (!cfg.ready) {
     const err = new Error('模型未配置：请先在设置里填写 Base URL、模型名与 API Key');
@@ -206,17 +247,31 @@ export function startRun({ skill, task, params }) {
     err.status = 429;
     throw err;
   }
-
   const id = `run_${randomUUID().slice(0, 8)}`;
   db.prepare(`
     INSERT INTO agent_runs(id, skill_id, task, params_json, status, model)
     VALUES(?, ?, ?, ?, 'running', ?)
   `).run(id, SKILLS[skillKey].skill_id, task || SKILLS[skillKey].task, JSON.stringify(params || {}), cfg.model);
+  return { id, skillKey, task, params, model: cfg.model };
+}
 
-  ACTIVE.set(id, true);
-  execute(id, skillKey, task, params).finally(() => ACTIVE.delete(id));
+export function startRun(input) {
+  const r = createRun(input, 'topic');
+  ACTIVE.set(r.id, true);
+  execute(r.id, r.skillKey, r.task, r.params).finally(() => ACTIVE.delete(r.id));
+  return { id: r.id, model: r.model, skill: SKILLS[r.skillKey].skill_id };
+}
 
-  return { id, model: cfg.model, skill: SKILLS[skillKey].skill_id };
+/** 流水线内部同步等待一次 skill 执行，拿到产物再走下一步。 */
+export async function runSync(input) {
+  const r = createRun(input, 'draft');
+  ACTIVE.set(r.id, true);
+  try {
+    const result = await execute(r.id, r.skillKey, r.task, r.params);
+    return { id: r.id, model: r.model, skill: SKILLS[r.skillKey].skill_id, ...result };
+  } finally {
+    ACTIVE.delete(r.id);
+  }
 }
 
 export { SKILLS };

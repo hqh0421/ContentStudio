@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { esc, fmt, shortDate, statusLabel, statusTone, platformLabel } from '../format.js';
 import { badge, openModal, toast, empty } from '../ui.js';
-import { runTask } from '../agentui.js';
+import { runTask, runPipeline } from '../agentui.js';
 
 const S = { items: [], detail: null, edit: false, platform: 'all', previewHtml: '', gate: { checks: [], manual: [] } };
 
@@ -54,11 +54,20 @@ function mainHtml() {
     </div>
     <div class="toolbar-right">
       ${canEdit ? `<div class="seg"><button class="${!S.edit ? 'active' : ''}" data-mode="preview">预览</button><button class="${S.edit ? 'active' : ''}" data-mode="edit">编辑</button></div>` : ''}
-      ${isBlank ? `<button class="btn btn-sm" id="gen-draft">写初稿</button>` : ''}
       ${canEdit && S.edit ? `<button class="btn btn-primary btn-sm" id="save">保存</button>` : ''}
       ${canEdit ? `<button class="btn btn-sm" id="publish">发布登记</button>` : ''}
     </div>
   </div>`;
+
+  const pushed = d.wechat_drafts && d.wechat_drafts.length;
+  const flowBar = canEdit ? `<div class="flow-bar">
+    <span class="flow-tag">成稿流水线</span>
+    <button class="btn btn-primary btn-sm" id="one-click">一键成稿</button>
+    <button class="btn btn-sm" id="gen-draft">写正文</button>
+    <button class="btn btn-sm" id="gen-cover">生成封面</button>
+    <button class="btn btn-sm" id="push-draft">推草稿箱</button>
+    <span class="flow-state">${d.cover_path ? '封面已生成' : '封面待生成'} · ${pushed ? '草稿箱已推送' : '草稿箱未推送'}</span>
+  </div>` : '';
 
   const body = canEdit && S.edit
     ? `<textarea class="md-area" id="ed-md" placeholder="# 标题&#10;&#10;正文支持 Markdown，图片用 ![](/media/...)">${esc(d.content_md || '')}</textarea>
@@ -66,7 +75,7 @@ function mainHtml() {
        <button class="btn btn-sm" id="preview-now">刷新预览</button></div>`
     : readerHtml(d, S.previewHtml || d.html);
 
-  return `<div class="workbench-main">${titleRow}${body}</div>`;
+  return `<div class="workbench-main">${titleRow}${flowBar}${body}</div>`;
 }
 
 function paint(root) {
@@ -130,6 +139,94 @@ function bind(root) {
     S.edit = false;
     paint(root);
   });
+  const refresh = async () => {
+    const fresh = await api.get(`/articles/${S.detail.id}`);
+    S.detail = fresh;
+    S.previewHtml = fresh.html || '';
+    S.edit = false;
+    const idx = S.items.findIndex(a => a.id === fresh.id);
+    if (idx >= 0) S.items[idx] = { ...S.items[idx], title: fresh.title, cover_path: fresh.cover_path };
+    paint(root);
+  };
+
+  const oneClick = root.querySelector('#one-click');
+  if (oneClick) oneClick.addEventListener('click', () => {
+    const d = S.detail;
+    const stepRows = [
+      ['draft', '生成正文', '按稿件标题写回这篇'],
+      ['cover', '生成封面', '出图并写回稿件封面'],
+      ['push', '推送草稿箱', '上传封面与正文，写入公众号后台'],
+      ['metrics', '拉取运营数据', '刷新阅读 / 分享 / 关注']
+    ].map(([k, n, h]) => `<label class="checkline"><input type="checkbox" data-step="${k}" checked><span><b>${n}</b><span class="view-note"> · ${h}</span></span></label>`).join('');
+    openModal({
+      title: '一键成稿',
+      sub: '按顺序执行。推草稿箱只是把内容存到公众号后台，不会群发，也不会改动已发布文章。',
+      okText: '开始执行',
+      width: 580,
+      body: `<div class="view-note" style="margin-bottom:6px">本次要跑的步骤</div>
+        <div class="gate-list">${stepRows}</div>
+        <div class="field" style="margin-top:12px"><label>写作补充要求（可选）</label><input type="text" id="p-task" placeholder="例如：结合最近的 AI 编程工具动态"></div>
+        <div class="field"><label>封面提示词（可选）</label><input type="text" id="p-cover" placeholder="留空按标题自动构造"></div>
+        <div class="field"><label>数据同步范围</label><select id="p-mode"><option value="recent">最近 7 天</option><option value="missing">补历史缺口</option></select></div>`,
+      onOk: async (wrap) => {
+        const steps = [...wrap.querySelectorAll('[data-step]')].filter(x => x.checked).map(x => x.dataset.step);
+        if (!steps.length) { toast('至少选一个步骤', 'err'); return false; }
+        await runPipeline({
+          article_id: d.id,
+          steps,
+          options: {
+            task: wrap.querySelector('#p-task').value.trim(),
+            cover_prompt: wrap.querySelector('#p-cover').value.trim(),
+            metrics_mode: wrap.querySelector('#p-mode').value
+          },
+          onDone: async () => { await refresh(); toast('成稿流水线已结束'); }
+        });
+      }
+    });
+  });
+
+  const genCover = root.querySelector('#gen-cover');
+  if (genCover) genCover.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '出图中…';
+    try {
+      const r = await api.post('/covers/generate', { article_id: S.detail.id });
+      await refresh();
+      toast(`${r.label} 封面已生成`);
+    } catch (err) { toast(err.message, 'err'); }
+    finally { btn.disabled = false; btn.textContent = '生成封面'; }
+  });
+
+  const pushDraft = root.querySelector('#push-draft');
+  if (pushDraft) pushDraft.addEventListener('click', () => {
+    const d = S.detail;
+    openModal({
+      title: '推送到公众号草稿箱',
+      sub: '会把封面上传为公众号永久素材，正文里的本地图片转成微信域名，然后写入草稿箱。不会群发。',
+      okText: '确认推送',
+      width: 560,
+      body: `${d.cover_path
+        ? `<img class="pipe-cover" src="${esc(d.cover_path)}" alt="封面">`
+        : '<div class="run-fail">这篇还没有封面，先点「生成封面」。</div>'}
+        <div class="view-note">已推送过的稿件会更新同一条草稿，不会重复新建。</div>
+        <div id="push-err" class="run-fail" style="display:none;margin-top:10px"></div>`,
+      onOk: async (wrap) => {
+        try {
+          const r = await api.post('/wechat/push-draft', { article_id: d.id });
+          await refresh();
+          toast(`已推送草稿箱 · ${String(r.media_id).slice(0, 12)}…`);
+        } catch (err) {
+          const box = wrap.querySelector('#push-err');
+          box.textContent = err.message;
+          box.style.display = 'block';
+          toast('推送失败，请看弹层里的说明', 'err');
+          return false;
+        }
+      }
+    });
+  });
+
   const genDraft = root.querySelector('#gen-draft');
   if (genDraft) genDraft.addEventListener('click', () => {
     const d = S.detail;

@@ -1,11 +1,14 @@
 import { api } from '../api.js';
 import { esc, fmt, pct, shortDate } from '../format.js';
-import { card, badge, empty } from '../ui.js';
+import { card, badge, empty, toast } from '../ui.js';
 
 const state = { q: '', sort: 'reads' };
 
 export async function render(root, params, ctx) {
-  const [m, ov, ins] = await Promise.all([api.get('/metrics'), api.get('/overview'), api.get('/insights')]);
+  const [m, ov, ins, hist] = await Promise.all([
+    api.get('/metrics'), api.get('/overview'), api.get('/insights'), api.get('/wechat/sync/history')
+  ]);
+  const lastSync = hist.items?.[0];
   const t = ov.totals;
   ctx.setContext(`阅读 ${fmt(t.reads)} · 分享率 ${pct(t.shareRate, 2)}`);
 
@@ -21,6 +24,16 @@ export async function render(root, params, ctx) {
   const adopted = ins.items.filter(i => i.status === 'adopted').length;
 
   root.innerHTML = `
+  <div class="toolbar sync-bar">
+    <div class="toolbar-left"><b>公众号数据同步</b>
+      <span class="view-note">${lastSync ? `上次 ${esc(lastSync.created_at)} · 匹配 ${lastSync.matched} 篇` : '还没有从公众号后台拉取过实时数据'}</span></div>
+    <div class="toolbar-right">
+      <button class="btn btn-sm" id="sync-recent">拉取最近 7 天</button>
+      <button class="btn btn-sm" id="sync-missing">补历史缺口</button>
+    </div>
+  </div>
+  <div id="sync-result"></div>
+
   <div class="stat-row">
     <div class="stat t-peach"><div class="stat-top"><span class="stat-ico">阅读</span></div><div class="stat-num">${fmt(t.reads)}</div><div class="stat-label">累计阅读</div><div class="stat-foot">${t.measured} 篇有指标</div></div>
     <div class="stat t-mint"><div class="stat-top"><span class="stat-ico">分享</span><span class="stat-delta">${pct(t.shareRate, 2)}</span></div><div class="stat-num">${fmt(t.shares)}</div><div class="stat-label">累计分享</div><div class="stat-foot">分享率 = 分享 / 阅读</div></div>
@@ -72,6 +85,29 @@ export async function render(root, params, ctx) {
       </div>
     </div>`).join('') : empty('暂无结论：先补齐指标'))}
   `;
+
+  const doSync = async (mode, btn) => {
+    const box = root.querySelector('#sync-result');
+    btn.disabled = true;
+    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在从公众号后台取数…</div>';
+    try {
+      const r = await api.post('/wechat/sync', { mode, days: 7 });
+      const a = r.articles || {};
+      const u = r.users || {};
+      const failed = (a.failed || []).length;
+      box.innerHTML = `<div class="run-done" style="margin-bottom:12px">取回 ${a.okDays || 0}/${a.dates || 0} 天 · 匹配 ${a.matched || 0} 篇 · 写回 ${a.updated || 0} 篇`
+        + `${u.follows != null ? ` · 新增关注 ${u.follows} / 取关 ${u.unfollows}` : ''}`
+        + `${failed ? ` · ${failed} 天取数失败` : ''}</div>`;
+      toast('数据已同步');
+    } catch (err) {
+      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+      toast('同步失败，请看页面上的说明', 'err');
+    } finally { btn.disabled = false; }
+  };
+  const syncRecent = root.querySelector('#sync-recent');
+  if (syncRecent) syncRecent.addEventListener('click', e => doSync('recent', e.currentTarget));
+  const syncMissing = root.querySelector('#sync-missing');
+  if (syncMissing) syncMissing.addEventListener('click', e => doSync('missing', e.currentTarget));
 
   const q = root.querySelector('#q');
   if (q) {

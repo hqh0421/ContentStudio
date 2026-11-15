@@ -1,20 +1,20 @@
 {
   "note": "OpenAI 兼容协议。配置优先级：设置面板 > 环境变量 > 此文件默认值。",
   "providers": {
+    "zhipu": {
+      "label": "智谱 GLM",
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "model": "glm-4-flash",
+      "key_env": "GLM_API_KEY"
+    },
     "deepseek": {
       "label": "DeepSeek",
       "base_url": "https://api.deepseek.com/v1",
       "model": "deepseek-chat",
       "key_env": "DEEPSEEK_API_KEY"
     },
-    "glm": {
-      "label": "智谱 GLM",
-      "base_url": "https://open.bigmodel.cn/api/paas/v4",
-      "model": "glm-4.6",
-      "key_env": "GLM_API_KEY"
-    },
     "openai": {
-      "label": "OpenAI",
+      "label": "ChatGPT / OpenAI",
       "base_url": "https://api.openai.com/v1",
       "model": "gpt-4.1",
       "key_env": "OPENAI_API_KEY"
@@ -32,7 +32,7 @@
       "key_env": "LLM_API_KEY"
     }
   },
-  "default_provider": "custom",
+  "default_provider": "zhipu",
   "limits": {
     "max_turns": 8,
     "temperature": 0.7,
@@ -53,8 +53,16 @@
       "skill_id": "wx-article-pipeline",
       "sections": ["阶段 2", "阶段 2b", "阶段 3"],
       "output": "draft",
-      "tools": ["list_recent_articles", "get_performance_summary", "save_draft"],
+      "tools": ["get_article", "list_recent_articles", "get_performance_summary", "save_draft"],
       "task": "按 wx-article-pipeline 的阶段 2、2b、3 写一篇公众号初稿，并给出标题与摘要。"
+    },
+    "deliver": {
+      "label": "成稿交付",
+      "skill_id": "wx-article-pipeline",
+      "sections": ["阶段 3"],
+      "output": "delivery",
+      "tools": ["get_article", "generate_cover", "list_covers", "push_wechat_draft", "list_wechat_drafts", "fetch_wechat_metrics", "get_performance_summary"],
+      "task": "把指定稿件做成可发布的成稿：生成封面、推送公众号草稿箱，并拉取一次运营数据。"
     }
   }
 }

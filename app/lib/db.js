@@ -130,6 +130,58 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_agent_runs_created ON agent_runs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS cover_generations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  article_id INTEGER NOT NULL,
+  provider TEXT,
+  model TEXT,
+  prompt TEXT,
+  file_path TEXT,
+  url TEXT,
+  bytes INTEGER,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_covers_article ON cover_generations(article_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS wechat_drafts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  article_id INTEGER NOT NULL,
+  media_id TEXT NOT NULL,
+  title TEXT,
+  thumb_media_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pushed',
+  response_json TEXT,
+  pushed_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(article_id, media_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wx_drafts_article ON wechat_drafts(article_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS wechat_sync_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  date_from TEXT,
+  date_to TEXT,
+  matched INTEGER DEFAULT 0,
+  updated INTEGER DEFAULT 0,
+  error TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+  id TEXT PRIMARY KEY,
+  article_id INTEGER,
+  requested_json TEXT DEFAULT '[]',
+  steps_json TEXT DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'running',
+  current_step TEXT,
+  result_json TEXT,
+  error TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pipeline_created ON pipeline_runs(created_at DESC);
 `);
 
 /** 幂等补列：老库升级时不用重建表 */

@@ -1,15 +1,22 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { marked } from 'marked';
 import { backup } from 'node:sqlite';
 import { db, DATA_DIR, transaction, getSetting, setSetting } from './lib/db.js';
-import { publicConfig } from './lib/llm.js';
+import { renderMarkdown, normTitle } from './lib/content.js';
+import { publicNet } from './lib/net.js';
+import { chat, publicConfig } from './lib/llm.js';
+import { publicImage, generateCover, coverHistory } from './lib/image.js';
+import {
+  publicWechat, checkConnection, pushDraft, draftHistory,
+  listRemoteDrafts, syncAll
+} from './lib/wechat.js';
 import { listSkills } from './lib/skills.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
+import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 
 const PORT = Number(process.env.PORT || 8787);
-const APP_VERSION = process.env.APP_VERSION || '0.1.0';
+const APP_VERSION = process.env.APP_VERSION || '0.3.0';
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const AUTH_USER = process.env.AUTH_USER || '';
@@ -17,8 +24,6 @@ const AUTH_PASS = process.env.AUTH_PASS || '';
 const SOURCES = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sources.json'), 'utf8'));
 const SECTIONS = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sections.json'), 'utf8'));
 const GATE = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'gate.json'), 'utf8'));
-
-marked.setOptions({ gfm: true, breaks: true });
 
 const app = express();
 app.disable('x-powered-by');
@@ -88,19 +93,6 @@ app.get('/media/:id/:file', (req, res) => {
   res.sendFile(abs);
 });
 
-function safeHtml(html) {
-  return String(html)
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/javascript:/gi, '');
-}
-
-function renderMarkdown(md) {
-  let html = marked.parse(String(md || ''));
-  html = html.replace(/^\s*<h1[^>]*>[\s\S]*?<\/h1>\s*/i, '');
-  return safeHtml(html);
-}
-
 function articleRow(row) {
   if (!row) return null;
   const { content_md, ...rest } = row;
@@ -109,21 +101,18 @@ function articleRow(row) {
 
 function articleDetail(row) {
   if (!row) return null;
-  return { ...row, html: renderMarkdown(row.content_md) };
+  return {
+    ...row,
+    html: renderMarkdown(row.content_md),
+    covers: coverHistory(row.id),
+    wechat_drafts: draftHistory(row.id)
+  };
 }
 
 function today() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function normTitle(s) {
-  return String(s || '')
-    .replace(/<[^>]+>/g, '')
-    .replace(/[*~`#|]/g, '')
-    .replace(/[“”"'‘’：:，,。.、；;！!？?（）()《》〈〉【】\[\]\-—–_\s]/g, '')
-    .toLowerCase();
 }
 
 /* ---------------- articles ---------------- */
@@ -432,6 +421,117 @@ app.get('/api/agent/runs', (req, res) => {
 app.get('/api/agent/runs/:id', (req, res) => {
   const run = getRun(req.params.id);
   if (!run) return res.status(404).json({ error: '任务不存在' });
+  res.json(run);
+});
+
+/* ---------- 外部通道：代理 / 封面 / 公众号 / 一键流水线 ---------- */
+
+const SETTING_KEYS = new Set([
+  'net.proxy_enabled', 'net.proxy_url', 'net.proxy_hosts',
+  'image.provider', 'image.model', 'image.api_key',
+  'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push'
+]);
+
+const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
+
+function connections() {
+  return {
+    version: APP_VERSION,
+    model: publicConfig(),
+    image: publicImage(),
+    wechat: publicWechat(),
+    net: publicNet(),
+    pipeline: { steps: ALL_STEPS.map(k => ({ key: k, label: STEP_LABELS[k] })) }
+  };
+}
+
+app.get('/api/connections', (req, res) => res.json(connections()));
+
+app.post('/api/settings', (req, res) => {
+  const body = req.body || {};
+  let changed = 0;
+  for (const [k, v] of Object.entries(body)) {
+    if (!SETTING_KEYS.has(k)) continue;
+    if (v === '__clear__') db.prepare('DELETE FROM settings WHERE key = ?').run(k);
+    else setSetting(k, String(v ?? ''));
+    changed += 1;
+  }
+  res.json({ ok: true, changed, connections: connections() });
+});
+
+app.post('/api/connections/test', wrap(async (req, res) => {
+  const target = (req.body || {}).target || 'all';
+  const out = {};
+  if (target === 'model' || target === 'all') {
+    try {
+      const r = await chat({
+        messages: [{ role: 'user', content: '只回复两个字：连通' }],
+        maxTokens: 24, temperature: 0, signal: AbortSignal.timeout(30000)
+      });
+      out.model = { ok: true, reply: String(r.message?.content || '').trim().slice(0, 60) || '接口已响应' };
+    } catch (err) { out.model = { ok: false, message: err.message }; }
+  }
+  if (target === 'image' || target === 'all') {
+    const c = publicImage();
+    out.image = { ok: c.ready, message: c.ready ? `${c.label} / ${c.model} 已就绪` : '未配置封面通道的 API Key' };
+  }
+  if (target === 'wechat' || target === 'all') {
+    out.wechat = await checkConnection();
+  }
+  res.json(out);
+}));
+
+app.get('/api/covers', (req, res) => {
+  res.json({ items: coverHistory(Number(req.query.article_id) || 0) });
+});
+
+app.post('/api/covers/generate', wrap(async (req, res) => {
+  const { article_id, prompt } = req.body || {};
+  const out = await generateCover({ article_id, prompt: prompt || '' });
+  res.json(out);
+}));
+
+app.get('/api/wechat/drafts', wrap(async (req, res) => {
+  const articleId = Number(req.query.article_id) || 0;
+  let remote = null;
+  let error = '';
+  try {
+    remote = await listRemoteDrafts(Number(req.query.offset) || 0, Number(req.query.count) || 10);
+  } catch (err) { error = err.message; }
+  res.json({ remote, error, local: articleId ? draftHistory(articleId) : [] });
+}));
+
+app.post('/api/wechat/push-draft', wrap(async (req, res) => {
+  const { article_id, update_media_id = '', author = '' } = req.body || {};
+  res.json(await pushDraft(article_id, { update_media_id, author }));
+}));
+
+app.post('/api/wechat/sync', wrap(async (req, res) => {
+  const { mode = 'recent', days = 7, dry_run = false } = req.body || {};
+  if (!['recent', 'missing'].includes(mode)) return res.status(400).json({ error: 'mode 只能是 recent 或 missing' });
+  res.json(await syncAll({ mode, days: Number(days) || 7, dryRun: Boolean(dry_run) }));
+}));
+
+app.get('/api/wechat/sync/history', (req, res) => {
+  res.json({
+    items: db.prepare('SELECT * FROM wechat_sync_runs ORDER BY id DESC LIMIT 20').all()
+  });
+});
+
+app.post('/api/pipeline/run', (req, res, next) => {
+  try {
+    const { article_id, steps, options } = req.body || {};
+    res.status(202).json(startPipeline({ article_id, steps, options }));
+  } catch (err) { next(err); }
+});
+
+app.get('/api/pipeline/runs', (req, res) => {
+  res.json({ items: listPipelines(Number(req.query.limit) || 20) });
+});
+
+app.get('/api/pipeline/runs/:id', (req, res) => {
+  const run = getPipeline(req.params.id);
+  if (!run) return res.status(404).json({ error: '流水线任务不存在' });
   res.json(run);
 });
 

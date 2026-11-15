@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getSetting } from './db.js';
+import { externalFetch, publicNet } from './net.js';
 
 const CONFIG_PATH = path.join(process.cwd(), 'config', 'agents.json');
 const AGENTS = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
@@ -48,6 +49,7 @@ export function publicConfig() {
       id, label: p.label, base_url: p.base_url, model: p.model, key_env: p.key_env
     })),
     limits: LIMITS,
+    net: publicNet(),
     skills: Object.entries(SKILLS).map(([id, s]) => ({ id, label: s.label, skill_id: s.skill_id }))
   };
 }
@@ -84,7 +86,7 @@ export async function chat({ messages, tools, temperature, maxTokens, signal }) 
   if (maxTokens) body.max_tokens = maxTokens;
 
   try {
-    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+    const res = await externalFetch(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
