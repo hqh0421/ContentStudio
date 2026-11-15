@@ -51,7 +51,7 @@ function friendly(code, msg) {
   }
   if (code === 40013) return 'AppID 不正确（40013）';
   if (code === 40125) return 'AppSecret 不正确或已重置（40125）';
-  if (code === 48001) return '接口未授权：确认公众号已认证且具备素材/草稿箱权限（48001）';
+  if (code === 48001) return '公众号未开放「数据统计」接口权限（48001），草稿箱与素材接口不受影响。要自动拉数据需完成微信认证；也可以直接在运营页「导入最新导出数据」用后台 CSV 补齐（推荐）';
   if (code === 45009) return '接口调用超过限额，稍后再试（45009）';
   return `${code || '未知错误'} ${text}`.trim();
 }
@@ -208,9 +208,18 @@ export async function pushDraft(articleId, { update_media_id = '', author = '', 
   };
 }
 
+/** 撤回误推的草稿：只删公众号草稿箱里那一条，本地记录标为 deleted 留痕。 */
+export async function deleteDraft(mediaId) {
+  if (!mediaId) throw new Error('缺少 media_id');
+  await wx('/cgi-bin/draft/delete', { method: 'POST', body: { media_id: String(mediaId) } });
+  db.prepare(`UPDATE wechat_drafts SET status='deleted', updated_at=datetime('now','localtime') WHERE media_id=?`)
+    .run(String(mediaId));
+  return { media_id: String(mediaId), deleted: true };
+}
+
 export function draftHistory(articleId) {
   return db.prepare(`SELECT id,media_id,title,status,pushed_at,updated_at
-                     FROM wechat_drafts WHERE article_id = ? ORDER BY id DESC LIMIT 20`)
+                     FROM wechat_drafts WHERE article_id = ? AND status != 'deleted' ORDER BY id DESC LIMIT 20`)
     .all(Number(articleId));
 }
 

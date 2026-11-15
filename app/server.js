@@ -9,14 +9,17 @@ import { chat, publicConfig } from './lib/llm.js';
 import { publicImage, generateCover, coverHistory } from './lib/image.js';
 import {
   publicWechat, checkConnection, pushDraft, draftHistory,
-  listRemoteDrafts, syncAll
+  listRemoteDrafts, syncAll, deleteDraft
 } from './lib/wechat.js';
+import {
+  IMPORT_DIR, discoverSources, importMetrics
+} from './lib/metrics-csv.js';
 import { listSkills } from './lib/skills.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 
 const PORT = Number(process.env.PORT || 8787);
-const APP_VERSION = process.env.APP_VERSION || '0.3.0';
+const APP_VERSION = process.env.APP_VERSION || '0.3.1';
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const AUTH_USER = process.env.AUTH_USER || '';
@@ -255,8 +258,15 @@ app.get('/api/metrics', (req, res) => {
   const followers = db.prepare(`SELECT source, SUM(follows) AS follows, SUM(unfollows) AS unfollows
       FROM follower_sources GROUP BY source ORDER BY follows DESC`).all();
   const measured = articles.filter(a => a.reads != null).length;
+  const trend = db.prepare(`SELECT date,reads_people,reads,shares_people,shares,follows,cumulative_follows
+      FROM metrics_overview ORDER BY date DESC LIMIT 14`).all().reverse();
+  const csv = {
+    dir: IMPORT_DIR,
+    files: discoverSources(IMPORT_DIR).map(s => ({ label: s.label, file: s.file, mtime: s.mtime, rows: null })),
+    lastImport: getSetting('last_csv_import_at') || ''
+  };
   res.json({
-    articles, byType, byWeek, sources, followers,
+    articles, byType, byWeek, sources, followers, trend, csv,
     coverage: articles.length ? +(measured / articles.length * 100).toFixed(1) : 0
   });
 });
@@ -441,6 +451,11 @@ function connections() {
     image: publicImage(),
     wechat: publicWechat(),
     net: publicNet(),
+    csv: {
+      dir: IMPORT_DIR,
+      files: discoverSources(IMPORT_DIR).length,
+      lastImport: getSetting('last_csv_import_at') || ''
+    },
     pipeline: { steps: ALL_STEPS.map(k => ({ key: k, label: STEP_LABELS[k] })) }
   };
 }
@@ -489,6 +504,39 @@ app.post('/api/covers/generate', wrap(async (req, res) => {
   const { article_id, prompt } = req.body || {};
   const out = await generateCover({ article_id, prompt: prompt || '' });
   res.json(out);
+}));
+
+/* ---------------- 后台导出 CSV 导入（datacube 未授权时的数据主通道） ---------------- */
+app.get('/api/metrics/sources', (req, res) => {
+  res.json({ dir: IMPORT_DIR, items: discoverSources(IMPORT_DIR), lastImport: getSetting('last_csv_import_at') || '' });
+});
+
+app.post('/api/metrics/import', wrap(async (req, res) => {
+  const { dry_run = false, overwrite = false } = req.body || {};
+  const out = importMetrics({ dryRun: Boolean(dry_run), overwrite: Boolean(overwrite) });
+  if (!out.files.length) {
+    return res.status(400).json({ error: `没有找到后台导出的 CSV。把「文章累计 / 文章明细 / 每日总览 / 发表记录 / 阅读来源 / 关注来源」放到 ${IMPORT_DIR}（或直接在下方上传文件）`, ...out });
+  }
+  res.json(out);
+}));
+
+app.post('/api/metrics/import/upload', wrap(async (req, res) => {
+  const files = (req.body || {}).files;
+  if (!Array.isArray(files) || !files.length) return res.status(400).json({ error: '没有收到 CSV 文件' });
+  if (files.length > 10 || files.some(f => typeof f.text !== 'string' || f.text.length > 2 * 1024 * 1024)) {
+    return res.status(400).json({ error: '最多 10 个 CSV，且单个文件不超过 2MB' });
+  }
+  const out = importMetrics({
+    texts: files.map(f => ({ name: String(f.name || ''), text: f.text })),
+    dryRun: Boolean((req.body || {}).dry_run),
+    overwrite: Boolean((req.body || {}).overwrite)
+  });
+  if (!out.files.length) return res.status(400).json({ error: '文件名不在支持的六类导出之列', ...out });
+  res.json(out);
+}));
+
+app.post('/api/wechat/delete-draft', wrap(async (req, res) => {
+  res.json(await deleteDraft((req.body || {}).media_id));
 }));
 
 app.get('/api/wechat/drafts', wrap(async (req, res) => {

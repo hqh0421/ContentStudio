@@ -1,14 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, transaction, setSetting, DATA_DIR } from '../lib/db.js';
+import { parseCsv, discoverSources, DEFAULT_SOURCE_DIR } from '../lib/metrics-csv.js';
 
 const BASE = process.env.WECHAT_SOURCE || 'D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营';
 const WX = path.join(BASE, 'wx公众号');
 const ARTICLE_DIR = path.join(WX, '文章');
 const OPS = path.join(WX, '运营');
-const DATA_CSV = path.join(OPS, '数据');
 const MEDIA_ROOT = path.join(DATA_DIR, 'media');
 
+/* CSV 解析与数据源发现统一走 lib/metrics-csv.js；每类文件自动取最新导出。 */
+const CSV_FILES = new Map(discoverSources(DEFAULT_SOURCE_DIR).map(s => [s.key, s.file]));
+const csvRows = key => {
+  const file = CSV_FILES.get(key);
+  return file ? parseCsv(fs.readFileSync(file, 'utf8')) : [];
+};
+
+/**
+ * 构建期标题归一：写进 articles.title_norm（UNIQUE 主键），必须保持历史稳定，
+ * 因此不直接复用运行时的 content.normTitle（后者多归一「」），否则全量重导会撞主键。
+ * 运行时按标题匹配走内存里的 normTitle，不依赖这一列。
+ */
 function norm(s) {
   return String(s || '')
     .replace(/<[^>]+>/g, '')
@@ -24,29 +36,6 @@ function stripMd(s) {
     .replace(/[#>*_`~]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function parseCsv(text) {
-  const src = String(text).replace(/^\uFEFF/, '');
-  const rows = [];
-  let row = [], field = '', quoted = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (quoted) {
-      if (c === '"') {
-        if (src[i + 1] === '"') { field += '"'; i++; }
-        else quoted = false;
-      } else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ',') { row.push(field); field = ''; }
-    else if (c === '\n') { row.push(field); field = ''; if (row.some(x => x !== '')) rows.push(row); row = []; }
-    else if (c !== '\r') field += c;
-  }
-  row.push(field);
-  if (row.some(x => x !== '')) rows.push(row);
-  if (!rows.length) return [];
-  const head = rows[0].map(h => h.trim());
-  return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
 
 function parseDate(text) {
@@ -251,18 +240,12 @@ const allByTitle = new Map(all.map(a => [norm(a.title), a]));
 
 const cumulative = new Map();
 const detail = new Map();
-if (fs.existsSync(path.join(DATA_CSV, '文章累计.csv'))) {
-  for (const r of parseCsv(fs.readFileSync(path.join(DATA_CSV, '文章累计.csv'), 'utf8'))) {
-    cumulative.set(norm(r['标题']), r);
-  }
-}
-if (fs.existsSync(path.join(DATA_CSV, '文章明细.csv'))) {
-  for (const r of parseCsv(fs.readFileSync(path.join(DATA_CSV, '文章明细.csv'), 'utf8'))) {
-    const k = norm(r['标题']);
-    const prev = detail.get(k) || {};
-    const reads = Number(String(r['阅读次数'] || '').replace(/[^\d]/g, '')) || 0;
-    if (!prev.reads || reads > prev.reads) detail.set(k, { ...r, reads });
-  }
+for (const r of csvRows('cumulative')) cumulative.set(norm(r['标题']), r);
+for (const r of csvRows('daily')) {
+  const k = norm(r['标题']);
+  const prev = detail.get(k) || {};
+  const reads = Number(String(r['阅读次数'] || '').replace(/[^\d]/g, '')) || 0;
+  if (!prev.reads || reads > prev.reads) detail.set(k, { ...r, reads });
 }
 
 const report = {
@@ -337,31 +320,36 @@ transaction(() => {
     if (reads == null) report.missing.metrics.push(`${row.no}. ${row.title}`);
   }
 
-  /* CSV 明细 */
-  if (fs.existsSync(path.join(DATA_CSV, '文章明细.csv'))) {
-    const rows = parseCsv(fs.readFileSync(path.join(DATA_CSV, '文章明细.csv'), 'utf8'));
-    for (const r of rows) {
-      db.prepare(`INSERT INTO metrics_daily(date,msgid,title,reads_people,reads,shares_people,shares,favorites,delivered)
-        VALUES(?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(date,msgid) DO UPDATE SET title=excluded.title, reads=excluded.reads, shares=excluded.shares,
-        favorites=excluded.favorites, delivered=excluded.delivered`)
-        .run(r['日期'], r['msgid'], r['标题'], Number(r['阅读人数']) || null, Number(r['阅读次数']) || null,
-          Number(r['分享人数']) || null, Number(r['分享次数']) || null, Number(r['收藏次数']) || null, Number(r['送达人数']) || null);
-    }
+  /* CSV 明细：与 lib/metrics-csv.js 共用同一批解析结果，字段口径保持一致 */
+  for (const r of csvRows('daily')) {
+    db.prepare(`INSERT INTO metrics_daily(date,msgid,title,reads_people,reads,shares_people,shares,favorites,delivered)
+      VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(date,msgid) DO UPDATE SET title=excluded.title, reads_people=excluded.reads_people,
+      reads=excluded.reads, shares_people=excluded.shares_people, shares=excluded.shares,
+      favorites=excluded.favorites, delivered=excluded.delivered`)
+      .run(r['日期'], r['msgid'], r['标题'], Number(r['阅读人数']) || null, Number(r['阅读次数']) || null,
+        Number(r['分享人数']) || null, Number(r['分享次数']) || null, Number(r['收藏次数']) || null, Number(r['送达人数']) || null);
   }
-  if (fs.existsSync(path.join(DATA_CSV, '阅读来源.csv'))) {
-    for (const r of parseCsv(fs.readFileSync(path.join(DATA_CSV, '阅读来源.csv'), 'utf8'))) {
-      db.prepare(`INSERT INTO read_sources(period_start,period_end,scene,reads,shares) VALUES(?,?,?,?,?)
-        ON CONFLICT(period_start,period_end,scene) DO UPDATE SET reads=excluded.reads, shares=excluded.shares`)
-        .run(r['统计起'], r['统计止'], r['场景'], Number(r['阅读人数']) || null, Number(r['分享人数']) || null);
-    }
+  for (const r of csvRows('overview')) {
+    db.prepare(`INSERT INTO metrics_overview(date,follows,unfollows,net_follows,cumulative_follows,
+      reads_people,reads,shares_people,shares) VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(date) DO UPDATE SET follows=excluded.follows, unfollows=excluded.unfollows,
+      net_follows=excluded.net_follows, cumulative_follows=excluded.cumulative_follows,
+      reads_people=excluded.reads_people, reads=excluded.reads,
+      shares_people=excluded.shares_people, shares=excluded.shares`)
+      .run(r['日期'], Number(r['新增关注']) || null, Number(r['取消关注']) || null, Number(r['净增关注']) || null,
+        Number(r['累计关注']) || null, Number(r['阅读人数']) || null, Number(r['阅读次数']) || null,
+        Number(r['分享人数']) || null, Number(r['分享次数']) || null);
   }
-  if (fs.existsSync(path.join(DATA_CSV, '关注来源.csv'))) {
-    for (const r of parseCsv(fs.readFileSync(path.join(DATA_CSV, '关注来源.csv'), 'utf8'))) {
-      db.prepare(`INSERT INTO follower_sources(date,code,source,follows,unfollows) VALUES(?,?,?,?,?)
-        ON CONFLICT(date,code) DO UPDATE SET follows=excluded.follows, unfollows=excluded.unfollows`)
-        .run(r['日期'], r['来源码'], r['来源'], Number(r['新增关注']) || null, Number(r['取消关注']) || null);
-    }
+  for (const r of csvRows('readSources')) {
+    db.prepare(`INSERT INTO read_sources(period_start,period_end,scene,reads,shares) VALUES(?,?,?,?,?)
+      ON CONFLICT(period_start,period_end,scene) DO UPDATE SET reads=excluded.reads, shares=excluded.shares`)
+      .run(r['统计起'], r['统计止'], r['场景'], Number(r['阅读人数']) || null, Number(r['分享人数']) || null);
+  }
+  for (const r of csvRows('followSources')) {
+    db.prepare(`INSERT INTO follower_sources(date,code,source,follows,unfollows) VALUES(?,?,?,?,?)
+      ON CONFLICT(date,code) DO UPDATE SET follows=excluded.follows, unfollows=excluded.unfollows`)
+      .run(r['日期'], r['来源码'], r['来源'], Number(r['新增关注']) || null, Number(r['取消关注']) || null);
   }
 
   /* 选题种子：从真实高阅读文章提炼复盘候选 */

@@ -7,6 +7,7 @@ import { db } from './db.js';
 import { runSync } from './agent.js';
 import { generateCover } from './image.js';
 import { pushDraft, draftHistory, syncAll } from './wechat.js';
+import { importMetrics } from './metrics-csv.js';
 
 const STEP_LABELS = {
   draft: '生成正文',
@@ -53,12 +54,15 @@ async function draftStep(articleId, options) {
     + (options.task ? ` 补充要求：${String(options.task).slice(0, 300)}` : '');
   const run = await runSync({ skill: 'draft', task, params: { article_id: articleId } });
   const after = db.prepare('SELECT content_md,title FROM articles WHERE id = ?').get(articleId);
-  const grew = String(after.content_md || '').length > String(before.content_md || '').length + 120;
-  if (!grew) {
+  const text = String(after.content_md || '');
+  // 重跑场景常见：新稿与旧稿长度接近甚至更短，不能再用「必须更长」判定。
+  // 真正要确认的是内容确实被写回且是一篇可用正文。
+  const changed = text !== String(before.content_md || '');
+  if (!(changed && text.length >= 300)) {
     if (run.error) throw new Error(`写作任务失败：${run.error}`);
-    throw new Error('写作任务没有写回正文，请检查模型是否调用了 save_draft');
+    throw new Error('写作任务没有写回可用正文（内容未变化或过短）');
   }
-  return { run_id: run.id, title: after.title, chars: String(after.content_md || '').length };
+  return { run_id: run.id, title: after.title, chars: text.length, replaced: true };
 }
 
 async function coverStep(articleId, options) {
@@ -71,12 +75,26 @@ async function pushStep(articleId, options) {
   return pushDraft(articleId, { update_media_id: updateId, author: options.author || '' });
 }
 
+/**
+ * 拉数据：优先公众号 datacube；账号没有数据统计权限（48001）时，
+ * 自动降级到「后台导出 CSV」通道，让四步流水线仍然全绿且不伪造数据。
+ */
 async function metricsStep(options) {
-  return syncAll({
-    mode: options.metrics_mode || 'recent',
-    days: Number(options.metrics_days) || 7,
-    dryRun: false
-  });
+  try {
+    const out = await syncAll({
+      mode: options.metrics_mode || 'recent',
+      days: Number(options.metrics_days) || 7,
+      dryRun: false
+    });
+    return { source: 'api', ...out };
+  } catch (err) {
+    if (!/48001|未授权|api unauthorized/i.test(err.message)) throw err;
+    const csv = importMetrics({ overwrite: Boolean(options.csv_overwrite) });
+    if (!csv.files.length) {
+      throw new Error(`${err.message}；且没有找到后台导出的 CSV，请先在运营页导入一次数据`);
+    }
+    return { source: 'csv', fallback_reason: err.message, ...csv };
+  }
 }
 
 const HANDLERS = {
@@ -128,7 +146,12 @@ function summarize(key, out) {
   if (key === 'draft') return `正文 ${out.chars} 字`;
   if (key === 'cover') return `${out.label} · ${Math.round(out.bytes / 1024)}KB`;
   if (key === 'push') return `草稿 media_id ${String(out.media_id).slice(0, 16)}…${out.updated ? '（已更新）' : ''}`;
-  if (key === 'metrics') return `补回 ${out.articles?.matched || 0} 篇 · 失败 ${out.articles?.failed?.length || 0} 天`;
+  if (key === 'metrics') {
+    if (out.source === 'csv') {
+      return `数据接口未授权，已改由后台导出 CSV 补入：${out.daily?.rows || 0} 行每日明细 · ${out.overview?.rows || 0} 天总览 · 补齐 ${out.articles?.filled || 0} 篇`;
+    }
+    return `补回 ${out.articles?.matched || 0} 篇 · 失败 ${out.articles?.failed?.length || 0} 天`;
+  }
   return '';
 }
 

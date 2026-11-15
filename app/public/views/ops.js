@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { esc, fmt, pct, shortDate } from '../format.js';
 import { card, badge, empty, toast } from '../ui.js';
 
-const state = { q: '', sort: 'reads' };
+const state = { q: '', sort: 'reads', notice: '' };
 
 export async function render(root, params, ctx) {
   const [m, ov, ins, hist] = await Promise.all([
@@ -22,17 +22,25 @@ export async function render(root, params, ctx) {
   const srcMax = Math.max(1, ...m.sources.map(s => s.reads || 0));
   const folMax = Math.max(1, ...m.followers.map(f => f.follows || 0));
   const adopted = ins.items.filter(i => i.status === 'adopted').length;
+  const trendRows = (m.trend || []).slice(-7);
+  const trendMax = Math.max(1, ...trendRows.map(x => x.reads_people || 0));
+  const csvNote = m.csv?.files?.length
+    ? `已发现 ${m.csv.files.length} 类后台导出${m.csv.lastImport ? ` · 上次导入 ${esc(m.csv.lastImport.slice(0, 16).replace('T', ' '))}` : ''}`
+    : '把后台导出的 CSV 放进运营数据目录，或点「上传 CSV」';
 
   root.innerHTML = `
   <div class="toolbar sync-bar">
-    <div class="toolbar-left"><b>公众号数据同步</b>
-      <span class="view-note">${lastSync ? `上次 ${esc(lastSync.created_at)} · 匹配 ${lastSync.matched} 篇` : '还没有从公众号后台拉取过实时数据'}</span></div>
+    <div class="toolbar-left"><b>公众号运营数据</b>
+      <span class="view-note">${csvNote}${lastSync ? ` · 上次同步 ${esc(lastSync.created_at)}` : ''}</span></div>
     <div class="toolbar-right">
+      <button class="btn btn-primary btn-sm" id="import-csv">导入最新导出数据</button>
+      <button class="btn btn-sm" id="upload-csv">上传 CSV</button>
+      <input type="file" id="csv-files" accept=".csv" multiple hidden>
       <button class="btn btn-sm" id="sync-recent">拉取最近 7 天</button>
       <button class="btn btn-sm" id="sync-missing">补历史缺口</button>
     </div>
   </div>
-  <div id="sync-result"></div>
+  <div id="sync-result">${state.notice ? `<div class="run-done" style="margin-bottom:12px">${esc(state.notice)}</div>` : ''}</div>
 
   <div class="stat-row">
     <div class="stat t-peach"><div class="stat-top"><span class="stat-ico">阅读</span></div><div class="stat-num">${fmt(t.reads)}</div><div class="stat-label">累计阅读</div><div class="stat-foot">${t.measured} 篇有指标</div></div>
@@ -75,6 +83,10 @@ export async function render(root, params, ctx) {
     ${card('发布节奏', '按周汇总，阅读为累计值相加', m.byWeek.length ? m.byWeek.slice(-10).map(w => `<div class="source-row"><span class="name">${esc(w.week)}</span><div class="bar"><i style="width:${Math.min(100, Math.round((w.n || 0) / 6 * 100))}%"></i></div><span class="n">${w.n} 篇</span></div>`).join('') : empty('暂无日期数据'))}
   </div>
 
+  ${trendRows.length ? card('近 7 天运营走势', `来自后台「每日总览」导出 · 截止 ${esc(trendRows[trendRows.length - 1].date)}`, `
+    ${trendRows.map(x => `<div class="source-row"><span class="name mono">${esc(shortDate(x.date))}</span><div class="bar"><i style="width:${Math.round((x.reads_people || 0) / trendMax * 100)}%"></i></div><span class="n">${fmt(x.reads_people)} 阅读</span><span class="muted" style="font-size:10.5px;min-width:118px;text-align:right">+${fmt(x.follows)} 关注 · 累计 ${fmt(x.cumulative_follows)}</span></div>`).join('')}
+  `) : ''}
+
   ${card('数据结论 · 回流下一轮', `${ins.items.length} 条 · ${adopted} 条已采纳`, ins.items.length ? ins.items.map(i => `
     <div class="insight ${i.tone === 'amber' ? 't-amber' : i.tone === 'rose' ? 't-rose' : ''}">
       <div class="insight-f">${esc(i.finding)}</div>
@@ -85,6 +97,40 @@ export async function render(root, params, ctx) {
       </div>
     </div>`).join('') : empty('暂无结论：先补齐指标'))}
   `;
+
+  const describeImport = r => `已导入 ${r.files.length} 类导出：每日明细 ${r.daily.rows} 行 · 总览 ${r.overview.rows} 天 · 阅读来源 ${r.readSources.rows} 行 · 关注来源 ${r.followSources.rows} 行；补齐 ${r.articles.filled} 篇指标、${r.articles.msgidFilled} 个 msgid、${r.articles.dateFilled} 个发表日期`;
+  const refresh = async msg => { state.notice = msg; await render(root, params, ctx); };
+
+  const doImport = async btn => {
+    const box = root.querySelector('#sync-result');
+    btn.disabled = true;
+    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在导入后台导出数据…</div>';
+    try {
+      const r = await api.post('/metrics/import', {});
+      await refresh(describeImport(r));
+      toast('运营数据已导入');
+    } catch (err) {
+      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+      toast('导入失败，请看页面上的说明', 'err');
+    } finally { btn.disabled = false; }
+  };
+
+  const doUpload = async (input, btn) => {
+    const picked = [...input.files];
+    if (!picked.length) return;
+    const box = root.querySelector('#sync-result');
+    btn.disabled = true;
+    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在读取并导入 CSV…</div>';
+    try {
+      const files = await Promise.all(picked.map(async f => ({ name: f.name, text: await f.text() })));
+      const r = await api.post('/metrics/import/upload', { files });
+      await refresh(`上传 ${picked.length} 个文件 · ${describeImport(r)}`);
+      toast('运营数据已导入');
+    } catch (err) {
+      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+      toast('导入失败', 'err');
+    } finally { btn.disabled = false; input.value = ''; }
+  };
 
   const doSync = async (mode, btn) => {
     const box = root.querySelector('#sync-result');
@@ -100,10 +146,29 @@ export async function render(root, params, ctx) {
         + `${failed ? ` · ${failed} 天取数失败` : ''}</div>`;
       toast('数据已同步');
     } catch (err) {
-      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
-      toast('同步失败，请看页面上的说明', 'err');
+      if (/48001|未授权/.test(err.message)) {
+        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">该公众号未开放数据接口，正在自动改用后台导出 CSV…</div>';
+        try {
+          const r = await api.post('/metrics/import', {});
+          await refresh(`公众号数据接口未授权（48001），已自动改用后台导出 CSV：${describeImport(r)}`);
+          toast('已改用 CSV 导入');
+        } catch (e2) {
+          box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}；CSV 导入也失败：${esc(e2.message)}</div>`;
+          toast('两条数据通道都不可用', 'err');
+        }
+      } else {
+        box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+        toast('同步失败，请看页面上的说明', 'err');
+      }
     } finally { btn.disabled = false; }
   };
+  root.querySelector('#import-csv')?.addEventListener('click', e => doImport(e.currentTarget));
+  const uploadBtn = root.querySelector('#upload-csv');
+  const csvInput = root.querySelector('#csv-files');
+  if (uploadBtn && csvInput) {
+    uploadBtn.addEventListener('click', () => csvInput.click());
+    csvInput.addEventListener('change', () => doUpload(csvInput, uploadBtn));
+  }
   const syncRecent = root.querySelector('#sync-recent');
   if (syncRecent) syncRecent.addEventListener('click', e => doSync('recent', e.currentTarget));
   const syncMissing = root.querySelector('#sync-missing');

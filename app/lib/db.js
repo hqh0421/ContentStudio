@@ -76,6 +76,18 @@ CREATE TABLE IF NOT EXISTS follower_sources (
   UNIQUE(date, code)
 );
 
+CREATE TABLE IF NOT EXISTS metrics_overview (
+  date TEXT PRIMARY KEY,
+  follows INTEGER,
+  unfollows INTEGER,
+  net_follows INTEGER,
+  cumulative_follows INTEGER,
+  reads_people INTEGER,
+  reads INTEGER,
+  shares_people INTEGER,
+  shares INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS topics (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   section TEXT NOT NULL DEFAULT 'A',

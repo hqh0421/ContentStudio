@@ -10,6 +10,15 @@ async function get(path) {
   const data = await res.json().catch(() => null);
   return { status: res.status, data };
 }
+async function post(path, body) {
+  const res = await fetch(BASE + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data };
+}
 
 const health = await get('/api/health');
 check('health', health.status === 200 && health.data.ok, `v${health.data?.version} articles=${health.data?.articles}`);
@@ -88,6 +97,26 @@ check('同步记录接口', syncHistory.status === 200 && Array.isArray(syncHist
 
 const pipes = await get('/api/pipeline/runs');
 check('流水线任务记录可读', pipes.status === 200 && Array.isArray(pipes.data.items), `${pipes.data?.items?.length} 条`);
+
+const csvSources = await get('/api/metrics/sources');
+check('CSV 数据源接口', csvSources.status === 200 && Array.isArray(csvSources.data.items),
+  `已发现 ${csvSources.data?.items?.length || 0} 类导出`);
+check('metrics 含日趋势与 CSV 状态', Array.isArray(metrics.data?.trend) && !!metrics.data?.csv,
+  `趋势 ${metrics.data?.trend?.length || 0} 天 · ${metrics.data?.csv?.dir || ''}`);
+check('连接总览含 CSV 段', !!connections.data?.csv,
+  `投放目录 ${connections.data?.csv?.dir || ''} · ${connections.data?.csv?.files ?? 0} 类`);
+const dry = await post('/api/metrics/import', { dry_run: true });
+check('CSV 导入干跑不写库', [200, 400].includes(dry.status) && dry.data?.dryRun === true,
+  `${dry.data?.files?.length || 0} 类 · ${dry.status === 400 ? '目录为空（已给出指引）' : '可导入'}`);
+const upload = await post('/api/metrics/import/upload', {
+  dry_run: true,
+  files: [{
+    name: '每日总览.csv',
+    text: '日期,新增关注,取消关注,净增关注,累计关注,阅读人数,阅读次数,分享人数,分享次数\n2026-11-12,1,0,1,330,219,,13,\n'
+  }]
+});
+check('CSV 上传通道（干跑）', upload.status === 200 && upload.data?.files?.length === 1 && upload.data?.dryRun === true,
+  `识别 ${upload.data?.files?.[0]?.label || '未识别'} ${upload.data?.overview?.rows ?? 0} 行`);
 
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

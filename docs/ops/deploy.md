@@ -1,4 +1,4 @@
-# 部署与运维（0.3.0）
+# 部署与运维（0.3.1）
 
 ## 1. 前置
 
@@ -19,7 +19,7 @@ node scripts/backup.mjs
 cd ..
 
 # 2) 构建镜像（显式版本）
-docker build -t contentstudio:0.3.0 .
+docker build -t contentstudio:0.3.1 .
 
 # 3) 启动
 docker compose up -d
@@ -150,7 +150,8 @@ node scripts/fetch-wechat-metrics.mjs --recent --days=14      # 刷新最近 14 
 | 封面 404 | 检查 `app/data/media/<文章id>/` 是否随数据卷挂载 |
 | 导入后数量翻倍 | 不要手动改标题；重跑导入按 `title_norm` 去重，若已重复用备份恢复后重导 |
 | 搜索无结果 | 运营页搜索按标题 / 类型过滤，清空输入即可 |
-| 40164 IP 白名单 | 在公众号后台把错误信息里的出口 IP 加入白名单，再到「连接设置」点检测 |
+| 40164 IP 白名单 | 在公众号后台把错误信息里的出口 IP 加入白名单，再到「连接设置」点检测（本机 `115.193.188.224` 已于 2026-11-15 放行） |
+| 48001 数据接口未授权 | 该 AppID 没有「数据统计」API 权限（需微信认证）。草稿箱/素材不受影响；运营页点「导入最新导出数据」走后台 CSV 通道即可，流水线会自动降级 |
 | OpenAI 接口超时 | 确认宿主机 7892 代理在运行；容器内走 `host.docker.internal:7892` |
 | 草稿箱丢图 | 正文图片会经 `media/uploadimg` 换成微信域名；本地 `/media` 外链在微信里不显示 |
 
@@ -173,15 +174,18 @@ OPENAI_API_KEY=            # 可选：填了就用 ChatGPT 写稿 / 出图
 
 `app/lib/net.js` 只对配置的境外域名走代理（默认 `api.openai.com`、`chatgpt.com`、`api.deepseek.com`），微信与智谱直连，保证出口 IP 稳定。容器内默认 `http://host.docker.internal:7892`，由 `extra_hosts: host.docker.internal:host-gateway` 解析到宿主机；本机直接跑用 `http://127.0.0.1:7892`。在设置面板改代理地址即时生效，不必重启。
 
-### 12.3 上线前必须做的一步
+### 12.3 白名单与数据接口权限（2026-11-15 实测）
 
-公众号后台「设置与开发 → 基本配置 → IP 白名单」加入本机出口 IP（当前 `115.193.188.224`，以错误信息为准）。未加白名单时，推草稿箱与拉数据会明确报 40164 并带上该 IP，其它步骤照常完成，不会静默失败或写假数据。
+- **IP 白名单已放行** `115.193.188.224`：`access_token`、永久素材上传、草稿箱新增/更新/列表均实测成功，重复推送走 `draft/update`，不会堆重复稿。
+- **数据统计接口未授权**：`getarticlesummary` / `getarticletotal` / `getusersummary` / `getuserread` / `getusershare` 一律返回 `48001 api unauthorized`。这是账号侧权限（通常需微信认证），不是代码或白名单问题——同凭据的素材接口 `get_materialcount` 正常返回。要开通自动取数需完成微信认证。
+- **应对**：0.3.1 起运营数据以「公众号后台导出 CSV」为权威通道。运营页「导入最新导出数据」或「上传 CSV」；一键流水线的第四步遇到 48001 自动降级到 CSV 并如实标注来源；点「拉取最近 7 天」失败时也会自动改用 CSV，不会只抛错。
 
 ### 12.4 使用
 
 - 创作页 → 选一篇草稿 → 「一键成稿」勾选步骤（默认四步全选）→ 开始执行，弹层逐步显示结果。
-- 单步：「写正文」「生成封面」「推草稿箱」；运营页「拉取最近 7 天」「补历史缺口」。
+- 单步：「写正文」「生成封面」「推草稿箱」；运营页「导入最新导出数据」「上传 CSV」「拉取最近 7 天」「补历史缺口」。
 - 右上角「连接设置」→「检测全部连接」：真实跑一次模型调用、检查封面 Key、只读探测公众号接口。
+- 运营页顶部会显示已发现的导出类别、上次导入时间；导入后刷新「近 7 天运营走势」「阅读来源」「关注来源」。
 
 ### 12.5 接口
 
@@ -194,8 +198,31 @@ OPENAI_API_KEY=            # 可选：填了就用 ChatGPT 写稿 / 出图
 | `GET /api/covers?article_id=` | 封面生成历史 |
 | `POST /api/wechat/push-draft` | 上传素材 + 新增/更新草稿 |
 | `GET /api/wechat/drafts` | 后台草稿列表 + 本站推送记录 |
-| `POST /api/wechat/sync` | datacube 文章与用户数据回写 |
+| `POST /api/wechat/sync` | datacube 文章与用户数据回写（需账号具备数据统计权限） |
+| `POST /api/wechat/delete-draft` | 撤回公众号草稿箱里的一条，本站记录标 `deleted` |
+| `GET /api/metrics/sources` | 列出数据卷里已发现的后台导出 CSV |
+| `POST /api/metrics/import` | 导入后台导出 CSV（`dry_run` / `overwrite`） |
+| `POST /api/metrics/import/upload` | 前端直接上传 CSV 文件内容导入 |
 | `POST /api/pipeline/run` | 一键成稿（异步） |
 | `GET /api/pipeline/runs/:id` | 流水线逐步进度 |
 
 Agent 工具也暴露了 `generate_cover` / `push_wechat_draft` / `list_wechat_drafts` / `fetch_wechat_metrics`，`deliver` 任务可以像在 zcode / WorkBuddy 里一样用对话方式逐步调用；工具白名单仍按 skill 授权。
+
+### 12.6 后台导出 CSV 通道（0.3.1）
+
+支持六类文件，自动取 mtime 最新的一份：`发表记录.csv`、`文章累计.csv`、`文章明细.csv`、`每日总览.csv`、`阅读来源.csv`、`关注来源.csv`。
+
+```
+# 宿主机执行：把后台最新导出复制进容器能读到的数据卷
+cd app
+node scripts/collect-csv.mjs          # 默认源目录：自媒体运营/wx公众号/运营/数据（含「每日数据」子目录）
+#   WECHAT_CSV_DIR=<别的目录> node scripts/collect-csv.mjs
+
+# 然后在工作台「运营」点「导入最新导出数据」，或：
+curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: application/json' -d '{"dry_run":true}'
+curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: application/json' -d '{}'
+```
+
+也可以不复制文件，直接在运营页「上传 CSV」多选这六个文件。数据卷位置：`app/data/import/`，已被 `.gitignore` 排除。
+
+**口径保护**：默认只填补 `reads IS NULL` 的文章，不覆盖已有累计指标，避免新旧导出口径不同把历史数字改小；需要强制刷新时传 `overwrite: true`。`发表记录` 只补空的 `msgid` 与发表日期，不改稿件状态。每日明细、总览、来源分布按唯一键 upsert，可重复导入。解析与写库只有一份实现：`app/lib/metrics-csv.js`；文件名与「取最新」规则在 `app/lib/csv-sources.js`，全量导入脚本 `import-wechat.mjs` 与运行版接口共用。
