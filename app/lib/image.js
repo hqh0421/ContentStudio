@@ -98,9 +98,10 @@ async function downloadImage(url) {
 
 async function callProvider(cfg, prompt) {
   const isOpenai = cfg.provider === 'openai';
+  // 公众号首图按 2.35:1 裁切；方图会被切掉上下，所以智谱也出横版（2:1 最接近）。
   const body = isOpenai
     ? { model: cfg.model, prompt, n: 1, size: '1536x1024' }
-    : { model: cfg.model, prompt, size: '1024x1024' };
+    : { model: cfg.model, prompt, size: '1440x720' };
 
   const { res, json, text } = await fetchJson(`${cfg.baseUrl}/images/generations`, {
     method: 'POST',
