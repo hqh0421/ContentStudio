@@ -42,8 +42,8 @@ export async function openSettings(afterSave) {
     <div class="settings-group">
       <div class="settings-h"><b>① 写作模型</b>${statusLine(cfg.ready, `${esc(cfg.model || '未选模型')} · ${esc(cfg.label || '')}`)}</div>
       <div class="field"><label>服务商</label><select id="a-provider">${opts}</select></div>
-      <div class="field"><label>Base URL</label><input type="text" id="a-base" value="${esc(cfg.baseUrl || preset.base_url || '')}" placeholder="https://open.bigmodel.cn/api/paas/v4"></div>
-      <div class="field"><label>模型名</label><input type="text" id="a-model" value="${esc(cfg.model || preset.model || '')}" placeholder="glm-4-flash"></div>
+      <div class="field"><label>Base URL</label><input type="text" id="a-base" autocomplete="off" value="${esc(cfg.baseUrl || preset.base_url || '')}" placeholder="https://open.bigmodel.cn/api/paas/v4"></div>
+      <div class="field"><label>模型名</label><input type="text" id="a-model" autocomplete="off" value="${esc(cfg.model || preset.model || '')}" placeholder="glm-4-flash"></div>
       <div class="field"><label>API Key</label><input type="password" id="a-key" autocomplete="off" placeholder="留空不修改">
         <div class="hint">${keyHint}</div></div>
     </div>
@@ -51,8 +51,8 @@ export async function openSettings(afterSave) {
     <div class="settings-group">
       <div class="settings-h"><b>② 本机代理</b>${statusLine(net.openaiProxied, 'ChatGPT 调用走代理')}</div>
       <label class="checkline"><input type="checkbox" id="n-enabled" ${net.enabled ? 'checked' : ''}><span>启用代理（境外接口才走，国内接口直连）</span></label>
-      <div class="field"><label>代理地址</label><input type="text" id="n-url" value="${esc(net.url || '')}" placeholder="http://host.docker.internal:7892"></div>
-      <div class="field"><label>走代理的域名</label><input type="text" id="n-hosts" value="${esc((net.hosts || []).join(', '))}">
+      <div class="field"><label>代理地址</label><input type="text" id="n-url" autocomplete="off" value="${esc(net.url || '')}" placeholder="http://host.docker.internal:7892"></div>
+      <div class="field"><label>走代理的域名</label><input type="text" id="n-hosts" autocomplete="off" value="${esc((net.hosts || []).join(', '))}">
         <div class="hint">逗号分隔；默认 api.openai.com。填了 OpenAI Key 就会由 ChatGPT 生成正文与封面。</div></div>
     </div>
 
@@ -63,16 +63,16 @@ export async function openSettings(afterSave) {
         <option value="openai" ${image.provider === 'openai' ? 'selected' : ''}>ChatGPT / OpenAI</option>
         <option value="zhipu" ${image.provider === 'zhipu' ? 'selected' : ''}>智谱 CogView</option>
       </select></div>
-      <div class="field"><label>图片模型</label><input type="text" id="i-model" value="${esc(image.model === 'gpt-image-1' || image.model === 'cogview-3-flash' ? '' : (image.model || ''))}" placeholder="留空用通道默认（gpt-image-1 / cogview-3-flash）"></div>
+      <div class="field"><label>图片模型</label><input type="text" id="i-model" autocomplete="off" value="${esc(image.model === 'gpt-image-1' || image.model === 'cogview-3-flash' ? '' : (image.model || ''))}" placeholder="留空用通道默认（gpt-image-1 / cogview-3-flash）"></div>
       <div class="field"><label>封面专用 Key</label><input type="password" id="i-key" autocomplete="off" placeholder="留空则复用写作模型或环境变量的 Key">
         <div class="hint">OpenAI Key 填这里就会用 ChatGPT 出图；填 __clear__ 可清除。</div></div>
     </div>
 
     <div class="settings-group">
       <div class="settings-h"><b>④ 公众号</b>${statusLine(wx.ready, wx.ready ? `${esc(wx.appid)} · ${esc(wx.source || '')}` : '填 AppID / AppSecret 后可推草稿箱、拉数据')}</div>
-      <div class="field"><label>AppID</label><input type="text" id="w-appid" placeholder="${wx.appid ? '已配置 ' + esc(wx.appid) + '，留空不修改' : 'wx...' }"></div>
+      <div class="field"><label>AppID</label><input type="text" id="w-appid" autocomplete="off" placeholder="${wx.appid ? '已配置 ' + esc(wx.appid) + '，留空不修改' : 'wx...' }"></div>
       <div class="field"><label>AppSecret</label><input type="password" id="w-secret" autocomplete="off" placeholder="${wx.ready ? '已配置，留空不修改' : '在公众号后台「基本配置」里查看'}"></div>
-      <div class="field"><label>作者名</label><input type="text" id="w-author" value="${esc(wx.author || '')}"></div>
+      <div class="field"><label>作者名</label><input type="text" id="w-author" autocomplete="off" value="${esc(wx.author || '')}"></div>
     </div>
 
     <div class="conn-test"><button class="btn btn-sm" type="button" id="conn-test">检测全部连接</button><span id="conn-result" class="view-note"></span></div>
