@@ -1,0 +1,313 @@
+#!/usr/bin/env node
+/**
+ * ContentStudio · 宿主机 opencli 桥（0.4.0）
+ *
+ * 平台跑在 Docker 里，opencli 与公众号后台登录态在宿主机 Chrome 里，
+ * 这个轻量 HTTP 服务是两者之间唯一的桥。它只做编排，不重写取数逻辑：
+ *
+ *   取数唯一真源 = 网盘 skills/wx-data-daily/scripts 下的三个 Python 脚本
+ *     fetch_web.py      每日总览 / 关注来源 / 阅读来源 / 文章累计 / 文章明细 / 投流记录
+ *     fetch_publish.py  发表记录
+ *     fetch_comments.py 文章评论
+ *   本服务额外补一类「文章转化」（后台单篇详情页 articleData，现成脚本未覆盖），
+ *   其余 8 类全部由现成脚本按既有口径增量 upsert，保证 CSV 列定义与平台解析器一致。
+ *
+ * 双写约定（用户 2026-11-15 要求）：
+ *   脚本输出 -> 网盘同步目录「每日数据/」（本地一份，会同步到另一台电脑）
+ *   复制     -> app/data/import/（平台数据卷一份）
+ *   平台再调 POST /api/metrics/import 写 SQLite。
+ *
+ * 路由（均需 X-Bridge-Token）：
+ *   GET  /health   存活
+ *   GET  /status   登录态 / 会话 / 目录
+ *   POST /login    未登录时打开扫码页并返回二维码 PNG（data URL）
+ *   POST /refresh  跑全部取数步骤并双写，返回逐步报告
+ *
+ * 启动：node scripts/mp-bridge.mjs（或 scripts/start-mp-bridge.cmd）
+ * 配置全部走环境变量，便于换电脑：见 docs/ops/deploy.md §13。
+ */
+import http from 'node:http';
+import { exec } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { discoverSources, parseCsv } from '../lib/csv-sources.js';
+
+const execAsync = promisify(exec);
+const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DATA_ROOT = process.env.WECHAT_CSV_DIR ||
+  'D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营/wx公众号/运营/数据';
+
+const CFG = {
+  port: Number(process.env.MP_BRIDGE_PORT || 19826),
+  token: process.env.MP_BRIDGE_TOKEN || 'contentstudio-bridge-local',
+  session: process.env.MP_SESSION || '',
+  dataRoot: DATA_ROOT,
+  csvDir: process.env.MP_CSV_DIR || path.join(DATA_ROOT, '每日数据'),
+  skillDir: process.env.MP_SKILL_DIR ||
+    path.resolve(DATA_ROOT, '..', 'skills', 'wx-data-daily', 'scripts'),
+  importDir: process.env.MP_IMPORT_DIR || path.join(APP_DIR, 'data', 'import'),
+  python: process.env.MP_PYTHON || 'python',
+  qrDir: process.env.MP_QR_DIR || path.join(os.tmpdir(), 'contentstudio-qr')
+};
+
+const PY_ENV = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const quote = a => `"${String(a).replace(/"/g, '\\"')}"`;
+const line = args => args.map(quote).join(' ');
+
+/** opencli 是 Windows .cmd shim：必须走 shell，并给每个参数加引号。 */
+async function oc(args, timeout = 120000) {
+  const { stdout } = await execAsync(line(['opencli', ...args]), {
+    timeout, maxBuffer: 24 * 1024 * 1024, windowsHide: true, env: PY_ENV
+  });
+  return stdout;
+}
+
+/** opencli 的 JSON 输出偶尔夹带升级提示，从第一个 { 或 [ 开始解析。 */
+function parseOut(text) {
+  const s = String(text).trim();
+  const starts = [s.indexOf('{'), s.indexOf('[')].filter(i => i >= 0);
+  if (!starts.length) return s;
+  return JSON.parse(s.slice(Math.min(...starts)));
+}
+
+/** 从 doctor 输出里找已连接的 Chrome profile；MP_SESSION 优先，方便换电脑。 */
+async function findSession() {
+  if (CFG.session) return CFG.session;
+  const out = await oc(['doctor']);
+  const m = String(out).match(/([\w-]+):\s*connected\s+v[\d.]+/);
+  if (!m) throw new Error('没有已连接的浏览器会话，请先启动 Chrome 并确认浏览器桥扩展在线');
+  return m[1];
+}
+
+async function status() {
+  const session = await findSession();
+  let tabs = [];
+  try { tabs = parseOut(await oc(['browser', session, 'tab', 'list'])) || []; }
+  catch { /* 会话刚启动时可能还没有 tab */ }
+  if (!Array.isArray(tabs)) tabs = [];
+  const hit = tabs.find(t => /mp\.weixin\.qq\.com/.test(t.url || '') && /token=\d+/.test(t.url || ''));
+  const token = hit ? (hit.url.match(/token=(\d+)/) || [])[1] || '' : '';
+  return {
+    bridge: true, session, loggedIn: Boolean(token), token,
+    tabId: hit?.page || '', csvDir: CFG.csvDir, importDir: CFG.importDir,
+    skillDir: CFG.skillDir
+  };
+}
+
+/** 未登录时打开 mp.weixin.qq.com（会出现二维码）；已登录时不打扰用户。 */
+async function login() {
+  let st = await status();
+  if (st.loggedIn) return { ...st, qr: null, message: '后台已登录，无需扫码' };
+  await oc(['browser', st.session, 'open', 'https://mp.weixin.qq.com/', '--window', 'foreground'], 90000);
+  await sleep(2600);
+  st = await status();
+  if (st.loggedIn) return { ...st, qr: null, message: '登录态仍有效，已直接进入后台' };
+
+  const tabs = parseOut(await oc(['browser', st.session, 'tab', 'list'])) || [];
+  const tab = (Array.isArray(tabs) ? tabs : []).find(t => t.page) || {};
+  fs.mkdirSync(CFG.qrDir, { recursive: true });
+  const png = path.join(CFG.qrDir, `mp-qr-${Date.now()}.png`);
+  await oc(['browser', st.session, 'screenshot', png, ...(tab.page ? ['--tab', tab.page] : [])], 90000);
+  if (!fs.existsSync(png)) throw new Error('二维码截图失败，请检查浏览器桥连接');
+  return {
+    ...st, qr: `data:image/png;base64,${fs.readFileSync(png).toString('base64')}`,
+    message: '请用微信扫码并在手机上确认登录，扫码后本窗口会自动继续'
+  };
+}
+
+async function runPython(script, session) {
+  const file = path.join(CFG.skillDir, script);
+  if (!fs.existsSync(file)) throw new Error(`找不到取数脚本：${file}（用 MP_SKILL_DIR 指定）`);
+  const { stdout, stderr } = await execAsync(
+    line([CFG.python, file, '--dir', CFG.csvDir, '--session', session]),
+    { timeout: 600000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: PY_ENV }
+  );
+  return `${stdout}\n${stderr}`.trim();
+}
+
+const DETAIL_COLS = [
+  'msgid', '标题', '发表日期', '抓取时间', 'read_uv', 'follow_after_read_uv',
+  'share_uv', 'collection_uv', 'finished_read_pv_ratio', 'avg_article_read_time',
+  'like_cnt', 'zaikan_cnt', 'comment_cnt', 'listen_uv', 'st_send_uv',
+  'st_read_pv', 'st_fans_share_pv', 'st_all_share_pv', 'st_read_in_share_scene_pv'
+];
+
+function toCsv(cols, rows) {
+  const q = v => {
+    const s = String(v ?? '');
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return '\uFEFF' + [cols.join(','), ...rows.map(r => cols.map(c => q(r[c])).join(','))].join('\r\n') + '\r\n';
+}
+
+/** 在已登录页面上下文里 eval JS（base64 包裹，避免 cmd.exe 切碎 & | < >）。 */
+async function evalJs(session, js, timeout = 180000) {
+  const b64 = Buffer.from(js, 'utf8').toString('base64');
+  const out = await oc(['browser', session, 'eval', `eval(atob('${b64}'))`], timeout);
+  const s = String(out).trim();
+  try { return JSON.parse(s); } catch { return s; }
+}
+
+/**
+ * 第九类「文章转化」：现成脚本没有覆盖，从后台单篇详情页内嵌的 articleData
+ * 提取完读率/阅读时长/点赞在看/分享回流。字段名与平台 article_details 表一一对应。
+ * 与旧 CSV 按 msgid 合并，避免某个历史页面失效时丢数据。
+ */
+async function fetchDetails({ session, token }) {
+  const pub = path.join(CFG.csvDir, '发表记录.csv');
+  if (!fs.existsSync(pub)) throw new Error('缺少发表记录.csv，无法定位单篇详情');
+  // 最新文章优先：后台只对近期文章提供单篇详情，老文章会返回错误页。
+  const pubs = parseCsv(fs.readFileSync(pub, 'utf8'))
+    .filter(r => r.msgid && r['发表日期'])
+    .map(r => ({ msgid: String(r.msgid).trim(), date: String(r['发表日期']).replace(/\//g, '-') }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const target = path.join(CFG.csvDir, '文章转化.csv');
+  const merged = new Map();
+  if (fs.existsSync(target)) {
+    for (const r of parseCsv(fs.readFileSync(target, 'utf8'))) {
+      if (r.msgid) merged.set(String(r.msgid).trim(), r);
+    }
+  }
+  // 当天已取到的不再请求：后台 detailpage 有频控，短时间重复打会整批返回错误页。
+  const today = new Date().toISOString().slice(0, 10);
+  const pending = pubs.filter(p => !String(merged.get(p.msgid)?.['抓取时间'] || '').startsWith(today));
+
+  const all = [];
+  let stopped = false;
+  const BATCH = 8;
+  for (let i = 0; i < pending.length && !stopped; i += BATCH) {
+    const items = pending.slice(i, i + BATCH);
+    const js = `(async()=>{const T=${JSON.stringify(token)},items=${JSON.stringify(items)},out=[];let bad=0;
+      for(const it of items){
+        try{
+          const u='/misc/appmsganalysis?action=detailpage&msgid='+encodeURIComponent(it.msgid)+'&publish_date='+it.date+'&type=int&pageVersion=1&token='+T+'&lang=zh_CN';
+          const h=await (await fetch(u,{credentials:'include'})).text();
+          const m=h.match(/articleData:\\s*([\\s\\S]*?),\\s*articleSummaryData\\s*:/);
+          if(!m){
+            bad++;out.push({msgid:it.msgid,err:'blocked',why:/layout\\/error|访问过于频繁|系统错误/.test(h)?'rate-limited':'no-data'});
+            if(bad>=2)break;
+            continue;
+          }
+          bad=0;
+          const o=JSON.parse(m[1]);
+          out.push({msgid:it.msgid,title:o.title||'',date:o.publish_date||it.date,
+            d:o.article_data_new||{},t:o.subs_transform||{}});
+        }catch(e){out.push({msgid:it.msgid,err:String(e).slice(0,120)});}
+      }
+      return JSON.stringify(out);})()`;
+    let batch = await evalJs(session, js);
+    if (typeof batch === 'string') { try { batch = JSON.parse(batch); } catch { batch = []; } }
+    if (!Array.isArray(batch)) { stopped = true; break; }
+    for (const r of batch) {
+      if (r.err === 'blocked' && /rate-limited|no-data/.test(r.why || '')) { stopped = true; continue; }
+      if (!r.err) all.push(r);
+    }
+    if (!stopped) await sleep(500);   // 批次间留间隔，别把后台打限流
+  }
+
+  const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const fresh = all.filter(r => r.d).map(r => {
+    const d = r.d, t = r.t;
+    return {
+      msgid: r.msgid, '标题': r.title, '发表日期': r.date, '抓取时间': now,
+      read_uv: d.read_uv ?? '', follow_after_read_uv: d.follow_after_read_uv ?? '',
+      share_uv: d.share_uv ?? '', collection_uv: d.collection_uv ?? '',
+      finished_read_pv_ratio: d.finished_read_pv_ratio ?? '',
+      avg_article_read_time: d.avg_article_read_time ?? '',
+      like_cnt: d.like_cnt ?? '', zaikan_cnt: d.zaikan_cnt ?? '',
+      comment_cnt: d.comment_cnt ?? '', listen_uv: d.listen_uv ?? '',
+      st_send_uv: t.send_uv ?? '', st_read_pv: t.read_pv ?? '',
+      st_fans_share_pv: t.fans_share_pv ?? '', st_all_share_pv: t.all_share_pv ?? '',
+      st_read_in_share_scene_pv: t.read_in_share_scene_pv ?? ''
+    };
+  });
+
+  for (const r of fresh) merged.set(r.msgid, { ...merged.get(r.msgid), ...r });
+  fs.writeFileSync(target, toCsv(DETAIL_COLS, [...merged.values()]), 'utf8');
+  return {
+    label: '单篇转化详情', ok: true, stopped,
+    detail: `后台 ${pubs.length} 篇 · 今日已有 ${pubs.length - pending.length} 篇 · 本次新增 ${fresh.length} 篇 · 合计 ${merged.size} 篇`
+      + (stopped ? ' · 后台停止返回更早文章（频控或无详情），已保留全部历史值' : ''),
+    failed: pending.length - fresh.length
+  };
+}
+
+/** 唯一真源复制：网盘最新九类 -> 平台数据卷 import/，两份内容完全一致。 */
+function syncToImport() {
+  fs.mkdirSync(CFG.importDir, { recursive: true });
+  const sources = discoverSources(CFG.csvDir);
+  const copied = [];
+  for (const s of sources) {
+    fs.copyFileSync(s.file, path.join(CFG.importDir, s.name));
+    copied.push({ key: s.key, label: s.label, file: s.name, mtime: s.mtime, bytes: s.bytes });
+  }
+  return copied;
+}
+
+let refreshing = null;
+async function refresh() {
+  if (refreshing) return { ok: false, busy: true, message: '正在取数，请稍候' };
+  refreshing = (async () => {
+    const st = await status();
+    if (!st.loggedIn) return { ok: false, needLogin: true, message: '公众号后台未登录，请先扫码' };
+    const steps = [];
+    for (const [label, script] of [
+      ['每日数据 / 趋势 / 来源', 'fetch_web.py'],
+      ['发表记录', 'fetch_publish.py'],
+      ['文章评论', 'fetch_comments.py']
+    ]) {
+      try {
+        const log = await runPython(script, st.session);
+        steps.push({ label, ok: true, detail: log.split('\n').filter(Boolean).slice(-1)[0] || '' });
+      } catch (err) {
+        steps.push({ label, ok: false, error: String(err.message || err).slice(0, 400) });
+      }
+    }
+    try { steps.push(await fetchDetails(st)); }
+    catch (err) { steps.push({ label: '单篇转化详情', ok: false, error: String(err.message || err).slice(0, 300) }); }
+
+    let copied = [];
+    try { copied = syncToImport(); }
+    catch (err) { steps.push({ label: '双写同步', ok: false, error: String(err.message || err).slice(0, 300) }); }
+    return {
+      ok: true, session: st.session, source: '公众号后台会话（opencli）+ 网盘 CSV 双写',
+      steps, copied, csvDir: CFG.csvDir, importDir: CFG.importDir
+    };
+  })();
+  try { return await refreshing; } finally { refreshing = null; }
+}
+
+const ROUTES = {
+  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.0' }),
+  'GET /status': () => status(),
+  'POST /login': () => login(),
+  'POST /refresh': () => refresh()
+};
+
+const server = http.createServer(async (req, res) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  const reply = (code, body) => { res.writeHead(code); res.end(JSON.stringify(body)); };
+  if (req.headers['x-bridge-token'] !== CFG.token) return reply(401, { error: 'bridge token 不匹配' });
+  const route = `${req.method} ${new URL(req.url, 'http://localhost').pathname}`;
+  const fn = ROUTES[route];
+  if (!fn) return reply(404, { error: `未知路由 ${route}` });
+  try { reply(200, await fn()); }
+  catch (err) {
+    console.error(`[${new Date().toISOString()}] ${route} 失败:`, err.message);
+    reply(500, { error: err.message || String(err) });
+  }
+});
+
+server.listen(CFG.port, '0.0.0.0', () => {
+  console.log('ContentStudio · 宿主机 opencli 桥已启动');
+  console.log(`  监听      http://0.0.0.0:${CFG.port}  (容器用 host.docker.internal:${CFG.port})`);
+  console.log(`  网盘 CSV  ${CFG.csvDir}`);
+  console.log(`  平台卷    ${CFG.importDir}`);
+  console.log(`  取数脚本  ${CFG.skillDir}`);
+  console.log('  路由      GET /status · POST /login · POST /refresh');
+});

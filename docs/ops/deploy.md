@@ -240,3 +240,71 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 九类导出新增落库位置：`发表记录.csv` → `wechat_publish_records`（含未匹配到本地文章的记录）；`文章转化.csv` → `article_details`（完读率、平均阅读时长、点赞在看、分享回流阅读等）；`文章评论.csv` → `article_comments`；`投流记录.csv` → `promotion_records`。业务发布登记表 `publications`（D-1 闸门 + 人工确认）语义不同，保持独立。**`文章转化.csv` 是单篇快照，只用于填补 `articles.reads` 的空缺，即使 `overwrite:true` 也不覆盖已有累计值**。
 
 **存储形态**：结构化数据全部在 **SQLite 数据库**（Node 22 内置 `node:sqlite`），运行文件为 `/data/contentstudio.db`，经 `./app/data:/data` 卷持久化，容器内路径与宿主机 `app/data/contentstudio.db` 是同一份；配置存 `settings` 表，凭据只在本机 `.env`（不入库）。**本地文件**仅用于非结构化资产：封面与媒体文件 `app/data/media/`、后台导出原件 `app/data/import/`、导入报告 `app/data/import-report.json`、备份 `app/data/backups/`。备份走 `POST /api/admin/backup`（服务进程内在线备份，不要外部进程直接复制运行中的 SQLite）。
+
+## 13. 公众号后台会话通道 + 网盘/平台双写（0.4.0）
+
+### 13.1 为什么需要它
+
+该号是**个人主体订阅号**，官方 `datacube` / `freepublish` / `comment` 接口永久 `48001`，且个人主体无法做微信认证。唯一能取到全量数据的通道是**已登录的 mp 后台浏览器会话**（后台页面自己的 ajax 接口）。平台跑在 Docker 内，opencli 与登录态在宿主机 Chrome 里，因此需要一个宿主机桥。
+
+**不导出、不保存 cookie**：登录态始终由用户 Chrome 保管；桥只借用会话执行后台页面里的请求，token 仅临时用于拼 URL。
+
+### 13.2 唯一真源与分工
+
+| 层 | 位置 | 职责 |
+|:--|:--|:--|
+| 取数脚本（唯一真源） | 网盘 `自媒体运营/wx公众号/运营/skills/wx-data-daily/scripts/` | `fetch_web.py`（总览/关注来源/阅读来源/文章累计/文章明细/投流记录）、`fetch_publish.py`（发表记录）、`fetch_comments.py`（文章评论），按既有口径增量 upsert |
+| 补充一类 | `app/scripts/mp-bridge.mjs` 的 `fetchDetails()` | 现成脚本未覆盖「文章转化」：从后台单篇详情页内嵌 `articleData` 提取完读率/阅读时长/点赞在看/分享回流，按 msgid 与旧 CSV 合并 |
+| 宿主机桥 | `app/scripts/mp-bridge.mjs`（端口 19826） | 登录态检测、打开扫码页并回传二维码、编排取数、**双写复制** |
+| 平台侧 | `app/lib/mp-bridge.js` + `server.js` 三个路由 | 转发桥调用，成功后复用 `importMetrics()` 写 SQLite |
+| CSV 解析 | `app/lib/csv-sources.js` 的 `parseCsv` | 全项目唯一解析器，写库 / 导入脚本 / 宿主机桥共用 |
+
+**双写约定**（用户要求「本地和平台各一份，慢慢往平台迁移」）：脚本输出直接写网盘 `数据/每日数据/`（本地一份，会同步到另一台电脑），再由桥 `discoverSources()` 取最新九类复制到 `app/data/import/`（平台数据卷一份），两份内容完全一致。平台随后写库。
+
+### 13.3 启动（每天/每台电脑一次）
+
+```bash
+# 1) 宿主机：确认浏览器桥在线
+opencli doctor                    # Daemon / Extension / profile 全绿
+
+# 2) 宿主机：启动桥（保持窗口开着）
+cd app
+node scripts/mp-bridge.mjs        # Windows 可双击 scripts/start-mp-bridge.cmd
+
+# 3) 平台：运营页点「从后台刷新数据」
+#    未登录 → 自动弹二维码 → 微信扫码 → 自动继续取数 → 双写 → 入库
+```
+
+接口（均需 `X-Bridge-Token`，默认 `contentstudio-bridge-local`）：
+
+| 路由 | 用途 |
+|:--|:--|
+| `GET /api/metrics/mp-status` | 桥可用性与后台登录态；桥没启动时返回 `available:false`，不算故障 |
+| `POST /api/metrics/mp-login` | 未登录时打开扫码页，返回二维码 PNG（data URL） |
+| `POST /api/metrics/mp-refresh` | 跑全部取数 + 双写 + 写库，返回逐步报告 |
+
+桥的直接路由是 `GET /health`、`GET /status`、`POST /login`、`POST /refresh`。
+
+### 13.4 换电脑 / 改路径
+
+平台侧默认 `http://host.docker.internal:19826`（compose 已配 `extra_hosts: host-gateway`）。所有路径都可用环境变量覆盖，**不需要改代码**：
+
+| 变量 | 默认值 | 说明 |
+|:--|:--|:--|
+| `WECHAT_CSV_DIR` | `D:/千智启源/.../运营/数据` | 网盘数据根目录；`MP_CSV_DIR` 可直接指定「每日数据」目录 |
+| `MP_SKILL_DIR` | `<数据根目录>/../skills/wx-data-daily/scripts` | 现成取数脚本目录 |
+| `MP_IMPORT_DIR` | `<app>/data/import` | 平台数据卷 import 目录 |
+| `MP_SESSION` | 自动从 `opencli doctor` 取第一个 connected profile | opencli 会话名 |
+| `MP_PYTHON` | `python` | Python 解释器（需标准库即可，无需 requests） |
+| `MP_BRIDGE_PORT` / `MP_BRIDGE_TOKEN` | `19826` / `contentstudio-bridge-local` | 宿主机桥；平台侧 `MP_BRIDGE_URL` / `MP_BRIDGE_TOKEN` 必须一致 |
+| `MP_QR_DIR` | 系统临时目录 | 二维码截图缓存 |
+
+另一台电脑的最小步骤：① 同步网盘（含 `skills/wx-data-daily` 与 `数据/每日数据`）→ ② 装 opencli 并连 Chrome 扩展 → ③ 设 `WECHAT_CSV_DIR`（盘符不同时）→ ④ 启动桥 → ⑤ `docker compose up -d` → ⑥ 运营页点「从后台刷新数据」，首次扫码。结构化数据始终在 SQLite 数据卷里，网盘 CSV 是可读可搬的镜像副本。
+
+### 13.5 边界
+
+- 后台内部接口不是官方契约，微信改版时按 `SKILL.md` 的 Gotchas 用 `opencli browser <session> network` 抓真实 XHR 核对路径。
+- 登录态数小时~数天过期，过期后平台会自动弹二维码；Chrome 与扩展需保持在线。
+- `get_article_list` 窗口约 30 天且正在退役，历史明细靠 CSV 按键累积；「哪天发了什么」以 `发表记录.csv` 为准。
+- `投流记录.csv` 仍是手工台账；`加热订单.csv` 需当前页打开「加热工具」才会自动拉。
+- 单篇详情后台只对近期文章有数据，取不到的篇目保留旧 CSV 值，不伪造。

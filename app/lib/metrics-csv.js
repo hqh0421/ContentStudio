@@ -10,39 +10,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, DATA_DIR, setSetting } from './db.js';
 import { normTitle } from './content.js';
-import { CSV_FILES, discoverSources } from './csv-sources.js';
+import { CSV_FILES, discoverSources, parseCsv } from './csv-sources.js';
 
-export { discoverSources } from './csv-sources.js';
+export { discoverSources, parseCsv } from './csv-sources.js';
 
 /** 容器内数据卷中的固定投放目录，宿主机把最新导出复制进来即可。 */
 export const IMPORT_DIR = path.join(DATA_DIR, 'import');
 /** 宿主机上后台导出的原始目录（仅宿主机脚本使用，容器内不存在）。 */
 export const DEFAULT_SOURCE_DIR = process.env.WECHAT_CSV_DIR ||
   'D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营/wx公众号/运营/数据';
-
-/** 支持带引号、逗号、BOM 的 CSV；import-wechat.mjs 也引用这一份。 */
-export function parseCsv(text) {
-  const src = String(text).replace(/^\uFEFF/, '');
-  const rows = [];
-  let row = [], field = '', quoted = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (quoted) {
-      if (c === '"') {
-        if (src[i + 1] === '"') { field += '"'; i++; }
-        else quoted = false;
-      } else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ',') { row.push(field); field = ''; }
-    else if (c === '\n') { row.push(field); field = ''; if (row.some(x => x !== '')) rows.push(row); row = []; }
-    else if (c !== '\r') field += c;
-  }
-  row.push(field);
-  if (row.some(x => x !== '')) rows.push(row);
-  if (!rows.length) return [];
-  const head = rows[0].map(h => h.trim());
-  return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
-}
 
 export function normDate(s) {
   const m = String(s || '').match(/(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})/);

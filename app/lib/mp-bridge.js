@@ -1,0 +1,60 @@
+/**
+ * 平台（Docker 内）调用宿主机 opencli 桥的唯一出口。
+ *
+ * 分工：宿主机脚本负责「登录态 / 扫码 / 后台取数 / 双写 CSV」，
+ * 本模块只负责转发，服务端路由拿到结果后复用 importMetrics() 写库。
+ * 不走境外代理：host.docker.internal 是容器到宿主机的内网地址。
+ */
+const BASE = (process.env.MP_BRIDGE_URL || 'http://host.docker.internal:19826').replace(/\/$/, '');
+const TOKEN = process.env.MP_BRIDGE_TOKEN || 'contentstudio-bridge-local';
+
+export function bridgeInfo() {
+  return { url: BASE, tokenConfigured: TOKEN !== 'contentstudio-bridge-local' };
+}
+
+function friendly(err) {
+  const m = String(err?.message || err);
+  if (/fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|Timeout|timed out|AbortError|TypeError/i.test(m)) {
+    return '宿主机桥接服务未启动或不可达。请在宿主机运行 node scripts/mp-bridge.mjs（或 start-mp-bridge.cmd），并确认 Chrome 浏览器桥扩展在线';
+  }
+  return m;
+}
+
+async function call(path, { method = 'GET', body = null, timeout = 30000 } = {}) {
+  let res;
+  try {
+    res = await fetch(BASE + path, {
+      method,
+      headers: {
+        'X-Bridge-Token': TOKEN,
+        ...(body ? { 'Content-Type': 'application/json' } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeout)
+    });
+  } catch (err) { throw new Error(friendly(err)); }
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); }
+  catch { throw new Error(`宿主机桥接返回异常（HTTP ${res.status}）：${text.slice(0, 160)}`); }
+  if (!res.ok) throw new Error(friendly(new Error(data.error || `HTTP ${res.status}`)));
+  return data;
+}
+
+/** 登录态探测：桥不可用时返回 available:false，不算接口错误。 */
+export async function mpStatus() {
+  try { return { available: true, ...(await call('/status', { timeout: 20000 })) }; }
+  catch (err) {
+    return { available: false, loggedIn: false, error: friendly(err), url: BASE };
+  }
+}
+
+/** 未登录时打开扫码页并回传二维码 PNG（data URL）。 */
+export function mpLogin() {
+  return call('/login', { method: 'POST', body: {}, timeout: 120000 });
+}
+
+/** 触发后台取数 + 网盘/平台双写；这一步可能跑 2~3 分钟。 */
+export function mpRefresh() {
+  return call('/refresh', { method: 'POST', body: {}, timeout: 600000 });
+}

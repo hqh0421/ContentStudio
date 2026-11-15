@@ -15,12 +15,13 @@ import {
 import {
   IMPORT_DIR, discoverSources, importMetrics
 } from './lib/metrics-csv.js';
+import { mpStatus, mpLogin, mpRefresh } from './lib/mp-bridge.js';
 import { listSkills } from './lib/skills.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 
 const PORT = Number(process.env.PORT || 8787);
-const APP_VERSION = process.env.APP_VERSION || '0.3.2';
+const APP_VERSION = process.env.APP_VERSION || '0.4.0';
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const AUTH_USER = process.env.AUTH_USER || '';
@@ -622,6 +623,27 @@ app.post('/api/metrics/import/upload', wrap(async (req, res) => {
     overwrite: Boolean((req.body || {}).overwrite)
   });
   if (!out.files.length) return res.status(400).json({ error: '文件名不在支持的九类导出之列', ...out });
+  res.json(out);
+}));
+
+/* ---- 公众号后台会话通道：点拉取 → 扫码 → opencli 取数 → 网盘/平台双写 → 入库 ----
+   宿主机桥不可用时 mp-status 返回 available:false，前端据此提示启动脚本，不误报为接口故障。 */
+app.get('/api/metrics/mp-status', wrap(async (req, res) => {
+  res.json(await mpStatus());
+}));
+
+app.post('/api/metrics/mp-login', wrap(async (req, res) => {
+  res.json(await mpLogin());
+}));
+
+app.post('/api/metrics/mp-refresh', wrap(async (req, res) => {
+  const out = await mpRefresh();
+  if (!out.ok) return res.json(out);
+  try {
+    out.imported = importMetrics({});
+  } catch (err) {
+    out.importError = err.message || String(err);
+  }
   res.json(out);
 }));
 

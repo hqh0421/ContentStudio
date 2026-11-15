@@ -34,7 +34,8 @@ export async function render(root, params, ctx) {
     <div class="toolbar-left"><b>公众号运营数据</b>
       <span class="view-note">${csvNote}${lastSync ? ` · 上次同步 ${esc(lastSync.created_at)}` : ''}</span></div>
     <div class="toolbar-right">
-      <button class="btn btn-primary btn-sm" id="import-csv">导入最新导出数据</button>
+      <button class="btn btn-primary btn-sm" id="mp-refresh">从后台刷新数据</button>
+      <button class="btn btn-sm" id="import-csv">导入最新导出数据</button>
       <button class="btn btn-sm" id="upload-csv">上传 CSV</button>
       <input type="file" id="csv-files" accept=".csv" multiple hidden>
       <button class="btn btn-sm" id="pull-pubs">拉取发布记录</button>
@@ -128,6 +129,83 @@ export async function render(root, params, ctx) {
     } catch (err) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('导入失败，请看页面上的说明', 'err');
+    } finally { btn.disabled = false; }
+  };
+
+  /* 平台点拉取 → 未登录弹二维码 → 扫码后自动继续取数。
+     登录态始终留在用户的 Chrome 会话里，平台不导出也不保存 cookie。 */
+  const waitForQrLogin = qr => new Promise((resolve, reject) => {
+    let done = false, ticks = 0, timer = null;
+    const modal = openModal({
+      title: '扫码登录公众号后台',
+      sub: '登录态由你的 Chrome 保管，平台只借用会话，不保存 cookie',
+      body: `<div style="text-align:center">
+        <img id="mp-qr-img" src="${qr.qr}" alt="公众号后台登录二维码" style="width:100%;max-width:340px;border:1px solid var(--border-strong);border-radius:10px">
+        <div class="muted" style="font-size:12px;margin-top:12px;line-height:1.7">用微信扫码并在手机上确认登录。<br>扫码后会自动继续取数，请勿关闭 Chrome 里打开的公众号标签页。</div>
+      </div>`,
+      okText: '我已扫码，继续', cancelText: '取消', width: 480,
+      onOk: async () => { finish('manual'); return true; }
+    });
+    const observer = new MutationObserver(() => {
+      if (!document.body.contains(modal.wrap)) {
+        observer.disconnect();
+        if (!done) { done = true; clearInterval(timer); reject(new Error('已取消扫码')); }
+      }
+    });
+    observer.observe(document.body, { childList: true });
+    const finish = how => {
+      if (done) return;
+      done = true; clearInterval(timer); observer.disconnect(); modal.close(); resolve(how);
+    };
+    timer = setInterval(async () => {
+      ticks++;
+      try {
+        const st = await api.get('/metrics/mp-status');
+        if (st.loggedIn) return finish('auto');
+      } catch { /* 桥短暂不可用，继续等 */ }
+      if (ticks % 20 === 0) {
+        try {
+          const again = await api.post('/metrics/mp-login', {});
+          const img = modal.wrap.querySelector('#mp-qr-img');
+          if (img && again.qr) img.src = again.qr;
+        } catch { /* 二维码仍可继续用 */ }
+      }
+      if (ticks >= 100) {
+        clearInterval(timer);
+        if (!done) {
+          done = true; observer.disconnect(); modal.close();
+          reject(new Error('等待扫码超时，请重新点「从后台刷新数据」'));
+        }
+      }
+    }, 3000);
+  });
+
+  const doBackendRefresh = async btn => {
+    const box = root.querySelector('#sync-result');
+    btn.disabled = true;
+    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在检查公众号后台登录态…</div>';
+    try {
+      let st = await api.get('/metrics/mp-status');
+      if (!st.available) throw new Error(st.error || '宿主机桥接不可用');
+      if (!st.loggedIn) {
+        const qr = await api.post('/metrics/mp-login', {});
+        if (!qr.qr) throw new Error(qr.message || '未能取得登录二维码');
+        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">等待扫码登录公众号后台…</div>';
+        await waitForQrLogin(qr);
+        st = await api.get('/metrics/mp-status');
+        if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
+      }
+      box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">登录态已确认，正在从后台取数（约 1~3 分钟）…</div>';
+      const r = await api.post('/metrics/mp-refresh', {});
+      if (!r.ok) throw new Error(r.message || '后台取数未成功');
+      if (r.importError) throw new Error(`CSV 已同步，但导入数据库失败：${r.importError}`);
+      const failed = (r.steps || []).filter(s => !s.ok).map(s => s.label);
+      await refresh(`已从公众号后台取数并双写同步（网盘 + 平台各一份）· ${describeImport(r.imported)}`
+        + (failed.length ? ` · 未取到：${failed.join('、')}（保留原数据）` : ''));
+      toast('后台数据已刷新并入库');
+    } catch (err) {
+      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+      toast('后台刷新未完成，请看页面说明', 'err');
     } finally { btn.disabled = false; }
   };
 
@@ -240,6 +318,7 @@ export async function render(root, params, ctx) {
     });
   };
 
+  root.querySelector('#mp-refresh')?.addEventListener('click', e => doBackendRefresh(e.currentTarget));
   root.querySelector('#pull-pubs')?.addEventListener('click', e => doPullPubs(e.currentTarget));
   root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => openDetail(Number(el.dataset.detail))));
   root.querySelector('#import-csv')?.addEventListener('click', e => doImport(e.currentTarget));
