@@ -70,6 +70,26 @@ const renderRes = await fetch(BASE + '/api/render', {
 const render = await renderRes.json();
 check('render 去 H1 并保留加粗', renderRes.status === 200 && !render.html.includes('<h1') && render.html.includes('<strong>'), render.html.trim());
 
+/* 公众号排版回归：列表里的加粗、破折号后的加粗都必须转成 <strong>，
+   一旦漏转就会把 ** 直接发到草稿箱（2026-11-15 真实事故）。 */
+const wxRenderRes = await fetch(BASE + '/api/render', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    format: 'wechat',
+    markdown: '## 小节\n\n1. **加粗后接破折号**——这类也要转；\n2. **加粗后接冒号**：同样要转；\n\n正文 **强调** 结束。'
+  })
+});
+const wxHtml = (await wxRenderRes.json()).html || '';
+check('公众号排版不含残留 Markdown 标记',
+  wxRenderRes.status === 200
+    && !wxHtml.includes('**')
+    && !/(?<!\*)\*(?!\*)/.test(wxHtml.replace(/<[^>]+>/g, ''))
+    && !/##/.test(wxHtml.replace(/<[^>]+>/g, ''))
+    && (wxHtml.match(/font-weight:800/g) || []).length >= 3,
+  `加粗 ${(wxHtml.match(/font-weight:800/g) || []).length} 处 · 星号 ${(wxHtml.match(/\*\*/g) || []).length}`);
+check('公众号排版含底部签名块', wxHtml.includes('我是 Hassan') && wxHtml.includes('星标'));
+
 const media = await fetch(BASE + (first.cover_path || '/media/0/none'));
 check('封面可访问', media.status === 200, `${media.headers.get('content-type')} ${first.cover_path || ''}`);
 

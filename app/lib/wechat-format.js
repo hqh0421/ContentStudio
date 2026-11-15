@@ -76,15 +76,11 @@ function figureBlock(src, alt) {
     + `  <p style="font-size:12px;color:${C.caption};text-align:center;margin-bottom:24px;"><span leaf="">${esc(alt || '')}</span></p>`;
 }
 
-/** 去掉「列表」语义，按账号习惯写成加粗领起的段落；有序项用 ①②③ 领起。 */
+/** 去掉「列表」语义，按账号习惯写成加粗领起的段落；有序项用 ①②③ 领起。
+ *  正文统一走 inline()，所以加粗后面跟冒号、破折号、句号都能正确转换。 */
 function listItem(text, index) {
-  const m = String(text).match(/^\*\*(.+?)\*\*[：:]\s*(.*)$/);
-  const body = m
-    ? `<span style="font-weight:800;color:${C.strong};"><span leaf="">${esc(m[1])}</span></span>`
-      + `<span leaf="">：${esc(m[2])}</span>`
-    : `<span leaf="">${esc(text)}</span>`;
   const lead = index === null ? '' : `${RING[index] || (index + 1) + '.'} `;
-  return `  <p style="${P}">\n    ${lead ? `<span leaf="">${lead}</span>` : ''}${body}\n  </p>`;
+  return `  <p style="${P}">\n    ${lead ? `<span leaf="">${lead}</span>` : ''}${inline(text)}\n  </p>`;
 }
 
 function footer({ author, brand, brandShort, claim, hook }) {
@@ -186,7 +182,10 @@ export function renderWechat(md, { withFooter = true, brandOverride } = {}) {
   }
 
   const b = brandOverride || brand();
-  const body = out.join('\n\n');
+  // 兜底：任何没被转换的 ** 都不许进公众号——宁可补成加粗，也不能把星号发出去
+  const body = out.join('\n\n')
+    .replace(/\*\*([^*\n]+)\*\*/g, `<span style="font-weight:800;color:${C.strong};"><span leaf="">$1</span></span>`)
+    .replace(/\*\*/g, '');
   return `<section style="max-width:677px;margin:0 auto;background:${C.bg};font-family:${FONT};color:${C.text};line-height:1.75;letter-spacing:0.5px;overflow-x:hidden;">\n`
     + `<section style="padding:0 10px;">\n\n\n`
     + body
