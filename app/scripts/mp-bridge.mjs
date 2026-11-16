@@ -21,7 +21,9 @@
  *   GET  /health   存活
  *   GET  /status   登录态 / 会话 / 目录
  *   POST /login    未登录时打开扫码页并返回二维码 PNG（data URL）
- *   POST /refresh  跑全部取数步骤并双写，返回逐步报告
+ *   POST /refresh  { "scope": "all" | "pub" | "web" } 跑对应取数步骤并双写
+ *                  all=全部（默认）· pub=发表记录 · web=每日/来源/文章累计/明细
+ *                  web 通道的 fetch_web.py 固定约 30 天窗口，不覆盖更早的历史缺口
  *
  * 启动：node scripts/mp-bridge.mjs（或 scripts/start-mp-bridge.cmd）
  * 配置全部走环境变量，便于换电脑：见 docs/ops/deploy.md §13。
@@ -249,18 +251,31 @@ function syncToImport() {
   return copied;
 }
 
-let refreshing = null;
-async function refresh() {
-  if (refreshing) return { ok: false, busy: true, message: '正在取数，请稍候' };
-  refreshing = (async () => {
-    const st = await status();
-    if (!st.loggedIn) return { ok: false, needLogin: true, message: '公众号后台未登录，请先扫码' };
-    const steps = [];
-    for (const [label, script] of [
+/** 取数范围：平台各按钮共用同一套 skill 脚本，只是选不同的步骤组合。 */
+const SCOPES = {
+  all: {
+    label: '全部数据',
+    scripts: [
       ['每日数据 / 趋势 / 来源', 'fetch_web.py'],
       ['发表记录', 'fetch_publish.py'],
       ['文章评论', 'fetch_comments.py']
-    ]) {
+    ],
+    details: true
+  },
+  pub: { label: '发表记录', scripts: [['发表记录', 'fetch_publish.py']], details: false },
+  web: { label: '每日数据 / 趋势 / 来源', scripts: [['每日数据 / 趋势 / 来源', 'fetch_web.py']], details: false }
+};
+
+let refreshing = null;
+async function refresh(scope = 'all') {
+  const plan = SCOPES[scope];
+  if (!plan) throw new Error(`未知的取数范围：${scope}`);
+  if (refreshing) return { ok: false, busy: true, scope, message: '正在取数，请稍候' };
+  refreshing = (async () => {
+    const st = await status();
+    if (!st.loggedIn) return { ok: false, needLogin: true, scope, message: '公众号后台未登录，请先扫码' };
+    const steps = [];
+    for (const [label, script] of plan.scripts) {
       try {
         const log = await runPython(script, st.session);
         steps.push({ label, ok: true, detail: log.split('\n').filter(Boolean).slice(-1)[0] || '' });
@@ -268,14 +283,17 @@ async function refresh() {
         steps.push({ label, ok: false, error: String(err.message || err).slice(0, 400) });
       }
     }
-    try { steps.push(await fetchDetails(st)); }
-    catch (err) { steps.push({ label: '单篇转化详情', ok: false, error: String(err.message || err).slice(0, 300) }); }
+    if (plan.details) {
+      try { steps.push(await fetchDetails(st)); }
+      catch (err) { steps.push({ label: '单篇转化详情', ok: false, error: String(err.message || err).slice(0, 300) }); }
+    }
 
     let copied = [];
     try { copied = syncToImport(); }
     catch (err) { steps.push({ label: '双写同步', ok: false, error: String(err.message || err).slice(0, 300) }); }
     return {
-      ok: true, session: st.session, source: '公众号后台会话（opencli）+ 网盘 CSV 双写',
+      ok: true, scope, label: plan.label, session: st.session,
+      source: '公众号后台会话（opencli）+ 网盘 CSV 双写',
       steps, copied, csvDir: CFG.csvDir, importDir: CFG.importDir
     };
   })();
@@ -283,10 +301,18 @@ async function refresh() {
 }
 
 const ROUTES = {
-  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.0' }),
+  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.1' }),
   'GET /status': () => status(),
   'POST /login': () => login(),
-  'POST /refresh': () => refresh()
+  'POST /refresh': body => {
+    const scope = String(body?.scope || 'all');
+    if (!SCOPES[scope]) {
+      const err = new Error(`scope 只能是 ${Object.keys(SCOPES).join(' / ')}`);
+      err.status = 400;
+      throw err;
+    }
+    return refresh(scope);
+  }
 };
 
 const server = http.createServer(async (req, res) => {
@@ -296,10 +322,20 @@ const server = http.createServer(async (req, res) => {
   const route = `${req.method} ${new URL(req.url, 'http://localhost').pathname}`;
   const fn = ROUTES[route];
   if (!fn) return reply(404, { error: `未知路由 ${route}` });
-  try { reply(200, await fn()); }
+  let body = {};
+  if (req.method === 'POST') {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks).toString('utf8');
+    if (raw) {
+      try { body = JSON.parse(raw); }
+      catch { return reply(400, { error: '请求体不是合法 JSON' }); }
+    }
+  }
+  try { reply(200, await fn(body)); }
   catch (err) {
     console.error(`[${new Date().toISOString()}] ${route} 失败:`, err.message);
-    reply(500, { error: err.message || String(err) });
+    reply(err.status || 500, { error: err.message || String(err) });
   }
 });
 

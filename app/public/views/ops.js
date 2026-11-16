@@ -4,6 +4,10 @@ import { card, badge, empty, toast, openModal } from '../ui.js';
 
 const state = { q: '', sort: 'reads', notice: '' };
 
+// 来源构成色板：阅读来源走暖色，关注来源走蓝绿系，与账号视觉基线一致
+const SRC_COLORS = ['#E0522D', '#F2A03D', '#E0A94B', '#D8836B', '#9FB7A8', '#8CA9C7', '#C4B8AC'];
+const FOL_COLORS = ['#0A78D1', '#4A9BD8', '#7DBBE0', '#AFD2EC'];
+
 export async function render(root, params, ctx) {
   const [m, ov, ins, hist, pubs] = await Promise.all([
     api.get('/metrics'), api.get('/overview'), api.get('/insights'),
@@ -22,6 +26,8 @@ export async function render(root, params, ctx) {
   const maxReads = Math.max(1, ...m.articles.map(a => a.reads || 0));
   const srcMax = Math.max(1, ...m.sources.map(s => s.reads || 0));
   const folMax = Math.max(1, ...m.followers.map(f => f.follows || 0));
+  const srcTotal = m.sources.reduce((s, x) => s + (x.reads || 0), 0);
+  const folTotal = m.followers.reduce((s, x) => s + (x.follows || 0), 0);
   const adopted = ins.items.filter(i => i.status === 'adopted').length;
   const trendRows = (m.trend || []).slice(-7);
   const trendMax = Math.max(1, ...trendRows.map(x => x.reads_people || 0));
@@ -38,9 +44,10 @@ export async function render(root, params, ctx) {
       <button class="btn btn-sm" id="import-csv">导入最新导出数据</button>
       <button class="btn btn-sm" id="upload-csv">上传 CSV</button>
       <input type="file" id="csv-files" accept=".csv" multiple hidden>
-      <button class="btn btn-sm" id="pull-pubs">拉取发布记录</button>
+      <button class="btn btn-sm" id="pull-pubs">拉取发表记录</button>
       <button class="btn btn-sm" id="sync-recent">拉取最近 7 天</button>
       <button class="btn btn-sm" id="sync-missing">补历史缺口</button>
+      <button class="btn btn-sm" id="audit-drafts">复核草稿箱排版</button>
     </div>
   </div>
   <div id="sync-result">${state.notice ? `<div class="run-done" style="margin-bottom:12px">${esc(state.notice)}</div>` : ''}</div>
@@ -73,11 +80,13 @@ export async function render(root, params, ctx) {
         </table></div>`)}
     </div>
     <div>
-      ${card('阅读来源', m.sources.length ? m.sources[0].period_start + ' ~ ' + m.sources[0].period_end : '', m.sources.length
-        ? m.sources.map(s => `<div class="source-row"><span class="name">${esc(s.scene)}</span><div class="bar"><i style="width:${Math.round((s.reads || 0) / srcMax * 100)}%"></i></div><span class="n">${fmt(s.reads)}</span></div>`).join('')
+      ${card('阅读来源', m.sources.length ? `最近完整 30 天 · ${esc(m.sources[0].period_start)} ~ ${esc(m.sources[0].period_end)} · 合计 ${fmt(srcTotal)} 次` : '', m.sources.length
+        ? `<div class="stack-bar" title="各场景阅读占比">${m.sources.map((s, i) => `<i style="width:${s.pct}%;background:${SRC_COLORS[i % SRC_COLORS.length]}" title="${esc(s.scene)} ${s.pct}%"></i>`).join('')}</div>`
+          + m.sources.map((s, i) => `<div class="source-row"><span class="name"><i class="dot" style="background:${SRC_COLORS[i % SRC_COLORS.length]}"></i>${esc(s.scene)}</span><div class="bar"><i style="width:${Math.round((s.reads || 0) / srcMax * 100)}%"></i></div><span class="n">${fmt(s.reads)}</span><span class="pct">${s.pct}%</span></div>`).join('')
         : empty('还没有阅读来源 CSV'))}
-      ${card('关注来源', m.followers.length ? '累计新增关注' : '', m.followers.length
-        ? m.followers.map(f => `<div class="source-row"><span class="name">${esc(f.source)}</span><div class="bar green"><i style="width:${Math.round((f.follows || 0) / folMax * 100)}%"></i></div><span class="n">${fmt(f.follows)}</span></div>`).join('')
+      ${card('关注来源', m.followers.length ? `累计新增关注 · 合计 ${fmt(folTotal)} 人` : '', m.followers.length
+        ? `<div class="stack-bar" title="各渠道关注占比">${m.followers.map((f, i) => `<i style="width:${f.pct}%;background:${FOL_COLORS[i % FOL_COLORS.length]}" title="${esc(f.source)} ${f.pct}%"></i>`).join('')}</div>`
+          + m.followers.map((f, i) => `<div class="source-row"><span class="name"><i class="dot" style="background:${FOL_COLORS[i % FOL_COLORS.length]}"></i>${esc(f.source)}</span><div class="bar green"><i style="width:${Math.round((f.follows || 0) / folMax * 100)}%"></i></div><span class="n">${fmt(f.follows)}</span><span class="pct">${f.pct}%</span></div>`).join('')
         : empty('还没有关注来源 CSV'))}
     </div>
   </div>
@@ -101,8 +110,8 @@ export async function render(root, params, ctx) {
           <td>${p.article_id ? `<a href="#/create?id=${p.article_id}" style="color:inherit">#${p.article_id}</a>` : badge('未匹配', 'b-amber')}</td>
         </tr>`).join('')}</tbody>
       </table></div>
-      <div class="muted" style="font-size:11px;margin-top:10px">点「拉取发布记录」刷新；上方单篇表现每行「查看」可看该篇完读率、阅读时长、评论与每日明细。</div>`
-    : empty('还没有发布记录，点「拉取发布记录」'))}
+      <div class="muted" style="font-size:11px;margin-top:10px">点「拉取发表记录」从公众号后台刷新；上方单篇表现每行「查看」可看该篇完读率、阅读时长、评论与每日明细。</div>`
+    : empty('还没有发表记录，点「拉取发表记录」'))}
 
   ${card('数据结论 · 回流下一轮', `${ins.items.length} 条 · ${adopted} 条已采纳`, ins.items.length ? ins.items.map(i => `
     <div class="insight ${i.tone === 'amber' ? 't-amber' : i.tone === 'rose' ? 't-rose' : ''}">
@@ -117,6 +126,44 @@ export async function render(root, params, ctx) {
 
   const describeImport = r => `已导入 ${r.files?.length ?? 0} 类导出：发布记录 ${r.publishRecords?.rows ?? 0} 条 · 单篇详情 ${r.details?.rows ?? 0} 篇 · 评论 ${r.comments?.rows ?? 0} 条 · 每日明细 ${r.daily?.rows ?? 0} 行 · 总览 ${r.overview?.rows ?? 0} 天；补齐 ${(r.articles?.filled ?? 0) + (r.articles?.filledFromConversions ?? 0)} 篇指标（其中转化数据补 ${r.articles?.filledFromConversions ?? 0} 篇）、${r.articles?.msgidFilled ?? 0} 个 msgid、${r.articles?.dateFilled ?? 0} 个发表日期`;
   const refresh = async msg => { state.notice = msg; await render(root, params, ctx); };
+
+  /* 复核线上草稿箱正文：底层 render-check 逐条查残留 Markdown，只读不改线上数据。 */
+  const doAuditDrafts = async btn => {
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = '复核中…';
+    try {
+      const r = await api.post('/wechat/audit-drafts', {});
+      const rows = (r.items || []).map(it => {
+        const ok = it.clean;
+        const tag = ok ? badge('干净', 'b-green')
+          : badge(it.error ? '读取失败' : `${it.count} 处残留`, 'b-rose');
+        const detail = ok
+          ? '<span class="muted">排版无残留 Markdown</span>'
+          : (it.error ? `<span class="muted">${esc(it.error)}</span>`
+            : it.issues.slice(0, 4).map(x => `<div class="muted" style="font-size:11px">· ${esc(x.label)}：…${esc(x.excerpt)}…</div>`).join(''));
+        return `<div style="padding:10px 0;border-bottom:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;gap:12px;align-items:center">
+            <b style="font-size:13px">${esc(it.title || '无标题')}</b>${tag}</div>
+          <div style="margin-top:5px">${detail}</div></div>`;
+      }).join('');
+      const head = `<div style="font-size:13px;margin-bottom:8px">共复核 <b>${r.checked ?? 0}</b> 条草稿，
+        <b style="color:${r.dirty ? 'var(--rose)' : 'var(--green)'}">${r.dirty || 0} 条</b>有问题</div>`;
+      const auditModal = openModal({
+        title: '草稿箱排版复核',
+        sub: '检查线上草稿正文是否残留 ## / ### / ** 等 Markdown 标记 · 只读',
+        body: head + (rows || '<div class="muted">草稿箱为空</div>'),
+        okText: '重新复核', cancelText: '关闭', width: 620,
+        onOk: async () => { auditModal.close(); await doAuditDrafts(btn); return false; }
+      });
+      toast(r.dirty ? `发现 ${r.dirty} 条草稿排版有问题` : '草稿箱排版全部干净');
+    } catch (err) {
+      toast('复核失败：' + (err.message || '未知错误'), 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  };
 
   const doImport = async btn => {
     const box = root.querySelector('#sync-result');
@@ -174,16 +221,24 @@ export async function render(root, params, ctx) {
         clearInterval(timer);
         if (!done) {
           done = true; observer.disconnect(); modal.close();
-          reject(new Error('等待扫码超时，请重新点「从后台刷新数据」'));
+          reject(new Error('等待扫码超时，请重新点取数按钮'));
         }
       }
     }, 3000);
   });
 
-  const doBackendRefresh = async btn => {
+  /* 所有拉取按钮共用这一条 opencli 链路：查登录态 → 必要时扫码 →
+     桥按 scope 选 skill 脚本取数 → 网盘/平台双写 → 入库。 */
+  const SCOPE_TEXT = {
+    all: { check: '正在检查公众号后台登录态…', run: '登录态已确认，正在从后台取数（约 1~3 分钟）…', done: '已从公众号后台取数' },
+    pub: { check: '正在检查后台登录态，准备刷新发表记录…', run: '正在从公众号后台读取发表记录…', done: '已从公众号后台刷新发表记录' },
+    web: { check: '正在检查后台登录态，准备刷新每日数据…', run: '正在从公众号后台读取每日数据、来源与文章累计（约 1 分钟）…', done: '已从公众号后台刷新每日数据 / 阅读来源 / 关注来源 / 文章累计' }
+  };
+  const doBackendRefresh = async (btn, scope = 'all', hint = '') => {
+    const text = SCOPE_TEXT[scope] || SCOPE_TEXT.all;
     const box = root.querySelector('#sync-result');
     btn.disabled = true;
-    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在检查公众号后台登录态…</div>';
+    box.innerHTML = `<div class="run-pending" style="margin-bottom:12px">${text.check}</div>`;
     try {
       let st = await api.get('/metrics/mp-status');
       if (!st.available) throw new Error(st.error || '宿主机桥接不可用');
@@ -195,12 +250,17 @@ export async function render(root, params, ctx) {
         st = await api.get('/metrics/mp-status');
         if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
       }
-      box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">登录态已确认，正在从后台取数（约 1~3 分钟）…</div>';
-      const r = await api.post('/metrics/mp-refresh', {});
+      box.innerHTML = `<div class="run-pending" style="margin-bottom:12px">${text.run}</div>`;
+      const r = await api.post('/metrics/mp-refresh', { scope });
       if (!r.ok) throw new Error(r.message || '后台取数未成功');
       if (r.importError) throw new Error(`CSV 已同步，但导入数据库失败：${r.importError}`);
       const failed = (r.steps || []).filter(s => !s.ok).map(s => s.label);
-      await refresh(`已从公众号后台取数并双写同步（网盘 + 平台各一份）· ${describeImport(r.imported)}`
+      const windowNote = scope === 'web'
+        ? (hint === 'missing'
+          ? ' · 后台取数窗口约 30 天，窗口内按增量补齐；更早的历史缺口请用「导入最新导出数据」补 CSV'
+          : ' · 后台取数窗口约 30 天，按增量写库')
+        : '';
+      await refresh(`${text.done}并双写同步（网盘 + 平台各一份）· ${describeImport(r.imported)}${windowNote}`
         + (failed.length ? ` · 未取到：${failed.join('、')}（保留原数据）` : ''));
       toast('后台数据已刷新并入库');
     } catch (err) {
@@ -224,53 +284,6 @@ export async function render(root, params, ctx) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('导入失败', 'err');
     } finally { btn.disabled = false; input.value = ''; }
-  };
-
-  const doSync = async (mode, btn) => {
-    const box = root.querySelector('#sync-result');
-    btn.disabled = true;
-    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在从公众号后台取数…</div>';
-    try {
-      const r = await api.post('/wechat/sync', { mode, days: 7 });
-      const a = r.articles || {};
-      const u = r.users || {};
-      const failed = (a.failed || []).length;
-      box.innerHTML = `<div class="run-done" style="margin-bottom:12px">取回 ${a.okDays || 0}/${a.dates || 0} 天 · 匹配 ${a.matched || 0} 篇 · 写回 ${a.updated || 0} 篇`
-        + `${u.follows != null ? ` · 新增关注 ${u.follows} / 取关 ${u.unfollows}` : ''}`
-        + `${failed ? ` · ${failed} 天取数失败` : ''}</div>`;
-      toast('数据已同步');
-    } catch (err) {
-      if (/48001|未授权/.test(err.message)) {
-        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">该公众号没有数据统计接口权限，正在自动改用后台导出 CSV…</div>';
-        try {
-          const r = await api.post('/metrics/import', {});
-          await refresh(`数据接口未开放（48001，个人主体订阅号无此权限），已自动改用后台导出 CSV：${describeImport(r)}`);
-          toast('已改用 CSV 导入');
-        } catch (e2) {
-          box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}；CSV 导入也失败：${esc(e2.message)}</div>`;
-          toast('两条数据通道都不可用', 'err');
-        }
-      } else {
-        box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
-        toast('同步失败，请看页面上的说明', 'err');
-      }
-    } finally { btn.disabled = false; }
-  };
-  const doPullPubs = async btn => {
-    const box = root.querySelector('#sync-result');
-    btn.disabled = true;
-    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在拉取公众号发布记录…</div>';
-    try {
-      const r = await api.post('/publications/pull', {});
-      const via = r.source === 'csv'
-        ? '在线发布接口未开放（48001，个人主体订阅号无此权限），已自动改用后台导出 CSV'
-        : '来自公众号在线发布接口';
-      await refresh(`${via} · 共 ${r.total} 条，已匹配 ${r.matched} 篇本地文章${r.unmatched ? ` · ${r.unmatched} 条待匹配` : ''}`);
-      toast('发布记录已更新');
-    } catch (err) {
-      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
-      toast('拉取失败，请看页面上的说明', 'err');
-    } finally { btn.disabled = false; }
   };
 
   const openDetail = async id => {
@@ -318,8 +331,8 @@ export async function render(root, params, ctx) {
     });
   };
 
-  root.querySelector('#mp-refresh')?.addEventListener('click', e => doBackendRefresh(e.currentTarget));
-  root.querySelector('#pull-pubs')?.addEventListener('click', e => doPullPubs(e.currentTarget));
+  root.querySelector('#mp-refresh')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'all'));
+  root.querySelector('#pull-pubs')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'pub'));
   root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => openDetail(Number(el.dataset.detail))));
   root.querySelector('#import-csv')?.addEventListener('click', e => doImport(e.currentTarget));
   const uploadBtn = root.querySelector('#upload-csv');
@@ -328,10 +341,9 @@ export async function render(root, params, ctx) {
     uploadBtn.addEventListener('click', () => csvInput.click());
     csvInput.addEventListener('change', () => doUpload(csvInput, uploadBtn));
   }
-  const syncRecent = root.querySelector('#sync-recent');
-  if (syncRecent) syncRecent.addEventListener('click', e => doSync('recent', e.currentTarget));
-  const syncMissing = root.querySelector('#sync-missing');
-  if (syncMissing) syncMissing.addEventListener('click', e => doSync('missing', e.currentTarget));
+  root.querySelector('#sync-recent')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'web'));
+  root.querySelector('#sync-missing')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'web', 'missing'));
+  root.querySelector('#audit-drafts')?.addEventListener('click', e => doAuditDrafts(e.currentTarget));
 
   const q = root.querySelector('#q');
   if (q) {

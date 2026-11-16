@@ -178,12 +178,12 @@ OPENAI_API_KEY=            # 可选：填了就用 ChatGPT 写稿 / 出图
 
 - **IP 白名单已放行** `115.193.188.224`：`access_token`、永久素材上传、草稿箱新增/更新/列表均实测成功，重复推送走 `draft/update`，不会堆重复稿。
 - **数据统计接口未授权**：`getarticlesummary` / `getarticletotal` / `getusersummary` / `getuserread` / `getusershare` 一律返回 `48001 api unauthorized`。这是账号侧权限，不是代码、凭据、白名单或代理问题——同凭据的素材接口 `get_materialcount` 正常返回。2026-11-15 用 `getaccountbasicinfo` 复核：账号为订阅号（`account_type=1`）、个人主体（`principal_type=0`）、未认证（`wx_verify_info` 全 false）。微信官方文档明确「仅企业主体已认证账号可调用」且「2025 年 7 月起个人主体账号的调用权限被回收」；个人主体无法做微信认证，因此这类接口不会因等待而自动开放。要官方实时取数，只能变更为企业主体并完成微信认证。换任何调用工具（CLI / SDK / 浏览器）都绕不过服务端按 AppID 的权限判定。
-- **应对**：0.3.1 起运营数据以「公众号后台导出 CSV」为权威通道。运营页「导入最新导出数据」或「上传 CSV」；一键流水线的第四步遇到 48001 自动降级到 CSV 并如实标注来源；点「拉取最近 7 天」失败时也会自动改用 CSV，不会只抛错。
+- **应对**：运营数据主通道 = 公众号后台会话（opencli + 现成 skill 脚本）+ 网盘/平台双写 CSV；官方 datacube / freepublish 对个人主体永久 48001，不再作为运营页拉取按钮的在线通道。运营页「从后台刷新数据」跑全部、「拉取发表记录」只跑发表记录、「拉取最近 7 天 / 补历史缺口」跑约 30 天窗口的每日数据；「导入最新导出数据」「上传 CSV」用于补窗口外的历史缺口。一键流水线第四步遇到 48001 仍自动降级 CSV 并如实标注来源。
 
 ### 12.4 使用
 
 - 创作页 → 选一篇草稿 → 「一键成稿」勾选步骤（默认四步全选）→ 开始执行，弹层逐步显示结果。
-- 单步：「写正文」「生成封面」「推草稿箱」；运营页「导入最新导出数据」「上传 CSV」「拉取最近 7 天」「补历史缺口」。
+- 单步：「写正文」「生成封面」「推草稿箱」；运营页「从后台刷新数据」「拉取发表记录」「拉取最近 7 天」「补历史缺口」都走后台会话通道，未登录自动弹二维码；「导入最新导出数据」「上传 CSV」走本地 CSV。
 - 右上角「连接设置」→「检测全部连接」：真实跑一次模型调用、检查封面 Key、只读探测公众号接口。
 - 运营页顶部会显示已发现的导出类别、上次导入时间；导入后刷新「近 7 天运营走势」「阅读来源」「关注来源」。
 
@@ -229,11 +229,11 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 
 ### 12.7 发布记录、单篇详情与存储说明（0.3.2）
 
-同一 AppID 下 `freepublish/batchget`（发布记录）、`freepublish/get`（单篇详情）、`comment/list`（评论）同样返回 `48001`；`draft/batchget`、`draft/get`、`material/*` 正常。因此这两项能力也是**在线优先 + 后台导出兜底**：
+同一 AppID 下 `freepublish/batchget`（发布记录）、`freepublish/get`（单篇详情）、`comment/list`（评论）同样返回 `48001`；`draft/batchget`、`draft/get`、`material/*` 正常。因此这两项能力也是**后台会话优先 + CSV 兜底**：运营页「拉取发表记录」已改走 opencli 桥的 `fetch_publish.py`，不再使用官方接口；下面的旧接口保留给脚本/外部调用，个人主体会如实降级：
 
 | 动作 | 入口 | 在线通道 | 降级 |
 |:--|:--|:--|:--|
-| 拉发布记录 | 运营页「拉取发布记录」 / `POST /api/publications/pull` | `freepublish/batchget` 分页拉全量，写 `wechat_publish_records(source='wechat-api')` | 48001 → 跑九类 CSV 导入，返回 `source='csv'` 与原因，UI 如实标注 |
+| 拉发表记录 | 运营页「拉取发表记录」→ `POST /api/metrics/mp-refresh {scope:'pub'}` → 桥 `fetch_publish.py` | 后台会话（opencli）→ 网盘/平台双写 → 入库 | 桥未启动 → 页面提示启动桥；更早缺口用「导入最新导出数据」补 CSV。`POST /api/publications/pull` 旧通道保留，48001 → CSV 并标注来源 |
 | 拉单篇详情 | 单篇表现「查看」→ 弹层「重新拉取这一篇」 / `POST /api/articles/:id/detail/pull` | `freepublish/get` 取正文与原文链接 | 48001 / 无 msgid → 刷新 CSV 后返回聚合详情 |
 | 查看单篇详情 | `GET /api/articles/:id/detail` | 聚合 `articles` + `article_details` + `wechat_publish_records` + `metrics_daily` + `article_comments` + 封面 + 草稿 | 只读，不依赖在线接口 |
 
@@ -271,8 +271,9 @@ opencli doctor                    # Daemon / Extension / profile 全绿
 cd app
 node scripts/mp-bridge.mjs        # Windows 可双击 scripts/start-mp-bridge.cmd
 
-# 3) 平台：运营页点「从后台刷新数据」
-#    未登录 → 自动弹二维码 → 微信扫码 → 自动继续取数 → 双写 → 入库
+# 3) 平台：运营页「从后台刷新数据」「拉取发表记录」「拉取最近 7 天」「补历史缺口」
+#    四个按钮都走这条链路：未登录 → 自动弹二维码 → 扫码 → 按范围取数 → 双写 → 入库
+#    web 脚本窗口约 30 天，窗口外的历史缺口用「导入最新导出数据」补 CSV
 ```
 
 接口（均需 `X-Bridge-Token`，默认 `contentstudio-bridge-local`）：
@@ -281,9 +282,9 @@ node scripts/mp-bridge.mjs        # Windows 可双击 scripts/start-mp-bridge.cm
 |:--|:--|
 | `GET /api/metrics/mp-status` | 桥可用性与后台登录态；桥没启动时返回 `available:false`，不算故障 |
 | `POST /api/metrics/mp-login` | 未登录时打开扫码页，返回二维码 PNG（data URL） |
-| `POST /api/metrics/mp-refresh` | 跑全部取数 + 双写 + 写库，返回逐步报告 |
+| `POST /api/metrics/mp-refresh` | `{scope:'all'|'pub'|'web'}` 按范围取数 + 双写 + 写库，返回逐步报告；默认 `all` |
 
-桥的直接路由是 `GET /health`、`GET /status`、`POST /login`、`POST /refresh`。
+桥的直接路由是 `GET /health`、`GET /status`、`POST /login`、`POST /refresh`（同样接受 `scope`）。运营页四个拉取按钮共用这条链路，只是 scope 不同；官方 API 的 48001 不再影响页面取数。
 
 ### 13.4 换电脑 / 改路径
 

@@ -1,3 +1,5 @@
+import { checkRendered } from '../lib/render-check.js';
+
 const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:8787';
 
 let failed = 0;
@@ -52,6 +54,16 @@ check('insights', insights.status === 200 && insights.data.items.length >= 3, `$
 const metrics = await get('/api/metrics');
 check('metrics 来源与关注', metrics.status === 200 && metrics.data.sources.length > 0 && metrics.data.followers.length > 0,
   `来源 ${metrics.data?.sources?.length} 行 · 关注 ${metrics.data?.followers?.length} 行`);
+// 阅读来源必须是「最新完整窗口的场景聚合」，不能退回 210 行滚动快照平铺：
+// 场景不重复、每条带 pct、占比合计约 100、窗口一致。
+const srcRows = metrics.data?.sources || [];
+const oneWindow = new Set(srcRows.map(s => s.period_end)).size === 1;
+const oneSceneEach = new Set(srcRows.map(s => s.scene)).size === srcRows.length;
+const pctSum = srcRows.reduce((s, x) => s + (x.pct || 0), 0);
+check('阅读来源按最新窗口聚合（非滚动快照平铺）',
+  srcRows.length > 0 && srcRows.length <= 12 && oneWindow && oneSceneEach
+    && srcRows.every(s => typeof s.pct === 'number') && Math.abs(pctSum - 100) < 1,
+  `${srcRows.length} 场景 · 单一窗口 ${oneWindow} · 占比合计 ${pctSum.toFixed(1)}%`);
 
 const agentCfg = await get('/api/agent/config');
 check('agent 配置接口', agentCfg.status === 200 && agentCfg.data.config.providers.length >= 4,
@@ -77,18 +89,29 @@ const wxRenderRes = await fetch(BASE + '/api/render', {
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
     format: 'wechat',
-    markdown: '## 小节\n\n1. **加粗后接破折号**——这类也要转；\n2. **加粗后接冒号**：同样要转；\n\n正文 **强调** 结束。'
+    markdown: '## 小节\n\n### 三级子标题\n\n#### 四级子标题\n\n1. **加粗后接破折号**——这类也要转；\n2. **加粗后接冒号**：同样要转；\n\n正文 **强调** 结束。'
   })
 });
 const wxHtml = (await wxRenderRes.json()).html || '';
+// 统一复用底层 render-check 模块（唯一真源），不再在脚本里散落正则。
+const wxCheck = checkRendered(wxHtml);
+const wxVisible = wxHtml.replace(/<[^>]+>/g, '');
 check('公众号排版不含残留 Markdown 标记',
   wxRenderRes.status === 200
-    && !wxHtml.includes('**')
-    && !/(?<!\*)\*(?!\*)/.test(wxHtml.replace(/<[^>]+>/g, ''))
-    && !/##/.test(wxHtml.replace(/<[^>]+>/g, ''))
+    && wxCheck.ok
+    && wxVisible.includes('三级子标题') && wxVisible.includes('四级子标题')
     && (wxHtml.match(/font-weight:800/g) || []).length >= 3,
-  `加粗 ${(wxHtml.match(/font-weight:800/g) || []).length} 处 · 星号 ${(wxHtml.match(/\*\*/g) || []).length}`);
+  `加粗 ${(wxHtml.match(/font-weight:800/g) || []).length} 处 · 残留 ${wxCheck.count} 项`);
 check('公众号排版含底部签名块', wxHtml.includes('我是 Hassan') && wxHtml.includes('星标'));
+// render-check 模块自身回归：故意注入三类残留，必须全部抓到（防模块被改弱）。
+const badCheck = checkRendered('<p>### 标题</p><p>**粗**</p><p>a * b</p><p style="color:#0A78D1">正常</p>');
+check('渲染校验模块能抓到井号/星号且不误报色值',
+  badCheck.count >= 3
+    && badCheck.issues.some(i => i.kind === 'hash')
+    && badCheck.issues.some(i => i.kind === 'strong')
+    && badCheck.issues.some(i => i.kind === 'star')
+    && checkRendered('<p style="color:#0A78D1">正常正文</p>').ok,
+  `抓到 ${badCheck.count} 项：${badCheck.issues.map(i => i.kind).join('/')}`);
 
 const media = await fetch(BASE + (first.cover_path || '/media/0/none'));
 check('封面可访问', media.status === 200, `${media.headers.get('content-type')} ${first.cover_path || ''}`);

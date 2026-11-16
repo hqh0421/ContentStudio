@@ -139,9 +139,11 @@ export function renderWechat(md, { withFooter = true, brandOverride } = {}) {
     if (/^#\s+/.test(line)) continue;                 // 标题由公众号标题字段承载
     if (/^-{3,}$/.test(line)) { flushList(); continue; }
 
-    if (/^##\s+/.test(line)) {
+    // 二级及以上标题（## / ### / ####…）统一按小标题渲染，去掉井号前缀。
+    // 三级及更深的子标题同样是「标题语义」，不能把 ### 当正文原样输出。
+    if (/^#{2,}\s+/.test(line)) {
       flushList();
-      out.push(heading(line.replace(/^##\s+/, '')));
+      out.push(heading(line.replace(/^#{2,}\s+/, '')));
       continue;
     }
 
