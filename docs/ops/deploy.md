@@ -291,15 +291,22 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 
 **双写约定**（用户要求「本地和平台各一份，慢慢往平台迁移」）：脚本输出直接写网盘 `数据/每日数据/`（本地一份，会同步到另一台电脑），再由桥 `discoverSources()` 取最新九类复制到 `app/data/import/`（平台数据卷一份），两份内容完全一致。平台随后写库。
 
-### 13.3 启动（每天/每台电脑一次）
+### 13.3 启动（守护模式，0.4.12 起无需手动）
+
+**桥为何不在 Docker 里**：桥的全部能力锚在宿主机三件套——opencli CLI（Windows .cmd，取数脚本经 `subprocess` 调用）、Chrome 扩展登录态、宿主机 Python/网盘路径；容器里没有这三样，也没有可直连的 opencli 守护端口。硬做「桥容器」只是把 opencli 调用挪到宿主机另一个常驻代理层，复杂度 +1、能力 +0，故桥保留在宿主机、以**受管理守护模式**常驻。
+
+**已配置（一次到位）**：
+- `scripts/start-mp-bridge.cmd` = 守护模式：崩溃 5 秒自动重启，日志 `%APPDATA%\ContentStudio\mp-bridge.log`
+- 开机自启：启动文件夹 `shell:startup\ContentStudio-MPBridge.cmd`（登录时最小化窗口拉起守护，无需管理员；卸载删该文件即可）
+
+日常**不需要任何手动操作**。手动排查时：
 
 ```bash
 # 1) 宿主机：确认浏览器桥在线
 opencli doctor                    # Daemon / Extension / profile 全绿
 
-# 2) 宿主机：启动桥（保持窗口开着）
-cd app
-node scripts/mp-bridge.mjs        # Windows 可双击 scripts/start-mp-bridge.cmd
+# 2) 桥状态（守护挂了时手动拉起：双击 scripts/start-mp-bridge.cmd）
+curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/health
 
 # 3) 平台：运营页「从后台刷新数据」「拉取发表记录」「拉取最近 7 天」「补历史缺口」
 #    四个按钮都走这条链路：未登录 → 自动弹二维码 → 扫码 → 按范围取数 → 双写 → 入库
