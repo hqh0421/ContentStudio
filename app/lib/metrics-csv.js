@@ -158,15 +158,26 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
   }).filter(r => r.msgid && r.msgid !== 'title:');
   stats.details.upserted = detailRows.length;
 
-  /* 转化数据是单篇快照，只用来填补 articles.reads 的空缺，绝不覆盖已有累计值 */
+  /* 转化数据是单篇快照，只用来填补 articles 的空缺（阅读 / 分享 / 收藏），绝不覆盖已有累计值。
+     文章累计.csv 的分享列微信导出常留空，分享人数以转化快照 share_uv 为准（0.4.9 起）。 */
   const conversionFill = [];
   for (const r of data.conversions) {
     const a = matchArticle(idx, r);
-    if (!a || a.reads != null) continue;
-    const uv = num(r.read_uv);
-    if (uv == null || uv <= 0) continue;
-    conversionFill.push({ id: a.id, reads: uv });
-    stats.articles.filledFromConversions++;
+    if (!a) continue;
+    const patch = {};
+    if (a.reads == null) {
+      const uv = num(r.read_uv);
+      if (uv != null && uv > 0) { patch.reads = uv; stats.articles.filledFromConversions++; }
+    }
+    if (a.shares == null) {
+      const su = num(r.share_uv);
+      if (su != null) patch.shares = su;
+    }
+    if (a.favorites == null) {
+      const cu = num(r.collection_uv);
+      if (cu != null) patch.favorites = cu;
+    }
+    if (Object.keys(patch).length) conversionFill.push({ id: a.id, ...patch });
   }
 
   /* 评论：按标题关联文章，保留后台的精选 / 置顶 / 作者回复 */
@@ -254,6 +265,8 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
         ON CONFLICT(date,title) DO UPDATE SET article_id=COALESCE(excluded.article_id,promotion_records.article_id),
         beans=excluded.beans, cny=excluded.cny, observed_follows=excluded.observed_follows, note=excluded.note`);
     const fillReads = db.prepare('UPDATE articles SET reads=?, updated_at=datetime(\'now\',\'localtime\') WHERE id=? AND reads IS NULL');
+    const fillShareFav = db.prepare(`UPDATE articles SET shares=COALESCE(?, shares), favorites=COALESCE(?, favorites),
+        updated_at=datetime('now','localtime') WHERE id=?`);
 
     db.exec('BEGIN');
     try {
@@ -280,7 +293,10 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
         if (!d) continue;
         updFollow.run(d, String(r['来源码'] || ''), String(r['来源'] || ''), num(r['新增关注']), num(r['取消关注']));
       }
-      for (const p of conversionFill) fillReads.run(p.reads, p.id);
+      for (const p of conversionFill) {
+        if (p.reads != null) fillReads.run(p.reads, p.id);
+        if (p.shares != null || p.favorites != null) fillShareFav.run(p.shares ?? null, p.favorites ?? null, p.id);
+      }
       for (const r of publishRows) {
         updPublishRecord.run(r.msgid, r.title, r.published_at, r.publish_type,
           r.article_id, r.url, r.source, r.pulled_at);

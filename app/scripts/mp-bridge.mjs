@@ -251,7 +251,9 @@ async function benchmarkSearch({ session, token, query }) {
   const js = `(async()=>{const T=${JSON.stringify(token)},q=${JSON.stringify(query)};
     const u='/misc/appmsg?action=search_biz&begin=0&count=5&query='+encodeURIComponent(q)+'&token='+T+'&lang=zh_CN&f=json';
     try{
-      const r=await (await fetch(u,{credentials:'include'})).json();
+      const t=await (await fetch(u,{credentials:'include'})).text();
+      let r;try{r=JSON.parse(t);}catch(e){return JSON.stringify({ret:-2,
+        error:'后台返回了空响应或非 JSON（登录态可能已过期）：请刷新后台页面或重新扫码。原始长度 '+t.length});}
       const list=r.biz_list||r.list||[];
       return JSON.stringify({ret:(r.base_resp&&r.base_resp.ret)??0,
         list:list.map(x=>({fakeid:x.fakeid||'',nickname:x.nickname||x.nick_name||'',avatar:x.round_head_img||''}))});
@@ -268,8 +270,10 @@ async function benchmarkList({ session, token, fakeid, count = 20 }) {
     for(let begin=0;begin<WANT&&out.length<WANT;begin+=5){
       const u='/misc/appmsg?action=list_ex&begin='+begin+'&count=5&fakeid='+encodeURIComponent(F)+'&type=9&token='+T+'&lang=zh_CN&f=json';
       let r;
-      try{ r=await (await fetch(u,{credentials:'include'})).json(); }
-      catch(e){ ret=-1; errmsg=String(e).slice(0,120); break; }
+      try{
+        const t=await (await fetch(u,{credentials:'include'})).text();
+        try{r=JSON.parse(t);}catch(e){ret=-2;errmsg='后台返回空响应或非 JSON（登录态可能已过期），请刷新后台页面或重新扫码。原始长度 '+t.length;break;}
+      }catch(e){ ret=-1; errmsg=String(e).slice(0,120); break; }
       ret=(r.base_resp&&r.base_resp.ret)??0; errmsg=(r.base_resp&&r.base_resp.err_msg)||'';
       if(ret!==0) break;
       const list=r.app_msg_list||(r.app_msg_info&&r.app_msg_info.app_msg_list)||[];
