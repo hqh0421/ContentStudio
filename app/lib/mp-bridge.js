@@ -54,9 +54,9 @@ export function mpLogin() {
   return call('/login', { method: 'POST', body: {}, timeout: 120000 });
 }
 
-/** 触发后台取数 + 网盘/平台双写；这一步可能跑 2~3 分钟。 */
-export function mpRefresh() {
-  return call('/refresh', { method: 'POST', body: {}, timeout: 600000 });
+/** 触发后台取数 + 网盘/平台双写；scope=all|pub|web，耗时 1~3 分钟。 */
+export function mpRefresh(scope = 'all') {
+  return call('/refresh', { method: 'POST', body: { scope }, timeout: 600000 });
 }
 
 /** 对标账号：按名称搜索公众号拿 fakeid（后台「查找文章」通道）。 */

@@ -11,7 +11,7 @@ import { publicImage, generateCover, coverHistory } from './lib/image.js';
 import {
   publicWechat, checkConnection, pushDraft, draftHistory,
   listRemoteDrafts, syncAll, deleteDraft,
-  pullPublicationRecords, fetchPublishedArticle
+  pullPublicationRecords, fetchPublishedArticle, auditDrafts
 } from './lib/wechat.js';
 import {
   IMPORT_DIR, discoverSources, importMetrics
@@ -260,9 +260,21 @@ app.get('/api/metrics', (req, res) => {
       FROM articles WHERE status='published' AND reads IS NOT NULL GROUP BY type ORDER BY avg_reads DESC`).all();
   const byWeek = db.prepare(`SELECT strftime('%Y-%W', published_at) AS week, COUNT(*) AS n, SUM(COALESCE(reads,0)) AS reads
       FROM articles WHERE status='published' AND published_at IS NOT NULL GROUP BY week ORDER BY week`).all();
-  const sources = db.prepare('SELECT period_start,period_end,scene,reads,shares FROM read_sources ORDER BY reads DESC').all();
-  const followers = db.prepare(`SELECT source, SUM(follows) AS follows, SUM(unfollows) AS unfollows
+  // 阅读来源：read_sources 是「滚动 30 天窗口 × 场景」的快照，窗口互相重叠，
+  // 不能全表平铺（旧版返回 210 行），也不能跨窗口求和。只取最新一个完整窗口
+  // 的各场景构成并算占比，才是「阅读从哪来」的正确口径。
+  const win = db.prepare(`SELECT period_end FROM read_sources
+      GROUP BY period_end ORDER BY COUNT(DISTINCT scene) DESC, period_end DESC LIMIT 1`).get();
+  const sourceRows = win ? db.prepare(`SELECT scene,reads,shares,period_start,period_end
+      FROM read_sources WHERE period_end=? ORDER BY reads DESC`).all(win.period_end) : [];
+  const sourceTotal = sourceRows.reduce((s, r) => s + (r.reads || 0), 0);
+  const sources = sourceRows.map(r => ({ ...r,
+    pct: sourceTotal ? +(r.reads * 100 / sourceTotal).toFixed(1) : 0 }));
+  const followerRows = db.prepare(`SELECT source, SUM(follows) AS follows, SUM(unfollows) AS unfollows
       FROM follower_sources GROUP BY source ORDER BY follows DESC`).all();
+  const followerTotal = followerRows.reduce((s, f) => s + (f.follows || 0), 0);
+  const followers = followerRows.map(f => ({ ...f,
+    pct: followerTotal ? +(f.follows * 100 / followerTotal).toFixed(1) : 0 }));
   const measured = articles.filter(a => a.reads != null).length;
   const trend = db.prepare(`SELECT date,reads_people,reads,shares_people,shares,follows,cumulative_follows
       FROM metrics_overview ORDER BY date DESC LIMIT 14`).all().reverse();
@@ -641,7 +653,9 @@ app.post('/api/metrics/mp-login', wrap(async (req, res) => {
 }));
 
 app.post('/api/metrics/mp-refresh', wrap(async (req, res) => {
-  const out = await mpRefresh();
+  const scope = String((req.body || {}).scope || 'all');
+  if (!['all', 'pub', 'web'].includes(scope)) return res.status(400).json({ error: 'scope 只能是 all / pub / web' });
+  const out = await mpRefresh(scope);
   if (!out.ok) return res.json(out);
   try {
     out.imported = importMetrics({});
@@ -663,6 +677,11 @@ app.get('/api/wechat/drafts', wrap(async (req, res) => {
     remote = await listRemoteDrafts(Number(req.query.offset) || 0, Number(req.query.count) || 10);
   } catch (err) { error = err.message; }
   res.json({ remote, error, local: articleId ? draftHistory(articleId) : [] });
+}));
+
+/** 复核线上草稿箱正文是否残留 Markdown（只读）。平台底层能力，运营页按钮与冒烟共用。 */
+app.post('/api/wechat/audit-drafts', wrap(async (req, res) => {
+  res.json(await auditDrafts({ count: (req.body || {}).count }));
 }));
 
 app.post('/api/wechat/push-draft', wrap(async (req, res) => {

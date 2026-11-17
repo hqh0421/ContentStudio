@@ -11,6 +11,7 @@ import { db, DATA_DIR, getSetting } from './db.js';
 import { externalFetch, fetchJson } from './net.js';
 import { normTitle, renderMarkdown, plainText } from './content.js';
 import { renderWechat } from './wechat-format.js';
+import { assertClean, checkRendered } from './render-check.js';
 
 const API = 'https://api.weixin.qq.com';
 let tokenCache = { token: '', expiresAt: 0 };
@@ -174,10 +175,15 @@ export async function pushDraft(articleId, { update_media_id = '', author = '', 
   if (!String(row.content_md || '').trim()) throw new Error('正文为空，先写初稿或手动补正文');
   if (row.platform !== 'wechat') throw new Error('目前只有公众号稿件支持推送草稿箱');
 
+  // 推送闸门：渲染后先校验，残留 Markdown（### / ** / 孤立 *）就直接拒绝，
+  // 必须在任何外部写操作（上传素材）之前，避免拦截了却白传封面。
+  const rendered = renderWechat(row.content_md);
+  assertClean(rendered, `稿件 #${id} 正文`);
+
   const cover = localFile(id, row.cover_path);
   if (!cover) throw new Error('这篇还没有本地封面，先点「生成封面」');
   const material = await uploadPermanentImage(cover);
-  const inlined = await inlineImages(renderWechat(row.content_md), id);
+  const inlined = await inlineImages(rendered, id);
   const article = buildDraftArticle(row, {
     author, thumb_media_id: material.media_id,
     content_html: inlined.html, source_url
@@ -237,6 +243,40 @@ export async function listRemoteDrafts(offset = 0, count = 10) {
       title: x.content?.news_item?.[0]?.title || '',
       update_time: x.update_time || null
     }))
+  };
+}
+
+/**
+ * 复核草稿箱：拉取线上草稿正文，用底层 render-check 逐条检查残留 Markdown。
+ * 只读，不改任何外部数据。供运营页「复核草稿箱」按钮与冒烟调用。
+ */
+export async function auditDrafts({ count = 20 } = {}) {
+  const list = await wx('/cgi-bin/draft/batchget', {
+    method: 'POST', body: { offset: 0, count: Math.min(20, Math.max(1, Number(count) || 20)), no_content: 0 }
+  });
+  const items = [];
+  for (const it of (list.item || [])) {
+    const title = it.content?.news_item?.[0]?.title || '';
+    let html = '';
+    let error = '';
+    try {
+      const got = await wx('/cgi-bin/draft/get', { method: 'POST', body: { media_id: it.media_id } });
+      html = got.news_item?.[0]?.content || '';
+      const check = checkRendered(html);
+      items.push({
+        media_id: it.media_id, title, clean: check.ok,
+        issues: check.issues, count: check.count,
+        update_time: it.update_time || null
+      });
+      continue;
+    } catch (err) { error = err.message || String(err); }
+    items.push({ media_id: it.media_id, title, clean: false, error, issues: [], count: 0, update_time: it.update_time || null });
+  }
+  return {
+    total: list.total_count ?? items.length,
+    checked: items.length,
+    dirty: items.filter(x => !x.clean).length,
+    items, source: 'wechat-api/draft/get'
   };
 }
 

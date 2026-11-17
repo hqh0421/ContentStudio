@@ -11,15 +11,15 @@
  * contract.json → palette.products 运行时注入，本文件只给兜底值。
  * 产品差异只体现在主色与页面底色点缀，结构与组件完全相同。 */
 :root{
-  /* 面与线 */
-  --bg:#F7F8FA; --surface:#FFFFFF; --surface-2:#F2F3F7; --surface-3:#FAFBFC;
-  --border:#E7E9EF; --border-strong:#D5D9E2;
-  --line:#E7E9EF; --line-soft:#F0F1F5;
+  /* 面与线（暖中性，兜底；正式值由 body.theme-suite 覆盖） */
+  --bg:#FAF6F0; --surface:#FFFFFF; --surface-2:#F5EDE3; --surface-3:#FCF8F2;
+  --border:#EADCCB; --border-strong:#D8C6B0;
+  --line:#F0E4D5; --line-soft:#F7EFE5;
   /* 文字 */
-  --text:#171A22; --text-2:#616979; --text-3:#949AA8;
-  /* 强调（运行时按产品覆盖） */
-  --primary:#4F46E5; --primary-dark:#3F38B8; --primary-weak:#ECEBFF;
-  --primary-2:#6366F1; --primary-wash:#F7F5FF; --primary-ring:rgba(79,70,229,.26);
+  --text:#2B211A; --text-2:#6E6155; --text-3:#A3937F;
+  /* 强调（运行时按产品覆盖，兜底为暖赭棕） */
+  --primary:#A05A2C; --primary-dark:#7C4220; --primary-weak:#F3E6DA;
+  --primary-2:#C98A4B; --primary-wash:#FBF4EC; --primary-ring:rgba(160,90,44,.26);
   /* 语义色：人工 / 红线 / 通过 */
   --amber:#B45309; --amber-weak:#FEF6E7;
   --rose:#BE123C; --rose-weak:#FDEEF2;
@@ -214,38 +214,38 @@ body.theme-suite{
 body.theme-studio{
   --bg:#FBF7F2;
   --hero-border:#F3D8C4;
-  --hero-bg:linear-gradient(112deg,#FFF3E7 0%,#FFE9DE 44%,#F4ECFB 100%);
+  --hero-bg:linear-gradient(112deg,#FFF3E7 0%,#FFE9DE 44%,#F8EDE4 100%);
   --hero-shadow:0 24px 56px -40px rgba(224,82,45,.55);
   --hero-glow-a:rgba(224,82,45,.26);
-  --hero-glow-b:rgba(124,92,196,.18);
+  --hero-glow-b:rgba(242,160,61,.18);
   --hero-tone:#B23A18;
   --hero-title:#2B211A;
   --hero-meta:#8C6A55;
   --hero-divide:rgba(224,82,45,.1);
   background:
     radial-gradient(920px 430px at 84% -10%,#FDE6D3 0%,rgba(253,230,211,0) 62%),
-    radial-gradient(760px 400px at 2% 0%,#F1E4F8 0%,rgba(241,228,248,0) 64%),
-    radial-gradient(720px 520px at 52% 112%,#E4F0FA 0%,rgba(228,240,250,0) 62%),
+    radial-gradient(760px 400px at 2% 0%,#FAE7D8 0%,rgba(250,231,216,0) 64%),
+    radial-gradient(720px 520px at 52% 112%,#F7E7D8 0%,rgba(247,231,216,0) 62%),
     #FBF7F2;
 }
 
-/* ---- colorway：GEO-Scope · 暖纸 + 深青（观测台） ---- */
+/* ---- colorway：GEO-Scope · 暖纸 + 赭棕（观测台） ---- */
 body.theme-scope{
-  --bg:#F8F7F3;
-  --hero-border:#D9E8E5;
-  --hero-bg:linear-gradient(112deg,#F4FBF9 0%,#E9F4F6 46%,#F2F1F8 100%);
-  --hero-shadow:0 24px 56px -40px rgba(14,116,144,.5);
-  --hero-glow-a:rgba(14,116,144,.2);
-  --hero-glow-b:rgba(124,92,196,.14);
-  --hero-tone:#0B5A70;
-  --hero-title:#1B2426;
-  --hero-meta:#5E7377;
-  --hero-divide:rgba(14,116,144,.12);
+  --bg:#FAF6F0;
+  --hero-border:#EDDAC6;
+  --hero-bg:linear-gradient(112deg,#FDF4EA 0%,#F7E7D6 46%,#F5EDE4 100%);
+  --hero-shadow:0 24px 56px -40px rgba(160,90,44,.5);
+  --hero-glow-a:rgba(160,90,44,.2);
+  --hero-glow-b:rgba(201,138,75,.16);
+  --hero-tone:#7C4220;
+  --hero-title:#2B211A;
+  --hero-meta:#8C6A55;
+  --hero-divide:rgba(160,90,44,.12);
   background:
-    radial-gradient(920px 430px at 84% -10%,#DCEFE8 0%,rgba(220,239,232,0) 62%),
-    radial-gradient(760px 400px at 2% 0%,#E4EEF7 0%,rgba(228,238,247,0) 64%),
-    radial-gradient(720px 520px at 52% 112%,#EFEAF7 0%,rgba(239,234,247,0) 62%),
-    #F8F7F3;
+    radial-gradient(920px 430px at 84% -10%,#F3E1CC 0%,rgba(243,225,204,0) 62%),
+    radial-gradient(760px 400px at 2% 0%,#F7EAD9 0%,rgba(247,234,217,0) 64%),
+    radial-gradient(720px 520px at 52% 112%,#F4E8DC 0%,rgba(244,232,220,0) 62%),
+    #FAF6F0;
 }
 body.theme-suite .sidebar{background:rgba(255,255,255,.74);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 body.theme-suite .brand{padding-bottom:20px}
@@ -325,8 +325,8 @@ body.theme-suite .hr-text{color:#A3937F}
 .t-primary{--tone:var(--primary);--tone-weak:var(--primary-weak)}
 .t-peach{--tone:#E0522D;--tone-weak:#FDEADF}
 .t-mint{--tone:#17795E;--tone-weak:#E5F4ED}
-.t-lilac{--tone:#7C5CC4;--tone-weak:#F0E9FB}
-.t-sky{--tone:#2F6FD0;--tone-weak:#E6F0FC}
+.t-lilac{--tone:#9C5B3A;--tone-weak:#F5E9E0}
+.t-sky{--tone:#B4772F;--tone-weak:#F8EEDC}
 .t-amber{--tone:#B26A00;--tone-weak:#FDF1DC}
 .t-rose{--tone:#C22B4A;--tone-weak:#FDE9EE}
 
@@ -1923,6 +1923,88 @@ window.COS_CONTRACT = {
     }
   ],
   "ai_platforms_note": "只登记「看板上怎样显示平台标识」（简称 + 色块），不代表已确认要监测哪些平台；监测名单本身仍是【待确认】，零配置时逐项询问，产品内不默认勾选。",
+  "ui_copy": {
+    "note": "两个产品原型与 GEO-Scope MVP 共用的界面展示文案。原本散落在各视图里的硬编码说明收敛到此处，避免原型与可运行版口径漂移；改文案只改本文件。文案来自本地契约，渲染时按可信 HTML 片段插入。",
+    "geo_scope": {
+      "flywheel": [
+        {
+          "step": "① 固定窗口采样",
+          "view": "sampling",
+          "desc": "留四要素 + 日期 + 样本口径"
+        },
+        {
+          "step": "② 选题与创作",
+          "view": "handoffDown",
+          "desc": "导出 down 交给创作侧"
+        },
+        {
+          "step": "③ 手工发布",
+          "view": "inboxUp",
+          "desc": "创作侧导出 up 反哺"
+        },
+        {
+          "step": "④ 同句复测",
+          "view": "retest",
+          "desc": "基线并排 + 段落命中"
+        },
+        {
+          "step": "⑤ 规则建议",
+          "view": "reflex",
+          "desc": "导出 reflex 回生产侧"
+        }
+      ],
+      "flywheel_note": "本产品承担 ①④⑤；②③ 在 ContentStudio，经三种交接单联动",
+      "fidelity_why": [
+        "事实保真：回答是否与原文一致，有没有被改写走样",
+        "并列语境：被引用时是否与错误 / 竞品信息并列出现",
+        "信源新鲜度：被引用的信源是否为近期内容",
+        "出处：Counter-GEO-Bench，经共享层调研 S5 汇总"
+      ],
+      "paragraph_three": "被引用段落三特征：首句是判断 / 有数字或来源 / 写了边界与不适用（共享层调研 S6，medium）。",
+      "discoverability_note": "可发现性 ≠ 被引用：索引 / 检索才是约束，发布不等于被引用。",
+      "compliance": [
+        "遵守各 AI 平台使用条款，不做高频自动化抓取",
+        "留证只存路径与摘要，不存凭据值",
+        "厂商自述数字不作为产品承诺",
+        "发现并列错误信息时提示人工核实，不自动「优化」表述"
+      ],
+      "zero_sensitive": [
+        "零账号口径、零真实运营数据、零凭据值、零本机路径",
+        "credentials 只放环境变量名",
+        "回流结论只写外部文件，不回写内核",
+        "演示 URL 使用 example.invalid 保留域"
+      ],
+      "zero_config_on": "<b>零配置模式已开启</b>：账号口径逐项询问；依赖外部能力的项目降级为「产出规格 + 用户手动执行」，且不落盘。",
+      "zero_config_off": "<b>外部配置已注入（演示）</b>：账号口径、路径、规则、回流落点均由包外提供。",
+      "prototype_state": "状态仅存当前页面内存，刷新即重置；交接单通过下载 / 选择文件真实流转，不写任何真实文件、不调用任何平台接口。",
+      "mvp_state": "数据落在本地 SQLite（data/geo-scope.db），首次启动灌入共享层演示种子；交接单通过下载 / 选择文件真实流转，不调用任何平台接口。",
+      "source_note": "source_type 不绑定任何供应商字段；三者都按同一份 Observation 字段契约写入，内核不感知差异。",
+      "retest_queue_hint": "来自 ContentStudio 的 up 反哺单；同一 question_id 新增观测，不覆盖基线。",
+      "up_carries": [
+        [
+          "已发布资产",
+          "URL / 平台 / 发布时间 / 闸门结论 / 用户手工发布确认"
+        ],
+        [
+          "段落命中候选",
+          "交出「哪一段可能被引用」，供复测对照"
+        ],
+        [
+          "同句复测请求",
+          "same_question_text / baseline_observation_id / suggested_window"
+        ]
+      ],
+      "down_note": "down 单必须带原始回答、引用位置、引用来源、留证路径、观测日期与样本口径。",
+      "guard_demo_note": "导出后到 ContentStudio「选题库」导入：证据不完整会被<b>明确拒绝</b>并列出原因，不会静默生成选题卡。",
+      "reflex_note": "把复测里被引用段落的结构证据，变成下轮创作的可采纳规则建议；系统绝不自动采纳。",
+      "reflex_export_note": "ContentStudio 导入后逐条决定采纳 / 不采纳；采纳只写外部配置，<b>绝不回写内核或技能正文</b>。",
+      "sources_unverified": "<b>❓【未验证】</b> 中文 AI 平台信源偏好来自 2026-10 单一来源实测，仅作方向参考；需按自有品牌真机复测（建议 30 问题句 × 4 平台 × 2 次）。",
+      "closed_loop_note": "同一问题句可同时「已交付 + 缺席」= 已发布但还没被引用；两个域不得混用。种子两个产品共用同一份 demo-seed.json，交接单 question_id 天然对齐。",
+      "question_note": "问题句是闭环唯一贯穿 ID：同一句话从建档、观测、交接、复测到回流建议全程不换 ID，复测只新增观测、绝不覆盖基线。",
+      "demo_footer": "全部数值为演示数据；外部调研结论带出处与置信度，见共享层调研报告。",
+      "evidence_guard_note": "缺原始回答或留证路径即证据不完整，禁止据此生成交接单或结论。"
+    }
+  },
   "palette": {
     "semantic": {
       "amber": "#D97706",
@@ -1931,15 +2013,15 @@ window.COS_CONTRACT = {
       "rose_weak": "#fdeef1",
       "green": "#059669",
       "green_weak": "#e7f6f0",
-      "bg": "#f5f8f9",
-      "surface": "#ffffff",
-      "surface_2": "#eef4f5",
-      "surface_3": "#f9fbfb",
-      "border": "#dce6e8",
-      "border_strong": "#c6d6d9",
-      "text": "#153038",
-      "text_2": "#4c656c",
-      "text_3": "#82989e"
+      "bg": "#FAF6F0",
+      "surface": "#FFFFFF",
+      "surface_2": "#F5EDE3",
+      "surface_3": "#FCF8F2",
+      "border": "#EADCCB",
+      "border_strong": "#D8C6B0",
+      "text": "#2B211A",
+      "text_2": "#6E6155",
+      "text_3": "#A3937F"
     },
     "meaning": {
       "primary": "自动化内核 / 系统",
@@ -1949,12 +2031,12 @@ window.COS_CONTRACT = {
     },
     "products": {
       "geo_scope": {
-        "primary": "#0E7490",
-        "primary_dark": "#0B5A70",
-        "primary_weak": "#E4F2F5",
-        "primary_2": "#35A7BF",
-        "primary_wash": "#F3FAFB",
-        "primary_ring": "rgba(14,116,144,.26)"
+        "primary": "#A05A2C",
+        "primary_dark": "#7C4220",
+        "primary_weak": "#F3E6DA",
+        "primary_2": "#C98A4B",
+        "primary_wash": "#FBF4EC",
+        "primary_ring": "rgba(160,90,44,.26)"
       },
       "content_studio": {
         "primary": "#E0522D",
@@ -3875,7 +3957,55 @@ window.COS_DEMO = {
         + '</div>';
     }).join('') + '</div>';
   }
-  var ui = { head: uiHead, card: uiCard, kpi: uiKpi, note: uiNote, tbl: uiTbl, kv: uiKv, flow: uiFlow, hero: uiHero, stats: uiStats };
+  /* ---- 通用展示片段：原型与 GEO-Scope 可运行版共用，产品内只做别名引用 ---- */
+  function uiBar(pct, cls) {
+    var w = Math.max(3, Math.min(100, pct));
+    return '<span class="bar ' + (cls || '') + '"><i style="width:' + w + '%"></i></span>';
+  }
+  /* 引用位次可视化：0 = 未出现，1–3 = 回答中的位次；位次越小条越长 */
+  function uiPosCell(pos) {
+    var n = Number(pos) || 0;
+    if (!n) return '<span class="mono">0</span> <span class="badge b-rose">未出现</span>';
+    return '<span class="mono">' + n + '</span> ' + uiBar((4 - n) / 3 * 100, n <= 2 ? 'green' : 'amber');
+  }
+  function uiInsight(items) {
+    return items.map(function (g) {
+      return '<div class="insight' + (g.tone ? ' t-' + g.tone : '') + '">'
+        + '<div class="insight-f">' + g.title + '</div>'
+        + (g.body ? '<div class="insight-b">' + g.body + '</div>' : '')
+        + (g.foot ? '<div class="insight-foot">' + g.foot + '</div>' : '')
+        + '</div>';
+    }).join('');
+  }
+  /* 已知缺口 / 待验证项：唯一出处 contract.json → known_gaps */
+  function uiGaps() {
+    return uiInsight((C.known_gaps || []).map(function (g) {
+      return {
+        tone: g.status === '已确认' ? 'primary' : 'amber',
+        title: esc(g.item), body: esc(g.evidence),
+        foot: '<span class="inline-badges">' + badge(g.status) + '</span>'
+      };
+    }));
+  }
+  function uiChecks(items, dot) {
+    return '<div class="small">' + items.map(function (x) {
+      return '<div class="check"><span class="dot ' + (dot || '') + '"></span>' + esc(x) + '</div>';
+    }).join('') + '</div>';
+  }
+  function uiDeliv(rows) {
+    return rows.map(function (r) {
+      return '<div class="deliv"><div class="deliv-ico' + (r.on ? ' on' : '') + '">' + esc(r.ico || 'JSON') + '</div>'
+        + '<div style="flex:1;min-width:0"><div class="deliv-t">' + r.title + '</div>'
+        + (r.meta ? '<div class="deliv-m">' + r.meta + '</div>' : '') + '</div>'
+        + (r.right || '') + '</div>';
+    }).join('');
+  }
+  var ui = {
+    head: uiHead, card: uiCard, kpi: uiKpi, note: uiNote, tbl: uiTbl, kv: uiKv,
+    flow: uiFlow, hero: uiHero, stats: uiStats,
+    bar: uiBar, posCell: uiPosCell, insight: uiInsight, gaps: uiGaps,
+    checks: uiChecks, deliv: uiDeliv
+  };
 
   var COS = {
     C: C, DEMO: DEMO, state: {}, ui: ui,
