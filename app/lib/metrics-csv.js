@@ -178,6 +178,11 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
       const cu = num(r.collection_uv);
       if (cu != null) patch.favorites = cu;
     }
+    // 读后关注人数 = 这篇文章实际带来的关注转化，与「累计新增关注」同口径可回填
+    if (a.follows == null) {
+      const fu = num(r.follow_after_read_uv);
+      if (fu != null) patch.follows = fu;
+    }
     if (Object.keys(patch).length) conversionFill.push({ id: a.id, ...patch });
   }
 
