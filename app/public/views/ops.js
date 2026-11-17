@@ -11,6 +11,17 @@ function barRows(rows, { max, tone = '', unit = '', noteKey = null } = {}) {
   return rows.map(r => `<div class="source-row"><span class="name"${r.isRest ? ' style="color:#A3937F"' : ''}>${esc(r.name)}</span><div class="bar ${tone}"><i style="width:${Math.round(r.n / m * 100)}%"></i></div><span class="n">${fmt(r.n)}${unit}</span>${noteKey ? `<span class="muted" style="font-size:10.5px;min-width:118px;text-align:right">${esc(r[noteKey])}</span>` : ''}</div>`).join('');
 }
 
+/* 发布节奏辅助：周编号翻译成人话（第 N 周 + 起止日期），条长按最大周归一化 */
+const mmdd = d => String(d || '').slice(5, 10);   // "09-01"
+const rhythmMax = rows => Math.max(1, ...rows.map(r => r.n || 0));
+const rhythmRange = w => (w.week_start && w.week_end) ? `${mmdd(w.week_start)} ~ ${mmdd(w.week_end)}` : '';
+const rhythmSub = rows => {
+  if (!rows.length) return '按周统计已发布篇数';
+  const total = rows.reduce((s, r) => s + (r.n || 0), 0);
+  const busiest = rows.reduce((a, b) => (b.n || 0) > (a.n || 0) ? b : a);
+  return `按周统计已发布篇数 · 周均 ${(total / rows.length).toFixed(1)} 篇 · 最多的一周 ${busiest.n} 篇`;
+};
+
 // 来源构成色板：阅读来源走暖色，关注来源走蓝绿系，与账号视觉基线一致
 const SRC_COLORS = ['#E0522D', '#F2A03D', '#E0A94B', '#D8836B', '#9FB7A8', '#8CA9C7', '#C4B8AC'];
 const FOL_COLORS = ['#0A78D1', '#4A9BD8', '#7DBBE0', '#AFD2EC'];
@@ -86,7 +97,12 @@ export async function render(root, params, ctx) {
       </div>
       <div>
         ${card('类型表现', '按篇均阅读排序', m.byType.length ? m.byType.map(x => `<div class="type-row"><span>${esc(x.type)}<span class="muted" style="font-size:10.5px"> · ${x.n} 篇</span></span><span class="mono">篇均 ${fmt(x.avg_reads)} · 最高 ${fmt(x.max_reads)}</span></div>`).join('') : empty('暂无数据'))}
-        ${card('发布节奏', '按周汇总，阅读为累计值相加', m.byWeek.length ? m.byWeek.slice(-10).map(w => `<div class="source-row"><span class="name">${esc(w.week)}</span><div class="bar"><i style="width:${Math.min(100, Math.round((w.n || 0) / 6 * 100))}%"></i></div><span class="n">${w.n} 篇</span></div>`).join('') : empty('暂无日期数据'))}
+        ${card('发布节奏', rhythmSub(m.byWeek), m.byWeek.length ? m.byWeek.slice(-10).map(w => `
+          <div class="source-row rhythm-row">
+            <span class="name">第 ${esc(String(w.week).split('-')[1])} 周<i class="rhythm-range">${esc(rhythmRange(w))}</i></span>
+            <div class="bar"><i style="width:${Math.round((w.n || 0) / rhythmMax(m.byWeek) * 100)}%"></i></div>
+            <span class="n">${w.n} 篇</span>
+          </div>`).join('') : empty('暂无日期数据'))}
       </div>
     </div>`;
   }

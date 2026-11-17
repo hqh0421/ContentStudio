@@ -258,7 +258,10 @@ app.get('/api/metrics', (req, res) => {
   const byType = db.prepare(`SELECT COALESCE(NULLIF(type,''),'未分类') AS type, COUNT(*) AS n,
       ROUND(AVG(reads),0) AS avg_reads, MAX(reads) AS max_reads
       FROM articles WHERE status='published' AND reads IS NOT NULL GROUP BY type ORDER BY avg_reads DESC`).all();
-  const byWeek = db.prepare(`SELECT strftime('%Y-%W', published_at) AS week, COUNT(*) AS n, SUM(COALESCE(reads,0)) AS reads
+  // 发布节奏：按周聚合篇数。直接返回每周真实起止日期（min/max），前端不用猜 %Y-%W 周编号的含义。
+  const byWeek = db.prepare(`SELECT strftime('%Y-%W', published_at) AS week, COUNT(*) AS n,
+      SUM(COALESCE(reads,0)) AS reads,
+      MIN(published_at) AS week_start, MAX(published_at) AS week_end
       FROM articles WHERE status='published' AND published_at IS NOT NULL GROUP BY week ORDER BY week`).all();
   // 阅读来源：read_sources 是「滚动 30 天窗口 × 场景」的快照，窗口互相重叠，
   // 不能全表平铺（旧版返回 210 行），也不能跨窗口求和。只取最新一个完整窗口
