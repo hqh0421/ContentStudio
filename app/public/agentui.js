@@ -74,6 +74,7 @@ export async function openSettings(afterSave) {
       <div class="field"><label>AppID</label><input type="text" id="w-appid" autocomplete="off" placeholder="${wx.appid ? '已配置 ' + esc(wx.appid) + '，留空不修改' : 'wx...' }"></div>
       <div class="field"><label>AppSecret</label><input type="password" id="w-secret" autocomplete="off" placeholder="${wx.ready ? '已配置，留空不修改' : '在公众号后台「基本配置」里查看'}"></div>
       <div class="field"><label>作者名</label><input type="text" id="w-author" autocomplete="off" value="${esc(wx.author || '')}"></div>
+      <div class="field"><label>公众号昵称（「从微信同步文章」按它定位账号）</label><input type="text" id="w-nickname" autocomplete="off" value="${esc(wx.nickname || '')}" placeholder="后台显示的账号名，如：做AI落地的Hassan"></div>
     </div>
 
     <div class="conn-test"><button class="btn btn-sm" type="button" id="conn-test">检测全部连接</button><span id="conn-result" class="view-note"></span></div>
@@ -100,7 +101,8 @@ export async function openSettings(afterSave) {
         'net.proxy_url': wrap.querySelector('#n-url').value.trim(),
         'net.proxy_hosts': wrap.querySelector('#n-hosts').value.trim(),
         'image.provider': wrap.querySelector('#i-provider').value,
-        'wechat.author': wrap.querySelector('#w-author').value.trim()
+        'wechat.author': wrap.querySelector('#w-author').value.trim(),
+        'wechat.nickname': wrap.querySelector('#w-nickname').value.trim()
       };
       const iModel = wrap.querySelector('#i-model').value.trim();
       const iKey = wrap.querySelector('#i-key').value.trim();

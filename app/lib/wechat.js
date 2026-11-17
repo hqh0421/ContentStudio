@@ -41,6 +41,7 @@ export function publicWechat() {
     appid: c.appid ? `${c.appid.slice(0, 6)}…${c.appid.slice(-4)}` : '',
     source: (c.appid && c.secret) ? c.source : '',
     author: getSetting('wechat.author', '') || '千智启源',
+    nickname: getSetting('wechat.nickname', ''),
     cachedToken: Boolean(tokenCache.token && tokenCache.expiresAt > Date.now())
   };
 }

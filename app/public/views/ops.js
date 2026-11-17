@@ -289,13 +289,16 @@ export async function render(root, params, ctx) {
     } finally { btn.disabled = false; }
   };
   const doSyncArticles = async btn => {
-    const saved = localStorage.getItem('cs.wechat.nickname') || '';
+    // 昵称以服务端设置优先（设置面板④公众号里可改），浏览器缓存只是兜底
+    let saved = '';
+    try { saved = (await api.get('/connections')).wechat?.nickname || ''; } catch { /* 忽略 */ }
+    if (!saved) saved = localStorage.getItem('cs.wechat.nickname') || '';
     if (saved) return runSyncArticles(btn, saved);
     const modal = openModal({
       title: '从微信同步文章 · 首次设置',
       sub: '数据以微信为准：走你后台的「查找文章」通道拉本账号全量已发清单（含实际刊出时间），本地索引只作编辑元数据兜底。只需填一次昵称。',
       okText: '开始同步',
-      body: '<div class="field"><label>本账号昵称（后台显示的账号名）</label><input type="text" id="sa-nick" placeholder="如：千智启源"></div>',
+      body: '<div class="field"><label>本账号昵称（后台显示的账号名）</label><input type="text" id="sa-nick" placeholder="如：做AI落地的Hassan"></div>',
       onOk: async wrap => {
         const v = wrap.querySelector('#sa-nick').value.trim();
         if (!v) { toast('昵称不能为空', 'err'); return false; }
