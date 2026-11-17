@@ -60,10 +60,11 @@ export async function openSettings(afterSave) {
       <div class="settings-h"><b>③ 封面生成</b>${statusLine(image.ready, `${esc(image.label || '')} · ${esc(image.model || '')}`)}</div>
       <div class="field"><label>通道</label><select id="i-provider">
         <option value="auto" ${image.provider === 'auto' ? 'selected' : ''}>自动（有 OpenAI Key 用 ChatGPT，否则用智谱）</option>
+        <option value="chatgpt" ${image.provider === 'chatgpt' ? 'selected' : ''}>ChatGPT（浏览器会话·opencli，无需 Key）</option>
         <option value="openai" ${image.provider === 'openai' ? 'selected' : ''}>ChatGPT / OpenAI</option>
         <option value="zhipu" ${image.provider === 'zhipu' ? 'selected' : ''}>智谱 CogView</option>
       </select></div>
-      <div class="field"><label>图片模型</label><input type="text" id="i-model" autocomplete="off" value="${esc(image.model === 'gpt-image-1' || image.model === 'cogview-3-flash' ? '' : (image.model || ''))}" placeholder="留空用通道默认（gpt-image-1 / cogview-3-flash）"></div>
+      <div class="field"><label>图片模型</label><input type="text" id="i-model" autocomplete="off" value="${esc(image.model === 'gpt-image-1' || image.model === 'cogview-3-flash' || image.model === 'chatgpt-web' ? '' : (image.model || ''))}" placeholder="留空用通道默认（gpt-image-1 / cogview-3-flash）"></div>
       <div class="field"><label>封面专用 Key</label><input type="password" id="i-key" autocomplete="off" placeholder="留空则复用写作模型或环境变量的 Key">
         <div class="hint">OpenAI Key 填这里就会用 ChatGPT 出图；填 __clear__ 可清除。</div></div>
     </div>

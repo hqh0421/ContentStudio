@@ -76,3 +76,12 @@ export function benchmarkList(fakeid, count = 20) {
 export function ownArticles(nickname, count = 100) {
   return call('/own-articles', { method: 'POST', body: { nickname, count }, timeout: 300000 });
 }
+
+/**
+ * ChatGPT 封面生成（能走 opencli 就不走官方 API）：驱动 Chrome 里已登录的
+ * chatgpt.com 会话画图，图片由桥落到平台数据卷 import/ 目录，返回文件名。
+ * 耗时约 30~120 秒。
+ */
+export function chatgptImage(prompt) {
+  return call('/chatgpt-image', { method: 'POST', body: { prompt }, timeout: 330000 });
+}

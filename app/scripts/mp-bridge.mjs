@@ -312,6 +312,64 @@ async function ownArticles({ session, token, nickname, count = 100 }) {
     app_msg_cnt: listed.app_msg_cnt, list: listed.list };
 }
 
+/**
+ * ChatGPT 封面生成（0.4.11）：数据权威级同构——能走 opencli 就不走官方 API。
+ * 驱动 Chrome 里已登录的 chatgpt.com 会话：拿会话 token → 发起对话（临时会话不进历史）
+ * → 等 DALL·E / gpt-image 出图 → 下载图片 → base64 回传，桥落文件到平台数据卷。
+ * 非官方契约：chatgpt.com 改版时按实际 XHR 核对路径。
+ */
+async function ensureChatGptTab(session) {
+  const tabs = parseOut(await oc(['browser', session, 'tab', 'list'])) || [];
+  let hit = (Array.isArray(tabs) ? tabs : []).find(t => /chatgpt\.com|chat\.openai\.com/.test(t.url || ''));
+  if (hit?.page) return hit;
+  await oc(['browser', session, 'open', 'https://chatgpt.com/', '--window', 'foreground'], 90000);
+  await sleep(4000);
+  const tabs2 = parseOut(await oc(['browser', session, 'tab', 'list'])) || [];
+  hit = (Array.isArray(tabs2) ? tabs2 : []).find(t => /chatgpt\.com|chat\.openai\.com/.test(t.url || ''));
+  return hit?.page ? hit : null;
+}
+
+async function chatgptImage({ session, prompt }) {
+  const tab = await ensureChatGptTab(session);
+  if (!tab) return { ok: false, error: '未能打开 chatgpt.com 标签页，请确认 Chrome 与浏览器桥扩展在线' };
+  const js = `(async()=>{const P=${JSON.stringify(prompt)};
+    try{
+      const s=await (await fetch('/api/auth/session',{credentials:'include'})).json();
+      const token=s.accessToken;
+      if(!token) return JSON.stringify({ret:-1,error:'ChatGPT 未登录：请在 Chrome 里打开 chatgpt.com 并登录后重试'});
+      const uuid=()=>crypto.randomUUID();
+      const body={action:'next',
+        messages:[{id:uuid(),author:{role:'user'},content:{content_type:'text',parts:[P]},metadata:{}}],
+        model:'auto',parent_message_id:uuid(),history_and_training_disabled:true,
+        conversation_mode:{kind:'primary'},timezone_offset_min:-480};
+      const res=await fetch('/backend-api/conversation',{method:'POST',credentials:'include',
+        headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},
+        body:JSON.stringify(body)});
+      const t=await res.text();
+      if(!res.ok) return JSON.stringify({ret:-2,error:'ChatGPT 接口 '+res.status+'：'+t.slice(0,200)});
+      const m=t.match(/https:\\/\\/files\\.oaiusercontent\\.com\\/[^\\s"\\\\]+/);
+      if(!m){
+        const txt=[...t.matchAll(/"text":"((?:[^"\\\\]|\\\\.)*)"/g)].map(x=>x[1]).join(' ')
+          .replace(/\\\\n/g,' ').replace(/\\\\u[0-9a-f]{4}/gi,'').trim().slice(0,180);
+        return JSON.stringify({ret:-3,error:'本次对话没有生成图片（可能被拒绝或未走画图）'+(txt?'：'+txt:'')});
+      }
+      const url=m[0].replace(/\\\\u002f/gi,'/').replace(/\\\\/g,'');
+      const img=await (await fetch(url,{credentials:'include'})).arrayBuffer();
+      const bytes=new Uint8Array(img);let bin='';const CH=0x8000;
+      for(let i=0;i<bytes.length;i+=CH) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));
+      return JSON.stringify({ret:0,b64:btoa(bin),bytes:bytes.length});
+    }catch(e){return JSON.stringify({ret:-1,error:String(e).slice(0,200)});}})()`;
+  const out = await evalJs(session, js, 300000);
+  let r = out;
+  if (typeof r === 'string') { try { r = JSON.parse(r); } catch { return { ok: false, error: 'ChatGPT 返回解析失败' }; } }
+  if (r.ret !== 0) return { ok: false, error: r.error || `ChatGPT 返回错误 ret=${r.ret}` };
+  fs.mkdirSync(CFG.importDir, { recursive: true });
+  const name = `chatgpt-cover-${Date.now()}.png`;
+  const abs = path.join(CFG.importDir, name);
+  fs.writeFileSync(abs, Buffer.from(r.b64, 'base64'));
+  return { ok: true, file: name, bytes: r.bytes || 0 };
+}
+
 /** 唯一真源复制：网盘最新九类 -> 平台数据卷 import/，两份内容完全一致。 */
 function syncToImport() {
   fs.mkdirSync(CFG.importDir, { recursive: true });
@@ -381,7 +439,7 @@ async function benchmarkRoute(fn, body) {
 }
 
 const ROUTES = {
-  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.3' }),
+  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.11' }),
   'GET /status': () => status(),
   'POST /login': () => login(),
   'POST /refresh': body => {
@@ -395,7 +453,12 @@ const ROUTES = {
   },
   'POST /benchmark-search': body => benchmarkRoute(benchmarkSearch, body),
   'POST /benchmark-list': body => benchmarkRoute(benchmarkList, body),
-  'POST /own-articles': body => benchmarkRoute(ownArticles, body)
+  'POST /own-articles': body => benchmarkRoute(ownArticles, body),
+  'POST /chatgpt-image': async body => {
+    const st = await status();
+    if (!st.session) return { ok: false, error: '没有已连接的浏览器会话，请先启动 Chrome 并确认浏览器桥扩展在线' };
+    return await chatgptImage({ session: st.session, prompt: String(body?.prompt || '') });
+  }
 };
 
 const server = http.createServer(async (req, res) => {

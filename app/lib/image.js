@@ -7,6 +7,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { db, DATA_DIR, getSetting } from './db.js';
 import { externalFetch, fetchJson } from './net.js';
+import { chatgptImage } from './mp-bridge.js';
 import { plainText } from './content.js';
 
 const OPENAI_BASE = 'https://api.openai.com/v1';
@@ -28,13 +29,24 @@ function resolveKey(provider) {
   return { key: envKey('GLM_API_KEY') || envKey('ZHIPU_API_KEY'), source: '环境变量' };
 }
 
-/** auto：填了 OpenAI key 就优先 ChatGPT，否则用智谱（免费且国内直连）。 */
+/** auto：填了 OpenAI key 就优先 ChatGPT，否则用智谱（免费且国内直连）。
+    显式选 chatgpt 时走浏览器会话（opencli），无需任何 Key。 */
 export function imageConfig() {
   const chosen = getSetting('image.provider', 'auto') || 'auto';
   const openai = resolveKey('openai');
   const zhipu = resolveKey('zhipu');
   let provider = chosen;
   if (provider === 'auto') provider = openai.key ? 'openai' : 'zhipu';
+
+  if (provider === 'chatgpt') {
+    return {
+      provider: 'chatgpt', auto: chosen === 'auto',
+      label: 'ChatGPT（浏览器会话·opencli）', model: 'chatgpt-web',
+      baseUrl: '', apiKey: '', keySource: '无需 Key（Chrome 已登录 ChatGPT 即可）',
+      ready: true,
+      openaiKeyPresent: Boolean(openai.key), zhipuKeyPresent: Boolean(zhipu.key)
+    };
+  }
 
   // 换通道时忽略另一家的模型名，避免拿 cogview-3-flash 去请求 OpenAI
   const storedModel = getSetting('image.model', '');
@@ -97,6 +109,14 @@ async function downloadImage(url) {
 }
 
 async function callProvider(cfg, prompt) {
+  // ChatGPT 浏览器会话通道（opencli）：无 Key 依赖，桥把生成图落到 import/ 目录
+  if (cfg.provider === 'chatgpt') {
+    const r = await chatgptImage(prompt);
+    if (!r.ok) throw new Error(`ChatGPT（浏览器会话）：${r.error}`);
+    const buf = fs.readFileSync(path.join(DATA_DIR, 'import', path.basename(r.file)));
+    if (!buf.length) throw new Error('ChatGPT 生成的封面文件为空，请重试');
+    return buf;
+  }
   const isOpenai = cfg.provider === 'openai';
   // 公众号首图按 2.35:1 裁切；方图会被切掉上下，所以智谱也出横版（2:1 最接近）。
   const body = isOpenai

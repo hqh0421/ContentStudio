@@ -185,6 +185,12 @@ OPENAI_API_KEY=            # 可选：填了就用 ChatGPT 写稿 / 出图
 
 `app/lib/net.js` 只对配置的境外域名走代理（默认 `api.openai.com`、`chatgpt.com`、`api.deepseek.com`），微信与智谱直连，保证出口 IP 稳定。容器内默认 `http://host.docker.internal:7892`，由 `extra_hosts: host.docker.internal:host-gateway` 解析到宿主机；本机直接跑用 `http://127.0.0.1:7892`。在设置面板改代理地址即时生效，不必重启。
 
+**封面通道与 opencli（0.4.11，ADR-8 同原则）**：设置面板「封面通道」三选——
+- `ChatGPT（浏览器会话·opencli，无需 Key）`：桥 `POST /chatgpt-image` 驱动 Chrome 已登录的 chatgpt.com（临时会话，不进历史）生成封面，图片落平台数据卷后走既有封面管线。**前置**：Chrome 桥在线 + chatgpt.com 已登录；生成耗时 30~120 秒。chatgpt.com 为非官方契约接口，改版时按实际 XHR 核对；
+- `ChatGPT / OpenAI`（官方 API，需 `OPENAI_API_KEY`，走 7892 代理）；
+- `智谱 CogView`（`GLM_API_KEY`，直连）。
+自动模式维持「有 OpenAI Key 用官方 API，否则智谱」；想走浏览器会话请显式选 chatgpt。
+
 ### 12.3 白名单与数据接口权限（2026-11-15 实测）
 
 - **IP 白名单已放行** `115.193.188.224`：`access_token`、永久素材上传、草稿箱新增/更新/列表均实测成功，重复推送走 `draft/update`，不会堆重复稿。
