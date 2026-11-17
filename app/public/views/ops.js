@@ -241,13 +241,24 @@ export async function render(root, params, ctx) {
     } finally { btn.disabled = false; }
   };
 
-  /* 从微信同步文章清单（0.4.6 / 0.4.8 改异步任务）：数据权威级第一来源。
-     POST 立即拿 jobId，轮询进度——长挂同步请求经 Docker 代理易被掐断（0.4.6 线上实测）。 */
+  /* 从微信同步文章清单（0.4.6 / 0.4.8 改异步任务 / 0.4.13 补扫码引导）：数据权威级第一来源。
+     POST 立即拿 jobId，轮询进度——长挂同步请求经 Docker 代理易被掐断（0.4.6 线上实测）。
+     未登录时与取数按钮共用同一条扫码链路。 */
   const runSyncArticles = async (btn, nickname) => {
     const box = root.querySelector('#sync-result');
     btn.disabled = true;
     const wait = ms => new Promise(r => setTimeout(r, ms));
     try {
+      let st = await api.get('/metrics/mp-status');
+      if (!st.available) throw new Error(st.error || '宿主机桥接不可用');
+      if (!st.loggedIn) {
+        const qr = await api.post('/metrics/mp-login', {});
+        if (!qr.qr) throw new Error(qr.message || '未能取得登录二维码');
+        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">等待扫码登录公众号后台…</div>';
+        await waitForQrLogin(qr);
+        st = await api.get('/metrics/mp-status');
+        if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
+      }
       const start = await api.post('/articles/sync-from-wechat', { nickname, count: 100 });
       const jobId = start.jobId;
       let elapsed = 0;
