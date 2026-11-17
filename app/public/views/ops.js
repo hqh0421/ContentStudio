@@ -139,7 +139,7 @@ export async function render(root, params, ctx) {
         </tr>`).join('')}</tbody>
       </table></div>
       ${pager(state.pubPage, pubTotal, 'ops-pubs')}
-      <div class="muted" style="font-size:11px;margin-top:10px">点顶部「拉取发表记录」从公众号后台刷新；「单篇表现」板块每行「查看」可看该篇完读率、阅读时长、评论与每日明细。</div>`
+      <div class="muted" style="font-size:11px;margin-top:10px">口径说明：「发表日期」是后台**发表动作日**——定时发表的文章可能比实际见刊日早一天（实际见刊日以「单篇表现」的索引登记为准）；「未匹配」= 该篇还没进站内稿件库（常见于新文章：先在「已发文章索引」把待发改成已发，再按 deploy.md §5 跑导入）。点顶部「拉取发表记录」从公众号后台刷新；「单篇表现」板块每行「查看」可看该篇完读率、阅读时长、评论与每日明细。</div>`
         : empty('还没有发表记录，点「拉取发表记录」'))}
       </div>
       <div>
