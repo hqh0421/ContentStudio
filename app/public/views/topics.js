@@ -1,9 +1,10 @@
 import { api } from '../api.js';
 import { esc } from '../format.js';
-import { card, badge, empty, srcTile, openModal, toast } from '../ui.js';
+import { card, badge, empty, srcTile, openModal, toast, pager, bindPager } from '../ui.js';
 import { runTask } from '../agentui.js';
 
-const state = { tab: 'pool', section: 'all', sourceCat: 'all' };
+const state = { tab: 'pool', section: 'all', sourceCat: 'all', page: 1 };
+const TOPIC_PAGE = 12;
 
 function topicTone(s) {
   return s === 'adopted' ? 'b-green' : s === 'rejected' ? 'b-rose' : 'b-amber';
@@ -51,6 +52,9 @@ export async function render(root, params, ctx) {
   if (state.tab === 'pool') {
     const filtered = topics.filter(t => state.section === 'all' || t.section === state.section);
     const cur = sections.find(s => s.code === state.section);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / TOPIC_PAGE));
+    state.page = Math.min(Math.max(1, state.page), totalPages);
+    const pageItems = filtered.slice((state.page - 1) * TOPIC_PAGE, state.page * TOPIC_PAGE);
     body = `
       <div class="toolbar">
         <div class="toolbar-left">
@@ -61,9 +65,9 @@ export async function render(root, params, ctx) {
         </div>
         <div class="toolbar-right"><button class="btn btn-sm" id="new-topic">新增选题</button></div>
       </div>
-      <div class="view-note" style="margin-bottom:14px">${esc(cur ? cur.rule : `六分区按状态流转 · 待拍板 ${pending} 张`)}</div>
+      <div class="view-note" style="margin-bottom:14px">${esc(cur ? cur.rule : `六分区按状态流转 · 待拍板 ${pending} 张`)} · 共 ${filtered.length} 张</div>
       <div class="topic-grid">
-        ${filtered.length ? filtered.map(t => `
+        ${pageItems.length ? pageItems.map(t => `
           <div class="topic-card ${t.status === 'adopted' ? 'done' : ''}">
             <div class="topic-head"><span class="topic-letter">${esc(t.section)}</span><div class="topic-title">${esc(t.title)}</div></div>
             <div class="topic-meta">${esc(t.angle || '手动录入')}</div>
@@ -80,7 +84,8 @@ export async function render(root, params, ctx) {
             </div>
             <div class="hr-text">${esc(t.risk || '')}</div>
           </div>`).join('') : empty('该分区暂无选题')}
-      </div>`;
+      </div>
+      ${pager(state.page, totalPages, 'topics-pool')}`;
   }
 
   if (state.tab === 'sources') {
@@ -129,7 +134,8 @@ export async function render(root, params, ctx) {
     ${body}`;
 
   root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.tab; render(root, params, ctx); }));
-  root.querySelectorAll('[data-section]').forEach(el => el.addEventListener('click', () => { state.section = el.dataset.section; render(root, params, ctx); }));
+  root.querySelectorAll('[data-section]').forEach(el => el.addEventListener('click', () => { state.section = el.dataset.section; state.page = 1; render(root, params, ctx); }));
+  bindPager(root, 'topics-pool', p => { state.page = p; render(root, params, ctx); });
   root.querySelectorAll('[data-cat]').forEach(el => el.addEventListener('click', () => { state.sourceCat = el.dataset.cat; render(root, params, ctx); }));
   root.querySelectorAll('[data-adopt]').forEach(el => el.addEventListener('click', async () => {
     await api.patch('/topics/' + el.dataset.adopt, { status: 'adopted' });

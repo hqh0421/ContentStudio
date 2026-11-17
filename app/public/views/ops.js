@@ -1,8 +1,31 @@
 import { api } from '../api.js';
 import { esc, fmt, pct, shortDate, statusLabel } from '../format.js';
-import { card, badge, empty, toast, openModal } from '../ui.js';
+import { card, badge, empty, toast, openModal, pager, bindPager } from '../ui.js';
 
-const state = { q: '', sort: 'reads', notice: '' };
+const state = { tab: 'articles', q: '', sort: 'reads', page: 1, notice: '' };
+const PAGE_SIZE = 15;        // 单篇表现每页行数
+const PUB_PAGE_SIZE = 10;    // 发布记录每页行数
+const SOURCE_TOP = 8;        // 阅读来源聚合后最多露出的场景数
+
+/* 阅读来源 CSV 是「每天 × 每场景」的明细（可达数百行），必须按场景聚合后再展示 */
+function aggregateSources(rows, key, valKey) {
+  const byKey = {};
+  rows.forEach(r => { byKey[r[key]] = (byKey[r[key]] || 0) + (r[valKey] || 0); });
+  return Object.entries(byKey)
+    .map(([name, n]) => ({ name, n }))
+    .sort((a, b) => b.n - a.n);
+}
+
+function topWithRest(rows, topN) {
+  if (rows.length <= topN) return rows;
+  const rest = rows.slice(topN).reduce((s, r) => s + r.n, 0);
+  return [...rows.slice(0, topN), { name: `其余 ${rows.length - topN} 类`, n: rest, isRest: true }];
+}
+
+function barRows(rows, { max, tone = '', unit = '', noteKey = null } = {}) {
+  const m = max || Math.max(1, ...rows.map(r => r.n));
+  return rows.map(r => `<div class="source-row"><span class="name"${r.isRest ? ' style="color:#A3937F"' : ''}>${esc(r.name)}</span><div class="bar ${tone}"><i style="width:${Math.round(r.n / m * 100)}%"></i></div><span class="n">${fmt(r.n)}${unit}</span>${noteKey ? `<span class="muted" style="font-size:10.5px;min-width:118px;text-align:right">${esc(r[noteKey])}</span>` : ''}</div>`).join('');
+}
 
 export async function render(root, params, ctx) {
   const [m, ov, ins, hist, pubs] = await Promise.all([
@@ -20,14 +43,109 @@ export async function render(root, params, ctx) {
       ? String(b.published_at || '').localeCompare(String(a.published_at || ''))
       : (b.reads ?? -1) - (a.reads ?? -1));
   const maxReads = Math.max(1, ...m.articles.map(a => a.reads || 0));
-  const srcMax = Math.max(1, ...m.sources.map(s => s.reads || 0));
-  const folMax = Math.max(1, ...m.followers.map(f => f.follows || 0));
   const adopted = ins.items.filter(i => i.status === 'adopted').length;
   const trendRows = (m.trend || []).slice(-7);
-  const trendMax = Math.max(1, ...trendRows.map(x => x.reads_people || 0));
   const csvNote = m.csv?.files?.length
     ? `已发现 ${m.csv.files.length} 类后台导出${m.csv.lastImport ? ` · 上次导入 ${esc(m.csv.lastImport.slice(0, 16).replace('T', ' '))}` : ''}`
     : '把后台导出的 CSV 放进运营数据目录，或点「上传 CSV」';
+
+  /* 板块一：单篇表现（分页） */
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  state.page = Math.min(Math.max(1, state.page), totalPages);
+  const pageRows = rows.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
+
+  /* 板块二：来源与走势（聚合后展示） */
+  const sceneRows = topWithRest(aggregateSources(m.sources, 'scene', 'reads'), SOURCE_TOP);
+  const folRows = topWithRest(aggregateSources(m.followers, 'source', 'follows'), SOURCE_TOP);
+  const trendMax = Math.max(1, ...trendRows.map(x => x.reads_people || 0));
+
+  /* 板块三：发布与结论（发布记录分页） */
+  const pubTotal = Math.max(1, Math.ceil(pubs.items.length / PUB_PAGE_SIZE));
+  state.pubPage = Math.min(Math.max(1, state.pubPage || 1), pubTotal);
+  const pubRows = pubs.items.slice((state.pubPage - 1) * PUB_PAGE_SIZE, state.pubPage * PUB_PAGE_SIZE);
+
+  const tabsHtml = `<div class="tabs section-tabs">
+    ${[['articles', `单篇表现 ${m.articles.length}`], ['sources', '来源与走势'], ['records', `发布与结论 ${pubs.total}`]].map(([k, v]) =>
+      `<button class="tab ${state.tab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}
+  </div>`;
+
+  let tabBody = '';
+  if (state.tab === 'articles') {
+    tabBody = `
+    <div class="grid g21">
+      <div>
+        ${card('单篇表现', `${rows.length} 篇匹配 · 阅读 / 分享 / 关注`, `
+        <div class="toolbar" style="margin-bottom:8px">
+          <div class="toolbar-left"><input class="search" type="text" id="q" placeholder="搜标题或类型" value="${esc(state.q)}"></div>
+          <div class="toolbar-right"><select id="sort" style="width:auto"><option value="reads" ${state.sort === 'reads' ? 'selected' : ''}>按阅读</option><option value="date" ${state.sort === 'date' ? 'selected' : ''}>按日期</option></select></div>
+        </div>
+        <div class="scroll-x"><table class="ops-table">
+          <thead><tr><th>标题</th><th>日期</th><th>阅读</th><th>分享</th><th>关注</th><th>分享率</th><th>详情</th></tr></thead>
+          <tbody>${pageRows.length ? pageRows.map(a => `<tr>
+            <td class="title-cell"><a href="#/create?id=${a.id}" style="color:inherit"><span>${esc(a.title)}</span></a><div class="muted" style="font-size:10.5px">${esc(a.type || '未分类')}</div></td>
+            <td class="mono">${esc(shortDate(a.published_at))}</td>
+            <td><span class="readbar"><i style="width:${Math.round((a.reads || 0) / maxReads * 100)}%"></i></span><span class="mono">${fmt(a.reads)}</span></td>
+            <td class="mono">${fmt(a.shares)}</td>
+            <td class="mono">${fmt(a.follows)}</td>
+            <td>${a.share_rate != null ? pct(a.share_rate, 2) : '—'}</td>
+            <td><button class="btn btn-sm" data-detail="${a.id}">查看</button></td>
+          </tr>`).join('') : `<tr><td colspan="7">${empty('没有匹配的篇目')}</td></tr>`}</tbody>
+        </table></div>
+        ${pager(state.page, totalPages, 'ops-articles')}`)}
+      </div>
+      <div>
+        ${card('类型表现', '按篇均阅读排序', m.byType.length ? m.byType.map(x => `<div class="type-row"><span>${esc(x.type)}<span class="muted" style="font-size:10.5px"> · ${x.n} 篇</span></span><span class="mono">篇均 ${fmt(x.avg_reads)} · 最高 ${fmt(x.max_reads)}</span></div>`).join('') : empty('暂无数据'))}
+        ${card('发布节奏', '按周汇总，阅读为累计值相加', m.byWeek.length ? m.byWeek.slice(-10).map(w => `<div class="source-row"><span class="name">${esc(w.week)}</span><div class="bar"><i style="width:${Math.min(100, Math.round((w.n || 0) / 6 * 100))}%"></i></div><span class="n">${w.n} 篇</span></div>`).join('') : empty('暂无日期数据'))}
+      </div>
+    </div>`;
+  }
+
+  if (state.tab === 'sources') {
+    tabBody = `
+    <div class="grid g3">
+      ${card('阅读来源', m.sources.length ? `按场景聚合 · ${esc(m.sources[0].period_start)} ~ ${esc(m.sources[0].period_end)}` : '', m.sources.length
+        ? barRows(sceneRows)
+        : empty('还没有阅读来源 CSV'))}
+      ${card('关注来源', m.followers.length ? '按来源聚合 · 累计新增关注' : '', m.followers.length
+        ? barRows(folRows, { tone: 'green' })
+        : empty('还没有关注来源 CSV'))}
+      ${card('近 7 天走势', trendRows.length ? `来自后台「每日总览」· 截止 ${esc(trendRows[trendRows.length - 1].date)}` : '', trendRows.length
+        ? barRows(trendRows.map(x => ({ name: shortDate(x.date), n: x.reads_people || 0, note: `+${fmt(x.follows)} 关注` })), { max: trendMax, noteKey: 'note' })
+        : empty('还没有每日总览导出'))}
+    </div>`;
+  }
+
+  if (state.tab === 'records') {
+    tabBody = `
+    <div class="grid g21">
+      <div>
+        ${card('发布记录', `${pubs.total} 条后台发表记录 · 已匹配 ${pubs.matched} 篇 · 单篇详情 ${m.extra?.articleDetails ?? 0} 篇 · 评论 ${m.extra?.comments ?? 0} 条`, pubs.items.length
+        ? `<div class="scroll-x"><table class="ops-table">
+        <thead><tr><th>标题</th><th>发表日期</th><th>msgid</th><th>关联</th></tr></thead>
+        <tbody>${pubRows.map(p => `<tr>
+          <td class="title-cell"><span>${esc(p.title)}</span></td>
+          <td class="mono">${esc(shortDate(p.published_at))}</td>
+          <td class="mono">${esc(p.msgid)}</td>
+          <td>${p.article_id ? `<a href="#/create?id=${p.article_id}" style="color:inherit">#${p.article_id}</a>` : badge('未匹配', 'b-amber')}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      ${pager(state.pubPage, pubTotal, 'ops-pubs')}
+      <div class="muted" style="font-size:11px;margin-top:10px">点顶部「拉取发布记录」刷新；「单篇表现」板块每行「查看」可看该篇完读率、阅读时长、评论与每日明细。</div>`
+        : empty('还没有发布记录，点「拉取发布记录」'))}
+      </div>
+      <div>
+        ${card('数据结论 · 回流下一轮', `${ins.items.length} 条 · ${adopted} 条已采纳`, ins.items.length ? ins.items.map(i => `
+    <div class="insight ${i.tone === 'amber' ? 't-amber' : i.tone === 'rose' ? 't-rose' : ''}">
+      <div class="insight-f">${esc(i.finding)}</div>
+      <div class="insight-b">依据：${esc(i.basis)} · 置信度 ${esc(i.confidence)}</div>
+      <div class="insight-foot">
+        <div class="inline-badges"><span class="pill">回流 → ${esc(i.target)}</span><span class="pill">${esc(i.action)}</span>${badge(i.status === 'adopted' ? '已采纳' : i.status === 'rejected' ? '已忽略' : '待处理', i.status === 'adopted' ? 'b-green' : i.status === 'rejected' ? 'b-rose' : 'b-amber')}</div>
+        <div class="btn-row">${i.status === 'undecided' ? `<button class="btn btn-sm" data-adopt="${i.id}">采纳</button><button class="btn btn-sm" data-reject="${i.id}">忽略</button>` : `<button class="btn btn-sm" data-reset="${i.id}">撤回</button>`}${i.target === '选题' ? `<button class="btn btn-sm" data-topic="${i.id}">转成选题</button>` : ''}</div>
+      </div>
+    </div>`).join('') : empty('暂无结论：先补齐指标'))}
+      </div>
+    </div>`;
+  }
 
   root.innerHTML = `
   <div class="toolbar sync-bar">
@@ -52,68 +170,10 @@ export async function render(root, params, ctx) {
     <div class="stat t-sky"><div class="stat-top"><span class="stat-ico">覆盖</span><span class="stat-delta ${m.coverage < 80 ? 'down' : ''}">${pct(m.coverage)}</span></div><div class="stat-num">${t.measured}/${t.published}</div><div class="stat-label">指标覆盖</div><div class="stat-foot">缺口会让结论失真</div></div>
   </div>
 
-  <div class="grid g21">
-    <div>
-      ${card('单篇表现', `${m.articles.length} 篇 · 阅读 / 分享 / 关注`, `
-        <div class="toolbar" style="margin-bottom:8px">
-          <div class="toolbar-left"><input class="search" type="text" id="q" placeholder="搜标题或类型" value="${esc(state.q)}"></div>
-          <div class="toolbar-right"><select id="sort" style="width:auto"><option value="reads" ${state.sort === 'reads' ? 'selected' : ''}>按阅读</option><option value="date" ${state.sort === 'date' ? 'selected' : ''}>按日期</option></select></div>
-        </div>
-        <div class="scroll-x"><table class="ops-table">
-          <thead><tr><th>标题</th><th>日期</th><th>阅读</th><th>分享</th><th>关注</th><th>分享率</th><th>详情</th></tr></thead>
-          <tbody>${rows.length ? rows.map(a => `<tr>
-            <td class="title-cell"><a href="#/create?id=${a.id}" style="color:inherit"><span>${esc(a.title)}</span></a><div class="muted" style="font-size:10.5px">${esc(a.type || '未分类')}</div></td>
-            <td class="mono">${esc(shortDate(a.published_at))}</td>
-            <td><span class="readbar"><i style="width:${Math.round((a.reads || 0) / maxReads * 100)}%"></i></span><span class="mono">${fmt(a.reads)}</span></td>
-            <td class="mono">${fmt(a.shares)}</td>
-            <td class="mono">${fmt(a.follows)}</td>
-            <td>${a.share_rate != null ? pct(a.share_rate, 2) : '—'}</td>
-            <td><button class="btn btn-sm" data-detail="${a.id}">查看</button></td>
-          </tr>`).join('') : `<tr><td colspan="7">${empty('没有匹配的篇目')}</td></tr>`}</tbody>
-        </table></div>`)}
-    </div>
-    <div>
-      ${card('阅读来源', m.sources.length ? m.sources[0].period_start + ' ~ ' + m.sources[0].period_end : '', m.sources.length
-        ? m.sources.map(s => `<div class="source-row"><span class="name">${esc(s.scene)}</span><div class="bar"><i style="width:${Math.round((s.reads || 0) / srcMax * 100)}%"></i></div><span class="n">${fmt(s.reads)}</span></div>`).join('')
-        : empty('还没有阅读来源 CSV'))}
-      ${card('关注来源', m.followers.length ? '累计新增关注' : '', m.followers.length
-        ? m.followers.map(f => `<div class="source-row"><span class="name">${esc(f.source)}</span><div class="bar green"><i style="width:${Math.round((f.follows || 0) / folMax * 100)}%"></i></div><span class="n">${fmt(f.follows)}</span></div>`).join('')
-        : empty('还没有关注来源 CSV'))}
-    </div>
-  </div>
-
-  <div class="grid g2">
-    ${card('类型表现', '按篇均阅读排序', m.byType.length ? m.byType.map(x => `<div class="type-row"><span>${esc(x.type)}<span class="muted" style="font-size:10.5px"> · ${x.n} 篇</span></span><span class="mono">篇均 ${fmt(x.avg_reads)} · 最高 ${fmt(x.max_reads)}</span></div>`).join('') : empty('暂无数据'))}
-    ${card('发布节奏', '按周汇总，阅读为累计值相加', m.byWeek.length ? m.byWeek.slice(-10).map(w => `<div class="source-row"><span class="name">${esc(w.week)}</span><div class="bar"><i style="width:${Math.min(100, Math.round((w.n || 0) / 6 * 100))}%"></i></div><span class="n">${w.n} 篇</span></div>`).join('') : empty('暂无日期数据'))}
-  </div>
-
-  ${trendRows.length ? card('近 7 天运营走势', `来自后台「每日总览」导出 · 截止 ${esc(trendRows[trendRows.length - 1].date)}`, `
-    ${trendRows.map(x => `<div class="source-row"><span class="name mono">${esc(shortDate(x.date))}</span><div class="bar"><i style="width:${Math.round((x.reads_people || 0) / trendMax * 100)}%"></i></div><span class="n">${fmt(x.reads_people)} 阅读</span><span class="muted" style="font-size:10.5px;min-width:118px;text-align:right">+${fmt(x.follows)} 关注 · 累计 ${fmt(x.cumulative_follows)}</span></div>`).join('')}
-  `) : ''}
-
-  ${card('发布记录 · 单篇详情', `${pubs.total} 条后台发表记录 · 已匹配 ${pubs.matched} 篇 · 单篇详情 ${m.extra?.articleDetails ?? 0} 篇 · 评论 ${m.extra?.comments ?? 0} 条`, pubs.items.length
-    ? `<div class="scroll-x"><table class="ops-table">
-        <thead><tr><th>标题</th><th>发表日期</th><th>msgid</th><th>关联</th></tr></thead>
-        <tbody>${pubs.items.slice(0, 8).map(p => `<tr>
-          <td class="title-cell"><span>${esc(p.title)}</span></td>
-          <td class="mono">${esc(shortDate(p.published_at))}</td>
-          <td class="mono">${esc(p.msgid)}</td>
-          <td>${p.article_id ? `<a href="#/create?id=${p.article_id}" style="color:inherit">#${p.article_id}</a>` : badge('未匹配', 'b-amber')}</td>
-        </tr>`).join('')}</tbody>
-      </table></div>
-      <div class="muted" style="font-size:11px;margin-top:10px">点「拉取发布记录」刷新；上方单篇表现每行「查看」可看该篇完读率、阅读时长、评论与每日明细。</div>`
-    : empty('还没有发布记录，点「拉取发布记录」'))}
-
-  ${card('数据结论 · 回流下一轮', `${ins.items.length} 条 · ${adopted} 条已采纳`, ins.items.length ? ins.items.map(i => `
-    <div class="insight ${i.tone === 'amber' ? 't-amber' : i.tone === 'rose' ? 't-rose' : ''}">
-      <div class="insight-f">${esc(i.finding)}</div>
-      <div class="insight-b">依据：${esc(i.basis)} · 置信度 ${esc(i.confidence)}</div>
-      <div class="insight-foot">
-        <div class="inline-badges"><span class="pill">回流 → ${esc(i.target)}</span><span class="pill">${esc(i.action)}</span>${badge(i.status === 'adopted' ? '已采纳' : i.status === 'rejected' ? '已忽略' : '待处理', i.status === 'adopted' ? 'b-green' : i.status === 'rejected' ? 'b-rose' : 'b-amber')}</div>
-        <div class="btn-row">${i.status === 'undecided' ? `<button class="btn btn-sm" data-adopt="${i.id}">采纳</button><button class="btn btn-sm" data-reject="${i.id}">忽略</button>` : `<button class="btn btn-sm" data-reset="${i.id}">撤回</button>`}${i.target === '选题' ? `<button class="btn btn-sm" data-topic="${i.id}">转成选题</button>` : ''}</div>
-      </div>
-    </div>`).join('') : empty('暂无结论：先补齐指标'))}
-  `;
+  ${tabsHtml}
+  ${tabBody}`;
+  bindPager(root, 'ops-articles', p => { state.page = p; render(root, params, ctx); });
+  bindPager(root, 'ops-pubs', p => { state.pubPage = p; render(root, params, ctx); });
 
   const describeImport = r => `已导入 ${r.files?.length ?? 0} 类导出：发布记录 ${r.publishRecords?.rows ?? 0} 条 · 单篇详情 ${r.details?.rows ?? 0} 篇 · 评论 ${r.comments?.rows ?? 0} 条 · 每日明细 ${r.daily?.rows ?? 0} 行 · 总览 ${r.overview?.rows ?? 0} 天；补齐 ${(r.articles?.filled ?? 0) + (r.articles?.filledFromConversions ?? 0)} 篇指标（其中转化数据补 ${r.articles?.filledFromConversions ?? 0} 篇）、${r.articles?.msgidFilled ?? 0} 个 msgid、${r.articles?.dateFilled ?? 0} 个发表日期`;
   const refresh = async msg => { state.notice = msg; await render(root, params, ctx); };
@@ -333,15 +393,17 @@ export async function render(root, params, ctx) {
   const syncMissing = root.querySelector('#sync-missing');
   if (syncMissing) syncMissing.addEventListener('click', e => doSync('missing', e.currentTarget));
 
+  root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.tab; render(root, params, ctx); }));
+
   const q = root.querySelector('#q');
   if (q) {
     let timer = null;
     q.addEventListener('input', () => {
       clearTimeout(timer);
-      timer = setTimeout(() => { state.q = q.value.trim(); render(root, params, ctx); }, 260);
+      timer = setTimeout(() => { state.q = q.value.trim(); state.page = 1; render(root, params, ctx); }, 260);
     });
   }
-  root.querySelector('#sort')?.addEventListener('change', e => { state.sort = e.target.value; render(root, params, ctx); });
+  root.querySelector('#sort')?.addEventListener('change', e => { state.sort = e.target.value; state.page = 1; render(root, params, ctx); });
   root.querySelectorAll('[data-adopt]').forEach(el => el.addEventListener('click', async () => {
     await api.post(`/insights/${el.dataset.adopt}/adopt`, { status: 'adopted' });
     render(root, params, ctx);

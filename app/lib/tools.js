@@ -164,6 +164,21 @@ function listCovers({ article_id } = {}) {
   return { covers: coverHistory(Number(article_id)) };
 }
 
+function listBenchmarkArticles({ limit = 15, account } = {}) {
+  const rows = db.prepare(`
+    SELECT account_name, title, digest, published_at, url, fetched_via
+    FROM benchmark_articles
+    ${account ? 'WHERE account_name LIKE ?' : ''}
+    ORDER BY published_at DESC, id DESC LIMIT ?`)
+    .all(...(account ? [`%${account}%`] : []), Math.max(1, Math.min(Number(limit) || 15, 40)));
+  const accounts = db.prepare('SELECT name FROM benchmark_accounts ORDER BY created_at DESC').all();
+  return {
+    trackedAccounts: accounts.map(a => a.name),
+    note: rows.length ? '对标账号已发内容（标题/摘要/时间），借壳与去重时参考；对方阅读量拿不到' : '还没有对标文章',
+    items: rows
+  };
+}
+
 async function searchHotTopics({ platforms } = {}) {
   const all = ['weibo', 'zhihu', 'baidu/hot', 'douyin', 'toutiao', 'bili'];
   const want = Array.isArray(platforms) && platforms.length
@@ -223,6 +238,17 @@ const DEFINITIONS = [
           items: { type: 'string', enum: ['weibo', 'zhihu', 'baidu', 'douyin', 'toutiao', 'bili'] },
           description: '限定平台，不传则全部'
         }
+      }
+    }
+  },
+  {
+    name: 'list_benchmark_articles',
+    description: '查对标账号最近发的内容（标题/摘要/发布时间）。选题时用于借壳参考与查重，避免与对标号撞题。',
+    parameters: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', description: '返回条数，1-40，默认 15' },
+        account: { type: 'string', description: '限定某个对标账号名（模糊匹配），不传则全部' }
       }
     }
   },
@@ -337,6 +363,7 @@ const HANDLERS = {
   get_performance_summary: getPerformanceSummary,
   list_topics: listTopics,
   search_hot_topics: searchHotTopics,
+  list_benchmark_articles: listBenchmarkArticles,
   save_topic: saveTopic,
   save_draft: saveDraft,
   get_article: getArticle,

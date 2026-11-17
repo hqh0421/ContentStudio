@@ -144,10 +144,13 @@ function toCsv(cols, rows) {
   return '\uFEFF' + [cols.join(','), ...rows.map(r => cols.map(c => q(r[c])).join(','))].join('\r\n') + '\r\n';
 }
 
-/** 在已登录页面上下文里 eval JS（base64 包裹，避免 cmd.exe 切碎 & | < >）。 */
+/** 在已登录页面上下文里 eval JS（base64 包裹，避免 cmd.exe 切碎 & | < >；
+    浏览器侧用 TextDecoder 解 UTF-8——atob 本身不解 UTF-8，中文会变乱码）。 */
 async function evalJs(session, js, timeout = 180000) {
   const b64 = Buffer.from(js, 'utf8').toString('base64');
-  const out = await oc(['browser', session, 'eval', `eval(atob('${b64}'))`], timeout);
+  const out = await oc(['browser', session, 'eval',
+    `(async()=>{const js=new TextDecoder().decode(Uint8Array.from(atob('${b64}'),c=>c.charCodeAt(0)));return eval(js);})()`],
+    timeout);
   const s = String(out).trim();
   try { return JSON.parse(s); } catch { return s; }
 }
@@ -237,6 +240,55 @@ async function fetchDetails({ session, token }) {
   };
 }
 
+/**
+ * 对标账号通道（0.4.2）：借用后台「写文章 → 超链接 → 查找文章」的内部接口，
+ * 按名称搜索公众号拿 fakeid，再分页拉对方的已发文章列表（标题/链接/时间，公开信息）。
+ * 不需要对方任何授权；内部接口非官方契约且频控严格——每批间隔 sleep，连续失败即停。
+ */
+async function benchmarkSearch({ session, token, query }) {
+  const js = `(async()=>{const T=${JSON.stringify(token)},q=${JSON.stringify(query)};
+    const u='/misc/appmsg?action=search_biz&begin=0&count=5&query='+encodeURIComponent(q)+'&token='+T+'&lang=zh_CN&f=json';
+    try{
+      const r=await (await fetch(u,{credentials:'include'})).json();
+      const list=r.biz_list||r.list||[];
+      return JSON.stringify({ret:(r.base_resp&&r.base_resp.ret)??0,
+        list:list.map(x=>({fakeid:x.fakeid||'',nickname:x.nickname||x.nick_name||'',avatar:x.round_head_img||''}))});
+    }catch(e){return JSON.stringify({ret:-1,error:String(e).slice(0,120)});}})()`;
+  const out = await evalJs(session, js);
+  if (typeof out === 'string') { try { return JSON.parse(out); } catch { return { ret: -1, error: '返回解析失败' }; } }
+  return out;
+}
+
+async function benchmarkList({ session, token, fakeid, count = 20 }) {
+  const want = Math.max(1, Math.min(Number(count) || 20, 50));
+  const js = `(async()=>{const T=${JSON.stringify(token)},F=${JSON.stringify(fakeid)},WANT=${want};
+    const out=[];let cnt=0,ret=0,errmsg='';
+    for(let begin=0;begin<WANT&&out.length<WANT;begin+=5){
+      const u='/misc/appmsg?action=list_ex&begin='+begin+'&count=5&fakeid='+encodeURIComponent(F)+'&type=9&token='+T+'&lang=zh_CN&f=json';
+      let r;
+      try{ r=await (await fetch(u,{credentials:'include'})).json(); }
+      catch(e){ ret=-1; errmsg=String(e).slice(0,120); break; }
+      ret=(r.base_resp&&r.base_resp.ret)??0; errmsg=(r.base_resp&&r.base_resp.err_msg)||'';
+      if(ret!==0) break;
+      const list=r.app_msg_list||(r.app_msg_info&&r.app_msg_info.app_msg_list)||[];
+      cnt=r.app_msg_cnt||cnt;
+      if(!list.length) break;
+      for(const a of list){
+        const link=a.link||a.content_url||'';
+        if(!link) continue;
+        out.push({title:a.title||'',link,publish_time:a.publish_time||null,
+          digest:a.digest||'',cover:a.cover||''});
+        if(out.length>=WANT) break;
+      }
+      await new Promise(s=>setTimeout(s,700));
+    }
+    return JSON.stringify({ret,errmsg,app_msg_cnt:cnt,list:out});})()`;
+  const out = await evalJs(session, js, 180000);
+  if (typeof out === 'string') { try { return JSON.parse(out); } catch { return { ret: -1, error: '返回解析失败', list: [] }; } }
+  if (!Array.isArray(out.list)) out.list = [];
+  return out;
+}
+
 /** 唯一真源复制：网盘最新九类 -> 平台数据卷 import/，两份内容完全一致。 */
 function syncToImport() {
   fs.mkdirSync(CFG.importDir, { recursive: true });
@@ -282,11 +334,20 @@ async function refresh() {
   try { return await refreshing; } finally { refreshing = null; }
 }
 
+async function benchmarkRoute(fn, body) {
+  const st = await status();
+  if (!st.loggedIn) return { ok: false, needLogin: true, message: '公众号后台未登录，请先在运营页或桥的 /login 扫码' };
+  const out = await fn({ session: st.session, token: st.token, ...body });
+  return { ok: out.ret === 0, needLogin: false, ...out };
+}
+
 const ROUTES = {
-  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.0' }),
+  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.2' }),
   'GET /status': () => status(),
   'POST /login': () => login(),
-  'POST /refresh': () => refresh()
+  'POST /refresh': () => refresh(),
+  'POST /benchmark-search': body => benchmarkRoute(benchmarkSearch, body),
+  'POST /benchmark-list': body => benchmarkRoute(benchmarkList, body)
 };
 
 const server = http.createServer(async (req, res) => {
@@ -296,8 +357,16 @@ const server = http.createServer(async (req, res) => {
   const route = `${req.method} ${new URL(req.url, 'http://localhost').pathname}`;
   const fn = ROUTES[route];
   if (!fn) return reply(404, { error: `未知路由 ${route}` });
-  try { reply(200, await fn()); }
-  catch (err) {
+  try {
+    let body = {};
+    if (req.method === 'POST') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (raw) { try { body = JSON.parse(raw); } catch { body = {}; } }
+    }
+    reply(200, await fn(body));
+  } catch (err) {
     console.error(`[${new Date().toISOString()}] ${route} 失败:`, err.message);
     reply(500, { error: err.message || String(err) });
   }

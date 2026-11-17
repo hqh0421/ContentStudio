@@ -1,7 +1,7 @@
 # 发布版本映射
 
 > 规则见 `omc/references/release-versioning.md`；本项目只登记自己的映射，不复述规则。
-> 发布动作：先登记本表 → 确认 `VERSION` → `docker build -t contentstudio:<版本>` → compose up → 健康检查。
+> 发布动作：先登记本表 → 确认 `VERSION` → `docker build -f docker/Dockerfile -t contentstudio:<版本> .` → `docker compose -f docker/docker-compose.yml up -d` → 健康检查。
 
 | 需求 / 产品版本 | 应用版本 | 镜像标签 | 日期 | 主要变更 | 验收 |
 |:--|:--|:--|:--|:--|:--|
@@ -12,14 +12,16 @@
 | 发布记录 + 单篇详情 + 九类导出 | 0.3.2 | `contentstudio:0.3.2` | 2026-11-15 | 数据源由 6 类扩到 9 类（新增文章转化 / 文章评论 / 投流记录）；新建 `wechat_publish_records`、`article_details`、`article_comments`、`promotion_records`；在线 `freepublish` 优先、48001 自动降级 CSV；运营页发布记录卡片、单篇详情弹层（完读率 / 评论 / 每日明细）、「拉取发布记录」与「重新拉取这一篇」 | 九类最新导出重新导入、发布记录 56 条 / 单篇详情 29 篇 / 评论 40 条落库、指标覆盖提升、33 项冒烟、浏览器实测（见 `docs/qa/test-report-0.3.2.md`） |
 
 | 后台会话通道 + 网盘/平台双写 | 0.4.0 | `contentstudio:0.4.0` | 2026-11-15 | 复用网盘 `wx-data-daily` 三个现成脚本经 opencli 会话取数；新增宿主机桥 `mp-bridge.mjs`（扫码二维码 / 登录态检测 / 双写）、平台侧 `mp-bridge.js` 与三个路由、运营页「从后台刷新数据」；补齐「文章转化」从后台单篇详情 `articleData` 取 50 篇；CSV 解析器收敛到 `csv-sources.js` | 桥 health/status/refresh 实测、容器→宿主机连通、九类 CSV 表头核对、发表记录 92 篇 / 单篇详情 79 篇 / 评论 46 条落库、33 项冒烟、浏览器实测 |
+| 运营页三板块重构 + 分页 | 0.4.1 | `contentstudio:0.4.1` | 2026-11-16 | 运营页改页内三板块 Tab（单篇表现 / 来源与走势 / 发布与结论），KPI 与同步条常驻；阅读来源按场景聚合（196 行明细 → Top 8 + 其余）；新增通用 `pager` 分页组件，单篇表现每页 15 条、发布记录每页 10 条、选题库每页 12 张、素材封面加载更多（24/批）；Docker 文件迁移至 `docker/` 目录 | 冒烟 + `/api/health` + 浏览器实测三板块切换与分页（设计方向经用户确认，记录见 `docs/product/prototypes/design/handoff.md` §7） |
+| 对标账号内容获取 | 0.4.2 | `contentstudio:0.4.2` | 2026-11-16 | 素材页新增「对标账号」板块：账号管理（名称 → 桥自动解析 fakeid）、走后台「查找文章」通道拉对标已发列表（标题/链接/时间，每账号最新 20 篇，幂等按 url 去重）、手动粘贴链接导入（抓公开页正文）；新增 `benchmark_accounts` / `benchmark_articles` 两表与 `lib/benchmark.js` 解析器（只接受 mp.weixin.qq.com 域，SSRF 防护）；Agent 新增只读工具 `list_benchmark_articles` 供选题参考；桥版本升 0.4.2（`/benchmark-search` `/benchmark-list`，分批 + 频控保护） | 冒烟（含 3 项新用例：账号接口 / 列表接口 / 非微信链接 400）+ 浏览器实测；能力边界：对方阅读量拿不到（PRD v1.2 §3.1 同口径），内部接口非官方契约有频控风险 |
 
 ## 拒绝版本倒退
 
-部署脚本/手动发布时先读 `VERSION`，若镜像 tag 已存在且小于当前版本，停止发布。当前 `0.4.0`，保留 `0.3.2` / `0.3.1` / `0.3.0` / `0.2.0` / `0.1.0` 镜像可回滚。
+部署脚本/手动发布时先读 `VERSION`，若镜像 tag 已存在且小于当前版本，停止发布。当前 `0.4.1`，保留 `0.4.0` / `0.3.2` / `0.3.1` / `0.3.0` / `0.2.0` / `0.1.0` 镜像可回滚。
 
 ## 回滚
 
-1. `docker compose down`
-2. 将 `VERSION` 改回上一版并 `docker compose up -d`（使用上一版镜像标签）。
+1. `docker compose -f docker/docker-compose.yml down`
+2. 将 `VERSION` 改回上一版并 `docker compose -f docker/docker-compose.yml up -d`（使用上一版镜像标签）。
 3. 数据卷不随镜像回滚；如需回滚数据，用 `app/data/backups/<时间戳>` 覆盖 `contentstudio.db` 与 `media/`。
 4. 0.2.0 → 0.1.0 回滚时，`agent_runs` 表与 `topics.origin/run_id` 列会保留但不再被使用，不影响旧版读取；`settings` 里的模型密钥可手动删除。

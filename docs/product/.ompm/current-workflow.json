@@ -1,12 +1,12 @@
 {
-  "workflow": "full-pm-cycle → 落地开发（0.1.0）",
+  "workflow": "full-pm-cycle → 落地开发（0.1.0）→ v1.2 多账号与画像增补",
   "project": "ContentStudio",
   "project_root": "D:/AI/ContentStudio",
-  "scenario": "由 v1 拆分的独立自营产品 · 完整运营工作台 · 首版自用内部工具 · v1.1 流程全量对齐现有一手自媒体运营 SOP",
-  "current_stage": "deployed_internal",
+  "scenario": "由 v1 拆分的独立自营产品 · 完整运营工作台 · 首版自用内部工具 · v1.1 流程全量对齐现有一手自媒体运营 SOP · v1.2 多账号隔离与账号画像立项",
+  "current_stage": "prd_v1.2_amended_awaiting_implementation",
   "status": "running",
-  "version": "0.2.0",
-  "updated_at": "2026-11-15",
+  "version": "0.4.1",
+  "updated_at": "2026-11-16",
   "routing_trace": [
     "omc → 自营产品工作 → ompm",
     "ompm 模式 B（已有 v1 产物）→ 拆分决策澄清 → 共享层感知调研",
@@ -17,7 +17,9 @@
     "v1.4 原型 → 可运行应用 → Docker 部署",
     "agent 引擎调研（zcode / codex / claude / workbuddy 对比）→ 结论：不自研 harness，写薄执行器",
     "Skill 资产接入：SKILL.md 按小节注入 + 工具白名单",
-    "0.2.0 部署：镜像 contentstudio:0.2.0"
+    "0.2.0 部署：镜像 contentstudio:0.2.0",
+    "2026-11-16 运行环境重建：Docker 文件迁移 docker/ 目录、真实数据导入（81 篇 / 九类 CSV）、0.4.1 运营页三板块重构",
+    "v1.2 立项：ompm 意图路由（已有 PRD 需增补）→ 现状能力盘点（19 张表无账号维度 / 单组凭据 / 单 CSV 目录 / 单桥会话）→ 三项拍板（方案 A 单库多账号 / 画像两档 / 首期仅公众号）→ prd-gen 增补 FR-12/13/14 + §3.1 能力边界 → 架构 ADR-7 → roadmap 多账号里程碑"
   ],
   "completed_skills": [
     "omc",
@@ -71,7 +73,10 @@
     "两个平级新目录；原 v1 混合版归档后已合并清理",
     "平台无关引擎 + 双适配包 + 配置外置（继承 v1）",
     "不自动发布、小红书规则待验证、定性验收（继承 v1）",
-    "v1.1：先做内容创作及运营平台；内容全流程完全参考现有 skill 流程，参考千智启源自媒体运营目录里的东西"
+    "v1.1：先做内容创作及运营平台；内容全流程完全参考现有 skill 流程，参考千智启源自媒体运营目录里的东西",
+    "v1.2（2026-11-16 拍板）：多账号隔离用方案 A 单库账号维度（否决独立容器与两步演进）",
+    "v1.2（2026-11-16 拍板）：账号画像做两档——规则统计层 + AI 解读层（无凭据诚实降级）",
+    "v1.2（2026-11-16 拍板）：首期仅公众号账号，小红书预留适配包位不首期接入"
   ],
   "artifacts": {
     "clarification": "docs/product/.ompm/clarification-result.json",
@@ -80,7 +85,10 @@
     "positioning": "docs/product/positioning.md",
     "prioritization": "docs/product/.ompm/prioritization.json",
     "roadmap": "docs/product/roadmap.md",
-    "prd": "docs/product/prd/content-studio-v1.0.md（顶部含 v1.1 增补）",
+    "prd": "docs/product/prd/content-studio-v1.0.md（顶部含 v1.1 / v1.2 增补；v1.2 新增 FR-12/13/14 与 §3.1 能力边界清单）",
+    "prd_v12_capability_gaps": "docs/product/prd/content-studio-v1.0.md §3.1（七项外部硬约束如实登记）",
+    "adr_multi_account": "docs/architecture/01-总体架构设计.md ADR-7（单库账号维度，落地时细化表结构）",
+    "roadmap_multi_account": "docs/product/roadmap.md 多账号里程碑 M-A1~A5",
     "engine_spec": "D:/AI/ContentOS-Shared/创作内核契约.md（唯一真源）",
     "prototype": "docs/product/prototypes/content-studio.html",
     "prototype_template": "docs/product/prototypes/content-studio.src.html",
@@ -136,7 +144,7 @@
     "公网认证与 CSRF【暴露前必须】",
     "长文生成无上下文压缩，超长初稿需拆任务【已知限制】"
   ],
-  "next_recommended_step": "用户提供模型 API Key 后实测选题与初稿；公众号后台加 IP 白名单后跑 fetch-wechat-metrics.mjs 补 31 篇指标",
+  "next_recommended_step": "v1.2 已完成 PRD/架构/路线图闭环登记；下一步由用户拍板排期——先做 M-A1 数据层隔离专项发版（需全量备份 + 迁移演练），或先跑 M2 GEO 联合闭环；AI 解读层生效需先在 .env 配置 GLM_API_KEY（当前为空）",
   "not_in_scope": [
     "feature-launch",
     "retrospective",

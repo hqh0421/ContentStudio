@@ -269,6 +269,38 @@ CREATE TABLE IF NOT EXISTS promotion_records (
   note TEXT,
   UNIQUE(date, title)
 );
+
+/* 对标账号：只登记名称与 fakeid（后台「查找文章」通道），不做任何授权。
+   fakeid 允许为空——桥不可用时先登记名称，首次成功拉取时回填。 */
+CREATE TABLE IF NOT EXISTS benchmark_accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  fakeid TEXT,
+  note TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_pull_at TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+/* 对标文章：来源两路——桥拉后台列表（标题/链接/时间，无正文）与手动粘贴链接（抓公开页含正文）。
+   url 全局唯一做幂等键；正文按需抓取，列表不预取，控制对公开页的请求量。 */
+CREATE TABLE IF NOT EXISTS benchmark_articles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER,
+  account_name TEXT,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL UNIQUE,
+  published_at TEXT,
+  digest TEXT,
+  cover TEXT,
+  content_html TEXT,
+  content_text TEXT,
+  fetched_via TEXT NOT NULL DEFAULT 'bridge',
+  content_fetched_at TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_bm_articles_pub ON benchmark_articles(published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bm_articles_account ON benchmark_articles(account_id);
 `);
 
 /** 幂等补列：老库升级时不用重建表 */

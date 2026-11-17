@@ -16,7 +16,8 @@ import {
 import {
   IMPORT_DIR, discoverSources, importMetrics
 } from './lib/metrics-csv.js';
-import { mpStatus, mpLogin, mpRefresh } from './lib/mp-bridge.js';
+import { mpStatus, mpLogin, mpRefresh, benchmarkSearch, benchmarkList } from './lib/mp-bridge.js';
+import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
 import { listSkills } from './lib/skills.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
@@ -696,6 +697,134 @@ app.get('/api/pipeline/runs/:id', (req, res) => {
   const run = getPipeline(req.params.id);
   if (!run) return res.status(404).json({ error: '流水线任务不存在' });
   res.json(run);
+});
+
+/* ---------- 对标账号内容（0.4.2）---------- */
+
+app.get('/api/benchmark/accounts', (req, res) => {
+  const items = db.prepare(`
+    SELECT a.id, a.name, a.fakeid IS NOT NULL AND a.fakeid != '' AS fakeidReady,
+           a.note, a.enabled, a.last_pull_at, a.created_at,
+           (SELECT COUNT(*) FROM benchmark_articles b WHERE b.account_id = a.id) AS articles
+    FROM benchmark_accounts a ORDER BY a.created_at DESC`).all();
+  res.json({ items });
+});
+
+app.post('/api/benchmark/accounts', wrap(async (req, res) => {
+  const name = String((req.body || {}).name || '').trim();
+  if (!name) return res.status(400).json({ error: '账号名称不能为空' });
+  const dup = db.prepare('SELECT id FROM benchmark_accounts WHERE name = ?').get(name);
+  if (dup) return res.status(400).json({ error: `「${name}」已在对标列表里` });
+  let fakeid = null;
+  let resolvedVia = '';
+  try {
+    const found = await benchmarkSearch(name);
+    const list = found.list || [];
+    const exact = list.find(x => x.nickname === name);
+    const pick = exact || list[0];
+    if (pick && pick.fakeid) { fakeid = pick.fakeid; resolvedVia = exact ? '精确匹配' : `近似匹配（${pick.nickname}）`; }
+  } catch { /* 桥不可用：允许只登记名称，首次拉取时再回填 fakeid */ }
+  const out = db.prepare('INSERT INTO benchmark_accounts(name, fakeid, note) VALUES (?, ?, ?)')
+    .run(name, fakeid, String((req.body || {}).note || ''));
+  res.json({ id: Number(out.lastInsertRowid), fakeid, resolvedVia, fakeidResolved: Boolean(fakeid) });
+}));
+
+app.delete('/api/benchmark/accounts/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const acct = db.prepare('SELECT id, name FROM benchmark_accounts WHERE id = ?').get(id);
+  if (!acct) return res.status(404).json({ error: '对标账号不存在' });
+  db.prepare('DELETE FROM benchmark_accounts WHERE id = ?').run(id);
+  db.prepare('DELETE FROM benchmark_articles WHERE account_id = ?').run(id);
+  res.json({ ok: true, deleted: acct.name });
+});
+
+app.post('/api/benchmark/accounts/:id/pull', wrap(async (req, res) => {
+  const acct = db.prepare('SELECT * FROM benchmark_accounts WHERE id = ?').get(Number(req.params.id));
+  if (!acct) return res.status(404).json({ error: '对标账号不存在' });
+  const count = Math.min(Number((req.body || {}).count) || 20, 50);
+  let fakeid = acct.fakeid;
+  if (!fakeid) {
+    const found = await benchmarkSearch(acct.name);
+    const list = found.list || [];
+    const pick = list.find(x => x.nickname === acct.name) || list[0];
+    if (!pick || !pick.fakeid) throw new Error(`后台搜索没有找到「${acct.name}」，请核对账号名`);
+    fakeid = pick.fakeid;
+  }
+  const out = await benchmarkList(fakeid, count);
+  if (!out.ok) {
+    const why = out.needLogin ? out.message
+      : Number(out.ret) === 200013 ? '后台频控（ret=200013），请稍后再拉或减少篇数'
+      : `后台返回错误 ret=${out.ret}${out.errmsg ? ` ${out.errmsg}` : ''}${out.error ? ` ${out.error}` : ''}`;
+    throw new Error(why);
+  }
+  let added = 0;
+  for (const a of out.list || []) {
+    const r = upsertBenchmarkArticle({
+      account_id: acct.id, account_name: acct.name,
+      title: a.title || '(未取到标题)', url: a.link,
+      published_at: a.publish_time ? new Date(Number(a.publish_time) * 1000).toISOString().slice(0, 16).replace('T', ' ') : null,
+      digest: a.digest || '', cover: a.cover || '', fetched_via: 'bridge'
+    });
+    if (r.created) added += 1;
+  }
+  db.prepare('UPDATE benchmark_accounts SET last_pull_at = datetime(\'now\',\'localtime\'), fakeid = ? WHERE id = ?').run(fakeid, acct.id);
+  res.json({
+    ok: true, account: acct.name, fetched: (out.list || []).length, added,
+    accountTotal: out.app_msg_cnt ?? null, stoppedEarly: (out.list || []).length < count,
+    note: (out.list || []).length < count ? '列表提前返回（频控或没有更多），历史文章可再次拉取' : ''
+  });
+}));
+
+app.post('/api/benchmark/import-url', wrap(async (req, res) => {
+  const url = String((req.body || {}).url || '').trim();
+  if (!url) return res.status(400).json({ error: '请粘贴文章链接' });
+  if (!isMpArticleUrl(url)) return res.status(400).json({ error: '只支持 mp.weixin.qq.com 文章链接（避免抓取任意网页）' });
+  const parsed = await fetchArticlePage(url);
+  let accountId = null;
+  const acctName = String((req.body || {}).account_name || '').trim() || parsed.accountName;
+  if (acctName) {
+    const acct = db.prepare('SELECT id FROM benchmark_accounts WHERE name = ?').get(acctName);
+    if (acct) accountId = acct.id;
+  }
+  const r = upsertBenchmarkArticle({
+    account_id: accountId, account_name: acctName,
+    title: parsed.title, url,
+    published_at: parsed.publishedAt || null, digest: parsed.digest || '',
+    cover: parsed.cover || '', content_html: parsed.contentHtml,
+    content_text: parsed.contentText, fetched_via: 'manual',
+    content_fetched_at: new Date().toISOString().slice(0, 16).replace('T', ' ')
+  });
+  res.json({
+    ok: true, id: r.id, created: r.created, title: parsed.title,
+    account: acctName || '(未识别)', publishedAt: parsed.publishedAt || null,
+    chars: parsed.contentText.length
+  });
+}));
+
+app.get('/api/benchmark/articles', (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 30, 100);
+  const offset = Number(req.query.offset) || 0;
+  const accountId = Number(req.query.account_id) || 0;
+  const where = accountId ? 'WHERE account_id = ?' : '';
+  const items = db.prepare(`
+    SELECT id, account_name, title, url, published_at, digest, cover, fetched_via,
+           (content_html != '') AS has_content
+    FROM benchmark_articles ${where} ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...(accountId ? [accountId] : []), limit, offset);
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM benchmark_articles ${where}`)
+    .get(...(accountId ? [accountId] : [])).n;
+  res.json({ items, total });
+});
+
+app.get('/api/benchmark/articles/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM benchmark_articles WHERE id = ?').get(Number(req.params.id));
+  if (!row) return res.status(404).json({ error: '文章不存在' });
+  res.json(row);
+});
+
+app.delete('/api/benchmark/articles/:id', (req, res) => {
+  const out = db.prepare('DELETE FROM benchmark_articles WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: out.changes > 0 });
 });
 
 /* SPA fallback */

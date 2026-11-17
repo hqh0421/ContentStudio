@@ -152,5 +152,17 @@ check('单篇详情聚合接口', detailBundle.status === 200 && detailBundle.da
   && Array.isArray(detailBundle.data?.daily) && Array.isArray(detailBundle.data?.comments),
   `#${firstId} 每日明细 ${detailBundle.data?.daily?.length ?? 0} 天 · 评论 ${detailBundle.data?.comments?.length ?? 0} 条`);
 
+/* 对标账号（0.4.2） */
+const bmAccounts = await get('/api/benchmark/accounts');
+check('对标账号接口', bmAccounts.status === 200 && Array.isArray(bmAccounts.data.items),
+  `${bmAccounts.data?.items?.length ?? 0} 个对标账号`);
+const bmArticles = await get('/api/benchmark/articles');
+check('对标文章列表接口', bmArticles.status === 200 && Array.isArray(bmArticles.data.items)
+  && typeof bmArticles.data.total === 'number',
+  `${bmArticles.data?.total ?? 0} 篇`);
+const badImport = await post('/api/benchmark/import-url', { url: 'https://example.com/not-mp' });
+check('非微信链接被拒（SSRF 防护）', badImport.status === 400,
+  badImport.data?.error || '');
+
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

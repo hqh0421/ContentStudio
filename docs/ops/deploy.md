@@ -3,6 +3,7 @@
 ## 1. 前置
 
 - Docker 29+ / Docker Compose v2+，Linux 容器。
+- Docker 文件统一在 `docker/` 目录：`Dockerfile`、`docker-compose.yml`、`Dockerfile.dockerignore`；构建上下文仍是仓库根目录。
 - 数据目录：`app/data/`（数据库 + 媒体），首次导入后在宿主机生成。
 - 源数据目录默认：`D:\千智启源\BaiduSyncdisk\千智启源\自媒体运营`，只读。
 
@@ -19,11 +20,11 @@ node scripts/backup.mjs
 cd ..
 
 # 2) 构建镜像（显式版本）
-docker build -t contentstudio:0.3.2 .
+docker build -f docker/Dockerfile -t contentstudio:0.4.0 .
 
 # 3) 启动
-docker compose up -d
-docker compose ps
+docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.yml ps
 curl http://127.0.0.1:8787/api/health
 
 # 4) 冒烟
@@ -34,7 +35,7 @@ cd app && node scripts/smoke.mjs
 
 ## 3. 数据卷
 
-`docker-compose.yml` 把 `./app/data` 挂到容器 `/data`：
+`docker/docker-compose.yml` 把仓库根目录的 `app/data` 挂到容器 `/data`：
 
 ```
 app/data/contentstudio.db     SQLite（WAL）
@@ -49,7 +50,7 @@ app/data/backups/<时间戳>/    备份
 
 默认无认证，且端口只绑 `127.0.0.1`，只适合本机。对局域网/公网开放前：
 
-1. 把 `docker-compose.yml` 的 `ports` 改为 `"8787:8787"`（或反代只转发）；
+1. 把 `docker/docker-compose.yml` 的 `ports` 改为 `"8787:8787"`（或反代只转发）；
 2. 取消 `AUTH_USER` / `AUTH_PASS` 注释并设置强密码；
 3. 前置反向代理 + HTTPS，不要直接暴露 8787。
 
@@ -61,12 +62,12 @@ app/data/backups/<时间戳>/    备份
 
 ```bash
 cd D:\AI\ContentStudio
-docker compose stop                 # 避免导入时与容器争 SQLite 锁
+docker compose -f docker/docker-compose.yml stop   # 避免导入时与容器争 SQLite 锁
 cd app
 node scripts/import-wechat.mjs      # 按 title_norm 幂等 upsert，不会重复建稿
 node scripts/backup.mjs
 cd ..
-docker compose start
+docker compose -f docker/docker-compose.yml start
 curl http://127.0.0.1:8787/api/health
 ```
 
@@ -83,16 +84,16 @@ node scripts/backup.mjs      # 调 /api/admin/backup；DB 在线备份 + media �
 
 如果服务未启动，脚本会自动退化为离线 `VACUUM INTO`。备份在 `app/data/backups/<时间戳>/`，包含 `contentstudio.db` 与 `media/`。
 
-恢复：`docker compose down`，用备份中的 `contentstudio.db` 与 `media/` 覆盖 `app/data/`，再 `docker compose up -d`。
+恢复：`docker compose -f docker/docker-compose.yml down`，用备份中的 `contentstudio.db` 与 `media/` 覆盖 `app/data/`，再 `docker compose -f docker/docker-compose.yml up -d`。
 
 ## 7. 发布与回滚
 
 版本映射见 `release-map.md`。每次发版：
 
-1. 改 `VERSION` 与 `docker-compose.yml` 的 `APP_VERSION` / `image`；
+1. 改 `VERSION` 与 `docker/docker-compose.yml` 的 `APP_VERSION` / `image`；
 2. 在 `release-map.md` 登记；
-3. `docker build -t contentstudio:<版本> .`；
-4. `docker compose up -d`；
+3. `docker build -f docker/Dockerfile -t contentstudio:<版本> .`；
+4. `docker compose -f docker/docker-compose.yml up -d`；
 5. 健康检查 + `smoke.mjs`。
 
 回滚镜像到上一 tag；数据回滚用备份。禁止用 `latest` 覆盖发布。
@@ -146,7 +147,7 @@ node scripts/fetch-wechat-metrics.mjs --recent --days=14      # 刷新最近 14 
 | 现象 | 处理 |
 |:--|:--|
 | 页面 401 | 设置了 `AUTH_PASS`，用配置的账号密码登录 |
-| `/api/health` 失败 | `docker compose logs -f contentstudio`，确认 `/data` 可写 |
+| `/api/health` 失败 | `docker compose -f docker/docker-compose.yml logs -f contentstudio`，确认 `/data` 可写 |
 | 封面 404 | 检查 `app/data/media/<文章id>/` 是否随数据卷挂载 |
 | 导入后数量翻倍 | 不要手动改标题；重跑导入按 `title_norm` 去重，若已重复用备份恢复后重导 |
 | 搜索无结果 | 运营页搜索按标题 / 类型过滤，清空输入即可 |
@@ -159,7 +160,7 @@ node scripts/fetch-wechat-metrics.mjs --recent --days=14      # 刷新最近 14 
 
 ### 12.1 本机凭据
 
-仓库根目录 `.env`（已被 `.gitignore` / `.dockerignore` 排除）由本机已有凭据自动生成，compose 通过 `env_file` 注入容器，不进镜像：
+仓库根目录 `.env`（已被 `.gitignore` / `docker/Dockerfile.dockerignore` 排除）由本机已有凭据自动生成，compose 通过 `env_file` 注入容器，不进镜像：
 
 ```
 GLM_API_KEY=...            # 智谱：默认写作模型 glm-4-flash + 封面 cogview-3-flash
@@ -226,6 +227,19 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 也可以不复制文件，直接在运营页「上传 CSV」多选这九个文件（单次最多 12 个、每个不超过 2MB）。数据卷位置：`app/data/import/`，已被 `.gitignore` 排除。
 
 **口径保护**：默认只填补 `reads IS NULL` 的文章，不覆盖已有累计指标，避免新旧导出口径不同把历史数字改小；需要强制刷新时传 `overwrite: true`。`发表记录` 只补空的 `msgid` 与发表日期，不改稿件状态。每日明细、总览、来源分布按唯一键 upsert，可重复导入。解析与写库只有一份实现：`app/lib/metrics-csv.js`；文件名与「取最新」规则在 `app/lib/csv-sources.js`，全量导入脚本 `import-wechat.mjs` 与运行版接口共用。
+
+### 12.8 对标账号内容通道（0.4.2）
+
+素材页「对标账号」板块，两条通道落同一张表（url 幂等去重）：
+
+| 通道 | 入口 | 拿到什么 | 依赖 |
+|:--|:--|:--|:--|
+| 桥拉列表 | 素材页「拉取最新」/ `POST /api/benchmark/accounts/:id/pull` | 对标号已发文章列表：标题 / 链接 / 发布时间（每账号最新 20 篇，正文按需补抓） | 后台桥在线 + 已登录（借用后台「查找文章」内部接口，非官方契约，**频控严格**：批间 700ms、连续失败即停、错误 ret=200013 明确提示） |
+| 手动导入 | 「粘贴链接导入」/ `POST /api/benchmark/import-url` | 标题 / 账号名 / 发布时间 / **正文**（抓公开文章页） | 只接受 `mp.weixin.qq.com` 域（SSRF 防护）；页面被微信环境校验拦截时如实报错 |
+
+账号管理：`GET/POST /api/benchmark/accounts`、`DELETE /api/benchmark/accounts/:id`（连文章级联删）；fakeid 桥在线时自动解析、离线可先登记名称，首次拉取自动补。Agent 侧只读工具 `list_benchmark_articles` 已加入选题技能白名单。
+
+**能力边界（如实）**：对方阅读量 / 分享 / 粉丝数据在微信客户端外拿不到，本通道不做任何估算；对标对比只做内容结构层面。内部接口可能随微信改版失效——排查方式同 §13.5：用 `opencli browser <session> network` 抓真实 XHR 核对路径。
 
 ### 12.7 发布记录、单篇详情与存储说明（0.3.2）
 
@@ -299,7 +313,7 @@ node scripts/mp-bridge.mjs        # Windows 可双击 scripts/start-mp-bridge.cm
 | `MP_BRIDGE_PORT` / `MP_BRIDGE_TOKEN` | `19826` / `contentstudio-bridge-local` | 宿主机桥；平台侧 `MP_BRIDGE_URL` / `MP_BRIDGE_TOKEN` 必须一致 |
 | `MP_QR_DIR` | 系统临时目录 | 二维码截图缓存 |
 
-另一台电脑的最小步骤：① 同步网盘（含 `skills/wx-data-daily` 与 `数据/每日数据`）→ ② 装 opencli 并连 Chrome 扩展 → ③ 设 `WECHAT_CSV_DIR`（盘符不同时）→ ④ 启动桥 → ⑤ `docker compose up -d` → ⑥ 运营页点「从后台刷新数据」，首次扫码。结构化数据始终在 SQLite 数据卷里，网盘 CSV 是可读可搬的镜像副本。
+另一台电脑的最小步骤：① 同步网盘（含 `skills/wx-data-daily` 与 `数据/每日数据`）→ ② 装 opencli 并连 Chrome 扩展 → ③ 设 `WECHAT_CSV_DIR`（盘符不同时）→ ④ 启动桥 → ⑤ `docker compose -f docker/docker-compose.yml up -d` → ⑥ 运营页点「从后台刷新数据」，首次扫码。结构化数据始终在 SQLite 数据卷里，网盘 CSV 是可读可搬的镜像副本。
 
 ### 13.5 边界
 

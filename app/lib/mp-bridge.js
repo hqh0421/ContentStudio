@@ -58,3 +58,13 @@ export function mpLogin() {
 export function mpRefresh() {
   return call('/refresh', { method: 'POST', body: {}, timeout: 600000 });
 }
+
+/** 对标账号：按名称搜索公众号拿 fakeid（后台「查找文章」通道）。 */
+export function benchmarkSearch(query) {
+  return call('/benchmark-search', { method: 'POST', body: { query }, timeout: 60000 });
+}
+
+/** 对标账号：分页拉对方已发文章列表（标题/链接/时间，公开信息）。桥内自带分批与频控保护。 */
+export function benchmarkList(fakeid, count = 20) {
+  return call('/benchmark-list', { method: 'POST', body: { fakeid, count }, timeout: 300000 });
+}

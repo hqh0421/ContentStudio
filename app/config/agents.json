@@ -45,7 +45,7 @@
       "skill_id": "wx-topic-scout",
       "sections": [],
       "output": "topics",
-      "tools": ["list_recent_articles", "get_performance_summary", "list_topics", "search_hot_topics", "save_topic"],
+      "tools": ["list_recent_articles", "get_performance_summary", "list_topics", "search_hot_topics", "list_benchmark_articles", "save_topic"],
       "task": "按 wx-topic-scout 方法论，为本账号产出 3 张可拍板的选题卡。"
     },
     "draft": {

@@ -1,19 +1,27 @@
+# Docker 相关文件统一在 docker/ 目录：本文件、Dockerfile、Dockerfile.dockerignore
+# 常用命令（仓库根目录执行）：
+#   docker compose -f docker/docker-compose.yml up -d
+#   docker compose -f docker/docker-compose.yml logs -f contentstudio
+#   docker build -f docker/Dockerfile -t contentstudio:<版本> .
+name: contentstudio
+
 services:
   contentstudio:
     build:
-      context: .
-      dockerfile: Dockerfile
-    image: contentstudio:0.4.0
+      # 构建上下文仍是仓库根目录，Dockerfile 里的 COPY 路径不变
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: contentstudio:0.4.2
     container_name: contentstudio
     ports:
       # 默认只绑本机；局域网访问改成 "8787:8787"，并同时设置 AUTH_USER/AUTH_PASS
       - "127.0.0.1:8787:8787"
     # 本机凭据不进镜像、不入库：GLM / 公众号 / 可选的 OpenAI Key 都从这里注入
     env_file:
-      - .env
+      - ../.env
     environment:
       DATA_DIR: /data
-      APP_VERSION: "0.4.0"
+      APP_VERSION: "0.4.2"
       NODE_NO_WARNINGS: "1"
       CS_IN_DOCKER: "1"
       # 容器内访问宿主机的 7892 代理（Windows/macOS Docker Desktop 也兼容）
@@ -30,5 +38,6 @@ services:
       - 114.114.114.114
       - 8.8.8.8
     volumes:
-      - ./app/data:/data
+      # 相对路径以本文件所在目录为基准，仓库根目录的 app/data 挂到容器 /data
+      - ../app/data:/data
     restart: unless-stopped

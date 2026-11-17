@@ -25,7 +25,7 @@
 
 ```bash
 cd D:\AI\ContentStudio
-docker compose up -d
+docker compose -f docker/docker-compose.yml up -d
 curl http://127.0.0.1:8787/api/health
 ```
 

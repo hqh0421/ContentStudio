@@ -26,6 +26,34 @@ export function empty(text) {
   return `<div class="empty-state">${text}</div>`;
 }
 
+/* 通用分页条：最多露 5 个页码（首尾 + 当前±2），中间省略号。
+   id 用于同页多处分页区分事件，onChange 收目标页码。 */
+export function pager(page, totalPages, id) {
+  if (totalPages <= 1) return '';
+  const wins = [];
+  for (let p = 1; p <= totalPages; p++) {
+    if (p === 1 || p === totalPages || Math.abs(p - page) <= 2) wins.push(p);
+  }
+  const nums = [];
+  let prev = 0;
+  for (const p of wins) {
+    if (p - prev > 1) nums.push('<span class="pager-gap">…</span>');
+    nums.push(`<button class="pager-btn${p === page ? ' active' : ''}" data-pager="${esc(id)}" data-page="${p}">${p}</button>`);
+    prev = p;
+  }
+  return `<div class="pager">
+    <button class="pager-btn" data-pager="${esc(id)}" data-page="${Math.max(1, page - 1)}" ${page === 1 ? 'disabled' : ''} aria-label="上一页">‹</button>
+    ${nums.join('')}
+    <button class="pager-btn" data-pager="${esc(id)}" data-page="${Math.min(totalPages, page + 1)}" ${page === totalPages ? 'disabled' : ''} aria-label="下一页">›</button>
+    <span class="pager-note">${page} / ${totalPages} 页</span>
+  </div>`;
+}
+
+export function bindPager(root, id, onChange) {
+  root.querySelectorAll(`[data-pager="${id}"]`).forEach(el =>
+    el.addEventListener('click', () => onChange(Number(el.dataset.page))));
+}
+
 let toastTimer = null;
 export function toast(msg, type = 'ok') {
   const old = document.querySelector('.toast');
