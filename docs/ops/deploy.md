@@ -83,6 +83,8 @@ curl http://127.0.0.1:8787/api/health
 
 导入报告在 `app/data/import-report.json`，会列出无全文、无日期、无指标的具体篇目；不要用 0 或猜测值补齐。
 
+**状态判定原则（ADR-8 微信优先，用户 2026-11-17 强调）**：导入器不再从索引备注文字猜「草稿/发表」——「已推草稿箱」这类工作状态曾被误判为 draft（#67）。导入只认：有发表日期=published、未来日期=scheduled、下架=archived；是否真正发表以微信已发清单为准，由同步任务（`runWechatArticleSync`）校正。
+
 ## 6. 备份与恢复
 
 备份由**服务进程内**执行（Windows 数据卷上外部进程无法同时打开 SQLite）：

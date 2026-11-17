@@ -272,11 +272,13 @@ transaction(() => {
 
     const publishedAt = w?.date || parseDate(row.note) || parseDate(a?.date || '') || null;
     const note = `${row.note} ${w?.note || ''}`;
+    // 状态判定原则（ADR-8 微信优先，用户 2026-11-17 强调）：
+    // 「草稿/发表」不靠本地索引备注文字猜——「已推草稿箱」这类工作状态曾被误判为 draft（#67）。
+    // 有发表日期 = published；未来日期 = scheduled；下架 = archived。
+    // 是否真正发表，以微信已发清单为准（同步任务 runWechatArticleSync 会校正状态）。
     let status = 'published';
     if (/下架/.test(row.title + note)) status = 'archived';
-    else if (/未发表|无日期安排|草稿箱/.test(note) && !publishedAt) status = 'draft';
     else if (publishedAt && publishedAt > todayStr) status = 'scheduled';
-    else if (/未发表|无日期安排/.test(note) && /草稿|待发/.test(note) && !/发表/.test(note)) status = 'draft';
 
     const reads = pickNumber(a?.reads, cum?.['阅读次数'], cum?.['阅读人数'], det?.reads, w?.reads);
     const shares = pickNumber(a?.shares, cum?.['分享次数'], det?.['分享次数']);
