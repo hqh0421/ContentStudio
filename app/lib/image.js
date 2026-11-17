@@ -108,6 +108,15 @@ async function downloadImage(url) {
   return buf;
 }
 
+/** 供文章清单同步使用：下载微信 CDN 封面图，失败返回 null（不阻塞同步） */
+export async function tryDownloadCover(url) {
+  if (!url) return null;
+  try {
+    const buf = await downloadImage(url);
+    return imageExt(buf) ? buf : null;
+  } catch { return null; }
+}
+
 async function callProvider(cfg, prompt) {
   // ChatGPT 浏览器会话通道（opencli）：无 Key 依赖，桥把生成图落到 import/ 目录
   if (cfg.provider === 'chatgpt') {

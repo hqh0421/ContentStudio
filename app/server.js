@@ -8,7 +8,7 @@ import { nowStamp, localStamp, epochStamp } from './lib/time.js';
 import { renderWechat } from './lib/wechat-format.js';
 import { publicNet } from './lib/net.js';
 import { chat, publicConfig } from './lib/llm.js';
-import { publicImage, generateCover, coverHistory } from './lib/image.js';
+import { publicImage, generateCover, coverHistory, tryDownloadCover } from './lib/image.js';
 import {
   publicWechat, checkConnection, pushDraft, draftHistory,
   listRemoteDrafts, syncAll, deleteDraft,
@@ -732,11 +732,20 @@ const wechatSyncJobs = new Map();      // jobId -> job
 let wechatSyncRunningId = null;        // 同一时间只允许一个任务
 
 function runWechatArticleSync(job, nickname, count) {
-  return ownArticles(nickname, count).then(out => {
+  return ownArticles(nickname, count).then(async out => {
     if (!out.ok) throw new Error(out.needLogin ? out.message
       : (out.error || `后台返回错误 ret=${out.ret}${out.errmsg ? ` ${out.errmsg}` : ''}`));
     const dateChanges = []; const createdItems = [];
-    let matched = 0; let skipped = 0;
+    let matched = 0; let skipped = 0; let coverFilled = 0;
+    const saveCover = (articleId, buf) => {
+      const ext = buf[0] === 0x89 ? 'png' : (buf[0] === 0xff ? 'jpg' : null);
+      if (!ext) return null;
+      const dir = path.join(MEDIA_DIR, String(articleId));
+      fs.mkdirSync(dir, { recursive: true });
+      const file = `cover-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      fs.writeFileSync(path.join(dir, file), buf);
+      return `/media/${articleId}/${file}`;
+    };
     // 先按标题聚合（编辑/重复推送会产生多条清单记录），发表时刻取最早的——
     // 发表日期语义 = 首次见刊，后续更新不改发表时间
     const agg = new Map();
@@ -746,9 +755,10 @@ function runWechatArticleSync(job, nickname, count) {
       const tnorm = normTitle(title);
       const ms = it.publish_time ? Number(it.publish_time) * 1000 : null;
       const cur = agg.get(tnorm);
-      if (!cur) agg.set(tnorm, { title, digest: it.digest || '', ms: ms ?? null, items: 1 });
+      if (!cur) agg.set(tnorm, { title, digest: it.digest || '', ms: ms ?? null, cover: it.cover || '', items: 1 });
       else {
         if (ms != null && (cur.ms == null || ms < cur.ms)) cur.ms = ms;
+        if (!cur.cover && it.cover) cur.cover = it.cover;
         cur.items++;
       }
     }
@@ -770,15 +780,43 @@ function runWechatArticleSync(job, nickname, count) {
         }
         db.prepare(`UPDATE articles SET published_at = COALESCE(?, published_at),
             updated_at = datetime('now','localtime') WHERE id = ?`).run(publishedAt, a.id);
+        // 封面回填：微信同步入库的稿件没有本地封面，清单里带了 CDN 地址就下载落盘
+        if (!a.cover_path && g.cover) {
+          try {
+            const buf = await tryDownloadCover(g.cover);
+            if (buf) {
+              const saved = saveCover(a.id, buf);
+              if (saved) {
+                db.prepare('UPDATE articles SET cover_path = ? WHERE id = ?').run(saved, a.id);
+                coverFilled++;
+              }
+            }
+          } catch { /* 封面下载失败不阻塞同步 */ }
+        }
       } else {
         // 新建前查重：12 字前缀已在本轮建过的视为同篇重复
         const dupCreate = createdItems.some(c => normTitle(c.title).slice(0, 12) === g.tnorm.slice(0, 12));
         if (dupCreate) { skipped++; continue; }
         try {
-          const info = db.prepare(`INSERT INTO articles(title, title_norm, platform, status, summary, content_md, published_at, source)
-            VALUES (?, ?, 'wechat', 'published', ?, '', ?, 'wechat-api')`)
-            .run(g.title.slice(0, 200), g.tnorm, String(g.digest).slice(0, 140), publishedAt);
-          createdItems.push({ id: Number(info.lastInsertRowid), title: g.title.slice(0, 26), published_at: publishedAt });
+          // 新文章封面：清单带了 CDN 地址就下载落盘，失败不阻塞入库
+          let coverPath = null;
+          if (g.cover) {
+            try { const buf = await tryDownloadCover(g.cover); if (buf) coverPath = saveCover(0, buf); } catch { /* 忽略 */ }
+          }
+          const info = db.prepare(`INSERT INTO articles(title, title_norm, platform, status, summary, content_md, published_at, source, cover_path)
+            VALUES (?, ?, 'wechat', 'published', ?, '', ?, 'wechat-api', ?)`)
+            .run(g.title.slice(0, 200), g.tnorm, String(g.digest).slice(0, 140), publishedAt, coverPath);
+          const newId = Number(info.lastInsertRowid);
+          if (coverPath) {
+            // saveCover(0) 占位生成文件，落库后把文件挪到真实 id 目录并把路径改成 /media/<id>/...
+            const from = path.join(MEDIA_DIR, '0', path.basename(coverPath));
+            const toDir = path.join(MEDIA_DIR, String(newId));
+            fs.mkdirSync(toDir, { recursive: true });
+            fs.renameSync(from, path.join(toDir, path.basename(coverPath)));
+            coverPath = `/media/${newId}/${path.basename(coverPath)}`;
+            db.prepare('UPDATE articles SET cover_path = ? WHERE id = ?').run(coverPath, newId);
+          }
+          createdItems.push({ id: newId, title: g.title.slice(0, 26), published_at: publishedAt });
         } catch { skipped++; }   // title_norm 唯一键兜底（前缀匹配没接住的极端重名）
       }
     }
@@ -800,7 +838,7 @@ function runWechatArticleSync(job, nickname, count) {
     setSetting('wechat.nickname', nickname);
     job.result = { nickname: out.nickname || nickname, fetched: (out.list || []).length,
       accountTotal: out.app_msg_cnt ?? null, matched, created: createdItems, dateChanges,
-      recordDateFixes, skipped };
+      recordDateFixes, coverFilled, skipped };
     job.status = 'done';
   }).catch(err => {
     job.status = 'error';
