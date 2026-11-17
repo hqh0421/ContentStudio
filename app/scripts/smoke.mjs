@@ -32,7 +32,8 @@ check('overview 指标覆盖', typeof overview.data?.coverage === 'number', `${o
 
 const articles = await get('/api/articles?limit=500');
 check('articles 列表', articles.status === 200 && articles.data.total >= 70, `${articles.data?.total} 篇`);
-const first = articles.data.items.find(a => a.status === 'published');
+// 微信同步（0.4.6）入库的新文章正文/封面为空，冒烟断言选一篇导入期完整稿件
+const first = articles.data.items.find(a => a.status === 'published' && a.cover_path && a.reads != null);
 check('articles 有已发布稿', !!first, first && `#${first.id}`);
 
 const detail = await get('/api/articles/' + first.id);
@@ -186,11 +187,12 @@ check('对标文章列表接口', bmArticles.status === 200 && Array.isArray(bmA
 const badImport = await post('/api/benchmark/import-url', { url: 'https://example.com/not-mp' });
 check('非微信链接被拒（SSRF 防护）', badImport.status === 400,
   badImport.data?.error || '');
-/* 微信同步文章（0.4.6 / 0.4.8 异步任务）：未配置昵称 400；未知任务轮询 404。
-   （带昵称的 202 + 轮询链路依赖桥登录态，属浏览器/人工验收范围） */
+/* 微信同步文章（0.4.6 / 0.4.8 异步任务 / 0.4.13 扫码引导）：接口在线即通过——
+   昵称已配置时 202+jobId，未配置 400；带昵称的完整同步依赖桥登录态，属人工验收范围 */
 const syncArticles = await post('/api/articles/sync-from-wechat', {});
-check('微信同步文章接口（无昵称 400）', syncArticles.status === 400,
-  syncArticles.data?.error || '');
+check('微信同步文章接口（异步任务在线）', (syncArticles.status === 202 && !!syncArticles.data?.jobId)
+  || (syncArticles.status === 400 && !!syncArticles.data?.error),
+  `HTTP ${syncArticles.status} · ${String(syncArticles.data?.jobId || syncArticles.data?.error || '').slice(0, 40)}`);
 const bogusJob = await get('/api/articles/sync-from-wechat/wsync-nonexistent');
 check('同步任务轮询接口（未知任务 404）', bogusJob.status === 404,
   bogusJob.data?.error || '');

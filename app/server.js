@@ -736,28 +736,49 @@ function runWechatArticleSync(job, nickname, count) {
       : (out.error || `后台返回错误 ret=${out.ret}${out.errmsg ? ` ${out.errmsg}` : ''}`));
     const dateChanges = []; const createdItems = [];
     let matched = 0; let skipped = 0;
+    // 先按标题聚合（编辑/重复推送会产生多条清单记录），发表时刻取最早的——
+    // 发表日期语义 = 首次见刊，后续更新不改发表时间
+    const agg = new Map();
     for (const it of out.list || []) {
       const title = String(it.title || '').trim();
       if (!title) { skipped++; continue; }
-      const publishedAt = it.publish_time
-        ? epochStamp(it.publish_time) : null;
       const tnorm = normTitle(title);
-      const a = db.prepare('SELECT id, published_at FROM articles WHERE title_norm = ?').get(tnorm)
+      const ms = it.publish_time ? Number(it.publish_time) * 1000 : null;
+      const cur = agg.get(tnorm);
+      if (!cur) agg.set(tnorm, { title, digest: it.digest || '', ms: ms ?? null, items: 1 });
+      else {
+        if (ms != null && (cur.ms == null || ms < cur.ms)) cur.ms = ms;
+        cur.items++;
+      }
+    }
+    // 按见刊时刻升序处理：同稿的多条聚合记录（标题微差但前缀命中的）只认最早一条
+    const entries = [...agg.entries()].map(([tnorm, g]) => ({ tnorm, ...g }))
+      .sort((x, y) => (x.ms ?? Infinity) - (y.ms ?? Infinity));
+    const claimed = new Set();   // 本轮已归属的稿件 id，防重复清单记录二次写入
+    for (const g of entries) {
+      const publishedAt = g.ms != null ? epochStamp(g.ms / 1000) : null;
+      const a = db.prepare('SELECT id, published_at FROM articles WHERE title_norm = ?').get(g.tnorm)
         || db.prepare(`SELECT id, published_at FROM articles WHERE title_norm LIKE ? AND status != 'draft'`)
-            .get(tnorm.slice(0, 12) + '%');
+            .get(g.tnorm.slice(0, 12) + '%');
       if (a) {
+        if (claimed.has(a.id)) { skipped++; continue; }   // 同稿重复记录，跳过
+        claimed.add(a.id);
         matched++;
         if (publishedAt && String(a.published_at || '').slice(0, 10) !== publishedAt.slice(0, 10)) {
-          dateChanges.push({ id: a.id, title: title.slice(0, 24), before: a.published_at, after: publishedAt });
+          dateChanges.push({ id: a.id, title: g.title.slice(0, 24), before: a.published_at, after: publishedAt });
         }
         db.prepare(`UPDATE articles SET published_at = COALESCE(?, published_at),
             updated_at = datetime('now','localtime') WHERE id = ?`).run(publishedAt, a.id);
       } else {
+        // 新建前查重：12 字前缀已在本轮建过的视为同篇重复
+        const dupCreate = createdItems.some(c => normTitle(c.title).slice(0, 12) === g.tnorm.slice(0, 12));
+        if (dupCreate) { skipped++; continue; }
         try {
           const info = db.prepare(`INSERT INTO articles(title, title_norm, platform, status, summary, content_md, published_at, source)
             VALUES (?, ?, 'wechat', 'published', ?, '', ?, 'wechat-api')`)
-            .run(title.slice(0, 200), tnorm, String(it.digest || '').slice(0, 140), publishedAt);
-          createdItems.push({ id: Number(info.lastInsertRowid), title: title.slice(0, 26), published_at: publishedAt });
+            .run(g.title.slice(0, 200), g.tnorm, String(g.digest).slice(0, 140), publishedAt);
+          claimedTitles.add(g.tnorm);
+          createdItems.push({ id: Number(info.lastInsertRowid), title: g.title.slice(0, 26), published_at: publishedAt });
         } catch { skipped++; }   // title_norm 唯一键兜底（前缀匹配没接住的极端重名）
       }
     }
