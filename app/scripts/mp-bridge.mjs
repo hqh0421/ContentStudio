@@ -413,11 +413,26 @@ async function refresh(scope = 'all') {
     const st = await status();
     if (!st.loggedIn) return { ok: false, needLogin: true, scope, message: '公众号后台未登录，请先扫码' };
     const steps = [];
+    let session = st.session;
+    // 桥刚启动或 Chrome 刚重连时，opencli 会话可能尚未 attach，脚本会报「没有已连接的浏览器会话」。
+    // 这类错误重探一次会话再跑，避免用户点一次就失败、必须手动重试。
+    const runWithRetry = async script => {
+      try { return await runPython(script, session); }
+      catch (err) {
+        const msg = String(err.message || err);
+        if (!/浏览器会话|未连接|not connected|ECONNREFUSED/i.test(msg)) throw err;
+        await new Promise(r => setTimeout(r, 1500));
+        const again = await status();
+        if (!again.loggedIn || !again.session) throw err;
+        session = again.session;
+        return await runPython(script, session);
+      }
+    };
     progressStart(scope, plan.scripts[0]?.[0] || '准备取数');
     for (const [label, script] of plan.scripts) {
       PROGRESS.current = label;
       try {
-        const log = await runPython(script, st.session);
+        const log = await runWithRetry(script);
         const step = { label, ok: true, detail: log.split('\n').filter(Boolean).slice(-1)[0] || '' };
         steps.push(step); progressStep(label, step);
       } catch (err) {
@@ -428,7 +443,7 @@ async function refresh(scope = 'all') {
     if (plan.details) {
       PROGRESS.current = '单篇转化详情';
       let step;
-      try { step = await fetchDetails(st); }
+      try { step = await fetchDetails({ ...st, session }); }
       catch (err) { step = { label: '单篇转化详情', ok: false, error: String(err.message || err).slice(0, 300) }; }
       steps.push(step); progressStep('单篇转化详情', step);
     }
@@ -445,7 +460,7 @@ async function refresh(scope = 'all') {
     }
     progressEnd();
     return {
-      ok: true, scope, label: plan.label, session: st.session,
+      ok: true, scope, label: plan.label, session,
       source: '公众号后台会话（opencli）+ 网盘 CSV 双写',
       steps, copied, csvDir: CFG.csvDir, importDir: CFG.importDir
     };
@@ -463,7 +478,7 @@ async function benchmarkRoute(fn, body) {
 }
 
 const ROUTES = {
-  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.23' }),
+  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.24' }),
   'GET /status': () => status(),
   'GET /progress': () => PROGRESS,
   'POST /login': () => login(),

@@ -30,6 +30,8 @@ export function resolveConfig() {
     baseUrl,
     model,
     apiKey,
+    // 服务商级附加请求参数（如智谱订阅档的 reasoning_effort），配置驱动、不硬编码。
+    extraBody: preset.extra_body || {},
     keySource: dbKey ? 'settings' : envKey ? 'env' : '',
     ready: Boolean(baseUrl && model && apiKey)
   };
@@ -77,7 +79,8 @@ export async function chat({ messages, tools, temperature, maxTokens, signal }) 
     model: cfg.model,
     messages,
     temperature: temperature ?? LIMITS.temperature,
-    stream: false
+    stream: false,
+    ...cfg.extraBody
   };
   if (tools && tools.length) {
     body.tools = tools;
@@ -96,7 +99,14 @@ export async function chat({ messages, tools, temperature, maxTokens, signal }) 
       signal: controller.signal
     });
 
-    const text = await res.text();
+    // undici 在极慢/卡住响应下，abort 未必中断 body 读取；用 race 兜底确保超时真正生效，
+    // 避免任务永久挂起（实测长正文 + 高 reasoning 时遇到过）。
+    const aborted = new Promise((_, reject) => {
+      controller.signal.addEventListener('abort', () => {
+        reject(new LlmError(`模型调用超时或已取消（${LIMITS.timeout_ms / 1000}s）`, 504));
+      }, { once: true });
+    });
+    const text = await Promise.race([res.text(), aborted]);
     if (!res.ok) {
       let detail = text.slice(0, 400);
       try {

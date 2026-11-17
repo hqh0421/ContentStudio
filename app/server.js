@@ -749,6 +749,16 @@ function runWechatArticleSync(job, nickname, count) {
       : (out.error || `后台返回错误 ret=${out.ret}${out.errmsg ? ` ${out.errmsg}` : ''}`));
     const dateChanges = []; const createdItems = [];
     let matched = 0; let skipped = 0; let coverFilled = 0;
+    // 已有封面不重复下载：cover_path 指向 /media/<id>/<file>，落盘在 MEDIA_DIR 下；
+    // 文件被手工清掉（换机/清缓存）才重新回填。远程 URL 视为可用，不覆盖。
+    const coverReady = p => {
+      const v = String(p || '');
+      if (!v) return false;
+      if (/^https?:/i.test(v)) return true;
+      const rel = v.replace(/^\/media\//, '');
+      const abs = path.join(MEDIA_DIR, rel);
+      return abs.startsWith(MEDIA_DIR + path.sep) && fs.existsSync(abs);
+    };
     const saveCover = (articleId, buf) => {
       const ext = buf[0] === 0x89 ? 'png' : (buf[0] === 0xff ? 'jpg' : null);
       if (!ext) return null;
@@ -781,8 +791,8 @@ function runWechatArticleSync(job, nickname, count) {
     let statusFixes = 0;
     for (const g of entries) {
       const publishedAt = g.ms != null ? epochStamp(g.ms / 1000) : null;
-      const a = db.prepare('SELECT id, published_at, status FROM articles WHERE title_norm = ?').get(g.tnorm)
-        || db.prepare(`SELECT id, published_at, status FROM articles WHERE title_norm LIKE ? AND status != 'draft'`)
+      const a = db.prepare('SELECT id, published_at, status, cover_path FROM articles WHERE title_norm = ?').get(g.tnorm)
+        || db.prepare(`SELECT id, published_at, status, cover_path FROM articles WHERE title_norm LIKE ? AND status != 'draft'`)
             .get(g.tnorm.slice(0, 12) + '%');
       if (a) {
         if (claimed.has(a.id)) { skipped++; continue; }   // 同稿重复记录，跳过
@@ -800,7 +810,7 @@ function runWechatArticleSync(job, nickname, count) {
         db.prepare(`UPDATE articles SET published_at = COALESCE(?, published_at),
             updated_at = datetime('now','localtime') WHERE id = ?`).run(publishedAt, a.id);
         // 封面回填：微信同步入库的稿件没有本地封面，清单里带了 CDN 地址就下载落盘
-        if (!a.cover_path && g.cover) {
+        if (!coverReady(a.cover_path) && g.cover) {
           try {
             const buf = await tryDownloadCover(g.cover);
             if (buf) {

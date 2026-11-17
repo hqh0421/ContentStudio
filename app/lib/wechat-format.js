@@ -35,13 +35,17 @@ function esc(s) {
     .replace(/>/g, '&gt;');
 }
 
-/** 行内：**加粗** → <strong>；`代码` → 同色加粗；其余原样转义。 */
+/** 行内：**加粗** → 粗体；*斜体* → 斜体（账号签名块固定用）；`代码` → 粗体；其余原样转义。 */
 function inline(text) {
-  const parts = String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  // 顺序要紧：** 先于 *，否则加粗会被拆成两个斜体片段。
+  const parts = String(text).split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
   return parts.map(seg => {
     if (!seg) return '';
     if (seg.startsWith('**') && seg.endsWith('**')) {
       return `<span style="font-weight:800;color:${C.strong};"><span leaf="">${esc(seg.slice(2, -2))}</span></span>`;
+    }
+    if (seg.startsWith('*') && seg.endsWith('*') && seg.length > 2) {
+      return `<span style="font-style:italic;"><span leaf="">${esc(seg.slice(1, -1))}</span></span>`;
     }
     if (seg.startsWith('`') && seg.endsWith('`')) {
       return `<span style="font-weight:800;color:${C.strong};"><span leaf="">${esc(seg.slice(1, -1))}</span></span>`;
@@ -184,6 +188,9 @@ export function renderWechat(md, { withFooter = true, brandOverride } = {}) {
   }
 
   const b = brandOverride || brand();
+  // 正文若已带 `------` 签名块（作者手写的定稿习惯），就不再自动追加 footer，
+  // 避免出现两份签名；没有分隔线时才由渲染器补标准签名块。
+  const hasOwnFooter = /^-{3,}$/m.test(String(md || ''));
   // 兜底：任何没被转换的 ** 都不许进公众号——宁可补成加粗，也不能把星号发出去
   const body = out.join('\n\n')
     .replace(/\*\*([^*\n]+)\*\*/g, `<span style="font-weight:800;color:${C.strong};"><span leaf="">$1</span></span>`)
@@ -191,6 +198,6 @@ export function renderWechat(md, { withFooter = true, brandOverride } = {}) {
   return `<section style="max-width:677px;margin:0 auto;background:${C.bg};font-family:${FONT};color:${C.text};line-height:1.75;letter-spacing:0.5px;overflow-x:hidden;">\n`
     + `<section style="padding:0 10px;">\n\n\n`
     + body
-    + (withFooter ? `\n\n${footer(b)}\n\n` : '\n\n')
+    + (withFooter && !hasOwnFooter ? `\n\n${footer(b)}\n\n` : '\n\n')
     + `</section>\n</section>`;
 }
