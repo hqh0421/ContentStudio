@@ -19,8 +19,9 @@ app/data/backups/
 data-dev/
 app/data-dev/
 
-# 项目记忆与工具产物
-.workbuddy/
+# 项目记忆与工具产物：memory/ 纳入版本管理（多端同步），其余本地产物忽略
+.workbuddy/*
+!.workbuddy/memory/
 .screenshots/
 
 # 系统与编辑器
