@@ -7,6 +7,12 @@
       "model": "glm-4-flash",
       "key_env": "GLM_API_KEY"
     },
+    "zhipu-coding": {
+      "label": "智谱 GLM 5.3（订阅）",
+      "base_url": "https://open.bigmodel.cn/api/coding/paas/v4",
+      "model": "glm-5.3-flash",
+      "key_env": "GLM_API_KEY"
+    },
     "deepseek": {
       "label": "DeepSeek",
       "base_url": "https://api.deepseek.com/v1",
@@ -45,23 +51,50 @@
       "skill_id": "wx-topic-scout",
       "sections": [],
       "output": "topics",
-      "tools": ["list_recent_articles", "get_performance_summary", "list_topics", "search_hot_topics", "list_benchmark_articles", "save_topic"],
+      "tools": [
+        "list_recent_articles",
+        "get_performance_summary",
+        "list_topics",
+        "search_hot_topics",
+        "search_intel",
+        "list_benchmark_articles",
+        "save_topic"
+      ],
       "task": "按 wx-topic-scout 方法论，为本账号产出 3 张可拍板的选题卡。"
     },
     "draft": {
       "label": "初稿撰写",
       "skill_id": "wx-article-pipeline",
-      "sections": ["阶段 2", "阶段 2b", "阶段 3"],
+      "sections": [
+        "阶段 2",
+        "阶段 2b",
+        "阶段 3"
+      ],
       "output": "draft",
-      "tools": ["get_article", "list_recent_articles", "get_performance_summary", "save_draft"],
+      "tools": [
+        "get_article",
+        "list_recent_articles",
+        "get_performance_summary",
+        "save_draft"
+      ],
       "task": "按 wx-article-pipeline 的阶段 2、2b、3 写一篇公众号初稿，并给出标题与摘要。"
     },
     "deliver": {
       "label": "成稿交付",
       "skill_id": "wx-article-pipeline",
-      "sections": ["阶段 3"],
+      "sections": [
+        "阶段 3"
+      ],
       "output": "delivery",
-      "tools": ["get_article", "generate_cover", "list_covers", "push_wechat_draft", "list_wechat_drafts", "fetch_wechat_metrics", "get_performance_summary"],
+      "tools": [
+        "get_article",
+        "generate_cover",
+        "list_covers",
+        "push_wechat_draft",
+        "list_wechat_drafts",
+        "fetch_wechat_metrics",
+        "get_performance_summary"
+      ],
       "task": "把指定稿件做成可发布的成稿：生成封面、推送公众号草稿箱，并拉取一次运营数据。"
     }
   }

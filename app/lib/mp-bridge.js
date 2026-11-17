@@ -54,6 +54,12 @@ export function mpLogin() {
   return call('/login', { method: 'POST', body: {}, timeout: 120000 });
 }
 
+/** 取数进度（桥内存态）。桥不可用或尚未开始取数时返回 null，调用方据此忽略即可。 */
+export async function mpProgress() {
+  try { return await call('/progress', { timeout: 8000 }); }
+  catch { return null; }
+}
+
 /** 触发后台取数 + 网盘/平台双写；scope=all|pub|web，耗时 1~3 分钟。 */
 export function mpRefresh(scope = 'all') {
   return call('/refresh', { method: 'POST', body: { scope }, timeout: 600000 });

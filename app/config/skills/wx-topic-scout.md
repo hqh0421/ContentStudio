@@ -19,7 +19,19 @@ description: 公众号系列的选题调研。抓全网热点信号（60s 开源
 
 ## 第 1 步：热点信号采集
 
+### 1a′. 平台内置情报检索工具 `search_intel`（优先用）
+
+本平台已把免费情报源做成工具，**选题对话里优先调用它**，不必自己拼 curl：
+
+- 调 `search_intel({ keyword: "企业 AI 成本" })`：一次并行检索 Hacker News 全文 + 少数派 / OpenAI News / Google AI Blog / The Verge / HN RSS 五个公开源，返回真实标题 / 摘要 / 链接 / 时间。
+- 可传 `sources: ["hn"]` 或 `["rss"]` 限定类型，`limit` 控制每源条数。
+- 全部为免鉴权公开源，单源失败会如实标在结果里、不影响其它源。
+- **边界**：这些只是「选题信号」，不是可引用事实源；拿来借壳、验证"有没有人聊过"、找角度可以，写进正文的数字和结论必须另找官方文件核实。
+- 返回为空时换更宽的关键词（如只留「AI」或「agent」）再试一次。
+
 ### 1a. 中文热搜榜（开源 60s API，MIT，无需 key）
+
+> 注意：60s API 常被 Cloudflare 限流（返回 `error code: 1027` / HTTP 429）。**遇到限流直接用 1a′ 的 `search_intel`，不要反复重试浪费轮次。**
 
 数据源：开源项目 [vikiboss/60s](https://github.com/vikiboss/60s)。开源 skill **`hot-topics`（vikiboss/60s-skills）是该 API 的封装通道：优先直接调用它取六榜；不可用时用下面的 curl 兜底**：
 

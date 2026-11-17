@@ -20,6 +20,7 @@
  * 路由（均需 X-Bridge-Token）：
  *   GET  /health   存活
  *   GET  /status   登录态 / 会话 / 目录
+ *   GET  /progress 当前取数进度（内存态：正在跑哪一步、哪些已完成）
  *   POST /login    未登录时打开扫码页并返回二维码 PNG（data URL）
  *   POST /refresh  { "scope": "all" | "pub" | "web" } 跑对应取数步骤并双写
  *                  all=全部（默认）· pub=发表记录 · web=每日/来源/文章累计/明细
@@ -396,6 +397,14 @@ const SCOPES = {
 };
 
 let refreshing = null;
+/** 取数进度（内存态）：平台「一键更新」轮询它显示正在跑哪一步、哪些已完成。 */
+let PROGRESS = { running: false, scope: null, current: '', done: [], startedAt: null, finishedAt: null };
+const progressStart = (scope, current) => {
+  PROGRESS = { running: true, scope, current, done: [], startedAt: new Date().toISOString(), finishedAt: null };
+};
+const progressStep = (label, step) => { PROGRESS.current = label; PROGRESS.done = [...PROGRESS.done, step]; };
+const progressEnd = () => { PROGRESS.running = false; PROGRESS.current = ''; PROGRESS.finishedAt = new Date().toISOString(); };
+
 async function refresh(scope = 'all') {
   const plan = SCOPES[scope];
   if (!plan) throw new Error(`未知的取数范围：${scope}`);
@@ -404,29 +413,46 @@ async function refresh(scope = 'all') {
     const st = await status();
     if (!st.loggedIn) return { ok: false, needLogin: true, scope, message: '公众号后台未登录，请先扫码' };
     const steps = [];
+    progressStart(scope, plan.scripts[0]?.[0] || '准备取数');
     for (const [label, script] of plan.scripts) {
+      PROGRESS.current = label;
       try {
         const log = await runPython(script, st.session);
-        steps.push({ label, ok: true, detail: log.split('\n').filter(Boolean).slice(-1)[0] || '' });
+        const step = { label, ok: true, detail: log.split('\n').filter(Boolean).slice(-1)[0] || '' };
+        steps.push(step); progressStep(label, step);
       } catch (err) {
-        steps.push({ label, ok: false, error: String(err.message || err).slice(0, 400) });
+        const step = { label, ok: false, error: String(err.message || err).slice(0, 400) };
+        steps.push(step); progressStep(label, step);
       }
     }
     if (plan.details) {
-      try { steps.push(await fetchDetails(st)); }
-      catch (err) { steps.push({ label: '单篇转化详情', ok: false, error: String(err.message || err).slice(0, 300) }); }
+      PROGRESS.current = '单篇转化详情';
+      let step;
+      try { step = await fetchDetails(st); }
+      catch (err) { step = { label: '单篇转化详情', ok: false, error: String(err.message || err).slice(0, 300) }; }
+      steps.push(step); progressStep('单篇转化详情', step);
     }
 
     let copied = [];
-    try { copied = syncToImport(); }
-    catch (err) { steps.push({ label: '双写同步', ok: false, error: String(err.message || err).slice(0, 300) }); }
+    PROGRESS.current = '双写同步（网盘 + 平台各一份）';
+    try {
+      copied = syncToImport();
+      const step = { label: PROGRESS.current, ok: true, detail: `${copied.length} 类导出已复制` };
+      steps.push(step); progressStep(PROGRESS.current, step);
+    } catch (err) {
+      const step = { label: PROGRESS.current, ok: false, error: String(err.message || err).slice(0, 300) };
+      steps.push(step); progressStep(PROGRESS.current, step);
+    }
+    progressEnd();
     return {
       ok: true, scope, label: plan.label, session: st.session,
       source: '公众号后台会话（opencli）+ 网盘 CSV 双写',
       steps, copied, csvDir: CFG.csvDir, importDir: CFG.importDir
     };
   })();
-  try { return await refreshing; } finally { refreshing = null; }
+  try { return await refreshing; }
+  catch (err) { progressEnd(); throw err; }
+  finally { refreshing = null; }
 }
 
 async function benchmarkRoute(fn, body) {
@@ -437,8 +463,9 @@ async function benchmarkRoute(fn, body) {
 }
 
 const ROUTES = {
-  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.11' }),
+  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.23' }),
   'GET /status': () => status(),
+  'GET /progress': () => PROGRESS,
   'POST /login': () => login(),
   'POST /refresh': body => {
     const scope = String(body?.scope || 'all');
@@ -489,5 +516,5 @@ server.listen(CFG.port, '0.0.0.0', () => {
   console.log(`  网盘 CSV  ${CFG.csvDir}`);
   console.log(`  平台卷    ${CFG.importDir}`);
   console.log(`  取数脚本  ${CFG.skillDir}`);
-  console.log('  路由      GET /status · POST /login · POST /refresh');
+  console.log('  路由      GET /status · GET /progress · POST /login · POST /refresh');
 });

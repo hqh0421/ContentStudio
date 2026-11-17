@@ -17,9 +17,10 @@ import {
 import {
   IMPORT_DIR, discoverSources, importMetrics
 } from './lib/metrics-csv.js';
-import { mpStatus, mpLogin, mpRefresh, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
+import { mpStatus, mpLogin, mpRefresh, mpProgress, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
 import { listSkills } from './lib/skills.js';
+import { searchIntel, intelSourceList } from './lib/intel.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 
@@ -294,6 +295,7 @@ app.get('/api/metrics', (req, res) => {
   };
   res.json({
     articles, byType, byWeek, sources, followers, trend, csv, extra,
+    lastFullSync: getSetting('sync.full_last_at') || '',
     coverage: articles.length ? +(measured / articles.length * 100).toFixed(1) : 0
   });
 });
@@ -471,6 +473,16 @@ const SETTING_KEYS = new Set([
 ]);
 
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
+
+/* ---------- 免费情报源检索（选题对话数据源） ---------- */
+app.get('/api/intel/sources', (req, res) => res.json({ sources: intelSourceList() }));
+app.get('/api/intel/search', wrap(async (req, res) => {
+  const keyword = String(req.query.keyword || '').slice(0, 120);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 8, 1), 20);
+  const rawSources = String(req.query.sources || '').split(',').map(s => s.trim()).filter(Boolean);
+  const sources = ['hn', 'rss'].includes(rawSources[0]) ? rawSources : undefined;
+  res.json(await searchIntel({ keyword, sources, limit }));
+}));
 
 function connections() {
   return {
@@ -859,6 +871,125 @@ function runWechatArticleSync(job, nickname, count) {
   });
 }
 
+/** 文章清单同步的一行摘要：一键更新、每日自动同步与运营页单项同步共用同一口径。 */
+function articleSyncSummary(r) {
+  if (!r) return '未返回结果';
+  return `拉到 ${r.fetched} 篇 · 匹配站内 ${r.matched} 篇 · 新入库 ${r.created.length} 篇`
+    + (r.dateChanges.length ? ` · 校正日期 ${r.dateChanges.length} 篇` : '')
+    + (r.statusFixes ? ` · 状态纠正 ${r.statusFixes} 篇` : '')
+    + (r.coverFilled ? ` · 补封面 ${r.coverFilled} 篇` : '');
+}
+
+/* ---------------- 一键更新：后台取数 → 入库 → 文章清单 ----------------
+   运营页只留一个按钮，每天 09:30 的自动同步也跑这同一条编排（唯一真源）。
+   桥按脚本顺序执行，1~3 分钟；期间轮询桥的 /progress 让用户看到跑到哪一步。 */
+const fullSyncJobs = new Map();
+let fullSyncRunningId = null;
+const stepText = s => s.ok ? (s.detail || '完成') : (s.detail || s.error || '未完成');
+
+/** 一键更新的固定步骤：顺序与桥 SCOPES.all 的脚本顺序一致，前 5 步由桥回报、后 2 步平台侧补。
+ *  先摆出来是为了让进度条从一开始就有完整清单，而不是空等一行字。 */
+const SYNC_STEP = '双写同步（网盘 + 平台各一份）';
+const FULL_SYNC_PLAN = [
+  '每日数据 / 趋势 / 来源', '发表记录', '文章评论', '单篇转化详情',
+  SYNC_STEP, '写入平台数据库', '文章清单 / 日期校正'
+];
+/** 旧桥（0.4.23 前）把双写步骤叫「双写同步」，且成功时不回报；统一成一步，避免出现「排队中」假象。 */
+const normLabel = l => String(l).startsWith('双写同步') ? SYNC_STEP : String(l);
+
+async function runFullSync(job, { nickname = '', count = 100 } = {}) {
+  const own = [];       // 平台侧步骤（入库 / 文章清单）
+  let bridge = [];      // 桥侧步骤（取数 / 双写）
+  const publish = () => {
+    const byLabel = new Map([...bridge, ...own].map(s => [s.label, s]));
+    job.steps = FULL_SYNC_PLAN.map(label => byLabel.get(label) || { label, ok: null, detail: '' });
+    // 口径若在桥侧新增了步骤，追加在末尾，不吞掉
+    for (const s of [...bridge, ...own]) if (!FULL_SYNC_PLAN.includes(s.label)) job.steps.push(s);
+    job.failed = job.steps.filter(s => s.ok === false).length;
+  };
+  publish();
+  try {
+    job.phase = '正在从公众号后台取数';
+    const ticker = setInterval(async () => {
+      const p = await mpProgress();
+      if (!p || (!p.running && !(p.done || []).length)) return;
+      bridge = (p.done || []).map(d => ({ label: normLabel(d.label), ok: d.ok, detail: stepText(d) }));
+      job.current = p.current || '';
+      publish();
+    }, 4000);
+    let out;
+    try { out = await mpRefresh('all'); }
+    finally { clearInterval(ticker); }
+    if (!out.ok) throw new Error(out.needLogin ? '公众号后台未登录，请扫码后重试'
+      : (out.message || out.error || '后台取数失败'));
+    bridge = (out.steps || []).map(s => ({ label: normLabel(s.label), ok: s.ok, detail: stepText(s) }));
+    // refresh 整体成功 = 桥已复制完九类；旧桥不在 steps 里回报这一步，这里补上（失败项上面已自带）
+    if (!bridge.some(s => s.label === SYNC_STEP)) {
+      bridge.push({ label: SYNC_STEP, ok: true, detail: `${(out.copied || []).length} 类导出已复制` });
+    }
+    job.current = '';
+    publish();
+
+    job.phase = '正在写入平台数据库';
+    try {
+      const imported = importMetrics({});
+      job.imported = imported;
+      own.push({ label: '写入平台数据库', ok: true, detail: `${imported.files?.length ?? 0} 类导出已入库` });
+    } catch (err) {
+      own.push({ label: '写入平台数据库', ok: false, detail: String(err.message || err).slice(0, 200) });
+    }
+    publish();
+
+    job.phase = '正在拉本账号文章清单';
+    if (nickname) {
+      const sub = { id: `${job.id}-articles`, status: 'running', startedAt: nowStamp(), finishedAt: null, result: null, error: null };
+      await runWechatArticleSync(sub, nickname, count);
+      job.articles = sub.result;
+      own.push(sub.status === 'done'
+        ? { label: '文章清单 / 日期校正', ok: true, detail: articleSyncSummary(sub.result) }
+        : { label: '文章清单 / 日期校正', ok: false, detail: sub.error || '同步失败' });
+    } else {
+      own.push({ label: '文章清单 / 日期校正', ok: true, detail: '未设置账号昵称，已跳过（设置里补昵称后自动包含）' });
+    }
+    publish();
+
+    job.phase = '';
+    job.status = 'done';
+    setSetting('sync.full_last_at', nowStamp());
+  } catch (err) {
+    job.status = 'error';
+    job.error = String(err.message || err).slice(0, 240);
+  } finally {
+    job.finishedAt = nowStamp();
+    job.current = '';
+    publish();
+    if (fullSyncRunningId === job.id) fullSyncRunningId = null;
+    const ids = [...fullSyncJobs.keys()];
+    while (ids.length > 20) fullSyncJobs.delete(ids.shift());
+  }
+}
+
+/** 一键更新：一个按钮跑完整条链。长任务，POST 拿 jobId 后轮询进度。 */
+app.post('/api/metrics/full-sync', (req, res) => {
+  if (fullSyncRunningId) return res.status(409).json({ error: '正在更新，请稍候', jobId: fullSyncRunningId });
+  const nickname = String((req.body || {}).nickname || getSetting('wechat.nickname', '') || '').trim();
+  const job = {
+    id: 'full-' + Date.now().toString(36), status: 'running', phase: '准备中', current: '',
+    steps: [], failed: 0, startedAt: nowStamp(), finishedAt: null,
+    imported: null, articles: null, error: null
+  };
+  fullSyncJobs.set(job.id, job);
+  fullSyncRunningId = job.id;
+  runFullSync(job, { nickname, count: 100 });
+  res.status(202).json({ ok: true, jobId: job.id });
+});
+
+app.get('/api/metrics/full-sync/:jobId', (req, res) => {
+  const job = fullSyncJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: '更新任务不存在或已过期' });
+  res.json({ ok: true, ...job });
+});
+
 /** 每日自动同步（0.4.18）：每天 sync.auto_time（默认 09:30）自动跑整条链——
     取数(scope=all)→双写→入库→文章清单同步→发布记录日期校正。
     登录态失效当日静默跳过（次日重试；手动点任意拉取按钮会引导扫码）；
@@ -870,25 +1001,16 @@ async function autoDailySync() {
   const today = nowStamp().slice(0, 10);
   try {
     setSetting('sync.auto_last_date', today);   // 先占位，防同日重入
-    const out = await mpRefresh('all');
-    if (!out.ok) throw new Error(out.needLogin ? '后台未登录，当日跳过（手动点按钮会引导扫码）'
-      : (out.error || out.message || '取数失败'));
-    let importNote = '无新增导出';
-    try {
-      const imported = importMetrics({});
-      importNote = `导入 ${imported.files?.length ?? 0} 类导出`;
-    } catch (e) { importNote = 'CSV 导入失败：' + String(e.message || e).slice(0, 80); }
-    let syncNote = '未配置昵称，跳过文章清单同步';
-    const nickname = getSetting('wechat.nickname', '');
-    if (nickname) {
-      const job = { id: 'auto-' + Date.now().toString(36), status: 'running',
-        startedAt: nowStamp(), finishedAt: null, result: null, error: null };
-      wechatSyncJobs.set(job.id, job);
-      await runWechatArticleSync(job, nickname, 100);
-      if (job.status === 'done') syncNote = `文章清单拉 ${job.result.fetched} 篇 · 新入库 ${job.result.created.length}`;
-      else syncNote = '文章清单同步失败：' + (job.error || '未知');
-    }
-    setSetting('sync.auto_last_result', `${nowStamp()} 成功 · ${importNote} · ${syncNote}`);
+    const job = {
+      id: 'auto-' + Date.now().toString(36), status: 'running', phase: '', current: '',
+      steps: [], failed: 0, startedAt: nowStamp(), finishedAt: null,
+      imported: null, articles: null, error: null
+    };
+    await runFullSync(job, { nickname: getSetting('wechat.nickname', ''), count: 100 });
+    if (job.status !== 'done') throw new Error(job.error || '取数失败');
+    const failed = job.steps.filter(s => s.ok === false).map(s => s.label);
+    setSetting('sync.auto_last_result', `${nowStamp()} 成功 · ${job.steps.length} 步`
+      + (failed.length ? ` · 未完成：${failed.join('、')}` : ''));
   } catch (err) {
     setSetting('sync.auto_last_result', `${nowStamp()} 未完成：${String(err.message || err).slice(0, 120)}`);
   } finally {

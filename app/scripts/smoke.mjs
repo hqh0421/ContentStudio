@@ -1,4 +1,5 @@
 import { checkRendered } from '../lib/render-check.js';
+import { parseFeed, intelSourceList } from '../lib/intel.js';
 
 const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:8787';
 
@@ -199,6 +200,18 @@ check('微信同步文章接口（异步任务在线）', (syncArticles.status =
 const bogusJob = await get('/api/articles/sync-from-wechat/wsync-nonexistent');
 check('同步任务轮询接口（未知任务 404）', bogusJob.status === 404,
   bogusJob.data?.error || '');
+
+/* 免费情报源（选题对话数据源，0.4.x）：接口与解析本地断言，联网抓取单独人工验收 */
+const intelSources = await get('/api/intel/sources');
+check('情报源清单接口', intelSources.status === 200
+  && Array.isArray(intelSources.data.sources) && intelSources.data.sources.length >= 5
+  && intelSources.data.sources.some(s => s.id === 'hn'),
+  `${intelSources.data?.sources?.length ?? 0} 个源`);
+const parsedFeed = parseFeed('<rss><channel><item><title><![CDATA[智能体落地]]></title><link>https://x.com/a</link><description><![CDATA[<p>摘要 &amp; 更多</p>]]></description></item></channel></rss>');
+check('RSS/Atom 解析器', parsedFeed.length === 1
+  && parsedFeed[0].title === '智能体落地'
+  && parsedFeed[0].summary.includes('摘要'),
+  `解析 ${parsedFeed.length} 条 · 清单 ${intelSourceList().length} 源`);
 
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

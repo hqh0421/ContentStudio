@@ -7,6 +7,7 @@ const TOOL_LABELS = {
   get_performance_summary: '算账号表现',
   list_topics: '查选题库',
   search_hot_topics: '抓热搜',
+  search_intel: '检索行业情报源',
   save_topic: '写选题卡',
   save_draft: '存草稿',
   get_article: '读稿件',

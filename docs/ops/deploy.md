@@ -310,9 +310,12 @@ opencli doctor                    # Daemon / Extension / profile 全绿
 # 2) 桥状态（守护挂了时手动拉起：双击 scripts/start-mp-bridge.cmd）
 curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/health
 
-# 3) 平台：运营页「从后台刷新数据」「拉取发表记录」「拉取最近 7 天」「补历史缺口」
-#    四个按钮都走这条链路：未登录 → 自动弹二维码 → 扫码 → 按范围取数 → 双写 → 入库
-#    web 脚本窗口约 30 天，窗口外的历史缺口用「导入最新导出数据」补 CSV
+# 3) 平台：运营页「一键更新数据」（0.4.23 起主路径）
+#    未登录 → 自动弹二维码 → 扫码 → 后台取数九类 + 单篇详情 + 评论 → 双写 → 入库
+#    → 文章清单与日期校正，7 步清单实时点亮，失败项如实标红
+#    低频补漏在「数据工具」下拉里：导入本地导出 / 上传 CSV / 只刷发表记录 /
+#    只刷每日数据 / 补历史缺口 / 同步文章清单 / 复核草稿箱排版
+#    web 脚本窗口约 30 天，窗口外的历史缺口用「导入本地导出数据」补 CSV
 ```
 
 接口（均需 `X-Bridge-Token`，默认 `contentstudio-bridge-local`）：
@@ -321,10 +324,13 @@ curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/heal
 |:--|:--|
 | `GET /api/metrics/mp-status` | 桥可用性与后台登录态；桥没启动时返回 `available:false`，不算故障 |
 | `POST /api/metrics/mp-login` | 未登录时打开扫码页，返回二维码 PNG（data URL） |
-| `POST /api/metrics/mp-refresh` | `{scope:'all'|'pub'|'web'}` 按范围取数 + 双写 + 写库，返回逐步报告；默认 `all` |
+| `POST /api/metrics/full-sync` | **一键更新**：202 返回 `jobId`，后台串「取数(all) → 入库 → 文章清单」 |
+| `GET /api/metrics/full-sync/:jobId` | 轮询一键更新进度：`phase` / `current` / 7 步 `steps`（`ok:null` 未开始）/ `failed` |
+| `POST /api/metrics/mp-refresh` | 单项补拉：`{scope:'all'|'pub'|'web'}` 按范围取数 + 双写 + 写库，返回逐步报告 |
 | `POST /api/wechat/audit-drafts` | 复核线上草稿箱排版（只读）：逐条检查残留 `##` / `**` / 孤立 `*`，返回每条问题计数与摘录；底层 `lib/render-check.js` 与推送闸门共用 |
 
-桥的直接路由是 `GET /health`、`GET /status`、`POST /login`、`POST /refresh`（同样接受 `scope`）。运营页四个拉取按钮共用这条链路，只是 scope 不同；官方 API 的 48001 不再影响页面取数。
+桥的直接路由是 `GET /health`、`GET /status`、`GET /progress`、`POST /login`、`POST /refresh`（同样接受 `scope`）。
+`/progress` 是内存态取数进度（`running` / `current` / `done[]`），一键更新每 4 秒轮询它把「正在跑哪一步」显示出来；旧版桥没有该路由时，进度会退化为「取数结束后一次性点亮」。官方 API 的 48001 不再影响页面取数。
 
 ### 13.4 换电脑 / 改路径
 
@@ -340,7 +346,7 @@ curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/heal
 | `MP_BRIDGE_PORT` / `MP_BRIDGE_TOKEN` | `19826` / `contentstudio-bridge-local` | 宿主机桥；平台侧 `MP_BRIDGE_URL` / `MP_BRIDGE_TOKEN` 必须一致 |
 | `MP_QR_DIR` | 系统临时目录 | 二维码截图缓存 |
 
-另一台电脑的最小步骤：① 同步网盘（含 `skills/wx-data-daily` 与 `数据/每日数据`）→ ② 装 opencli 并连 Chrome 扩展 → ③ 设 `WECHAT_CSV_DIR`（盘符不同时）→ ④ 启动桥 → ⑤ `docker compose -f docker/docker-compose.yml up -d` → ⑥ 运营页点「从后台刷新数据」，首次扫码。结构化数据始终在 SQLite 数据卷里，网盘 CSV 是可读可搬的镜像副本。
+另一台电脑的最小步骤：① 同步网盘（含 `skills/wx-data-daily` 与 `数据/每日数据`）→ ② 装 opencli 并连 Chrome 扩展 → ③ 设 `WECHAT_CSV_DIR`（盘符不同时）→ ④ 启动桥 → ⑤ `docker compose -f docker/docker-compose.yml up -d` → ⑥ 运营页点「一键更新数据」，首次扫码。结构化数据始终在 SQLite 数据卷里，网盘 CSV 是可读可搬的镜像副本。
 
 ### 13.5 边界
 

@@ -159,6 +159,17 @@ body { overflow-x: hidden; }
 .flow-state { margin-left: auto; font-size: 11px; color: var(--text-3); }
 .sync-bar { padding: 10px 12px; background: var(--surface-3); border: 1px solid var(--line-soft); border-radius: 12px; }
 .sync-bar b { font-size: 12.5px; }
+/* 数据工具下拉：运营页主路径只留「一键更新数据」，补漏操作收进这里（0.4.22） */
+.tools-wrap { position: relative; display: inline-flex; gap: 8px; align-items: center; }
+.tools-pop { position: absolute; right: 0; top: calc(100% + 7px); width: 276px; background: #fff;
+  border: 1px solid var(--line); border-radius: 13px; padding: 6px; z-index: 45;
+  box-shadow: 0 22px 48px -24px rgba(36, 30, 25, .5); }
+.tools-pop[hidden] { display: none; }
+.tools-item { display: block; width: 100%; text-align: left; background: none; border: 0; cursor: pointer;
+  padding: 8px 10px; border-radius: 9px; font: inherit; }
+.tools-item:hover { background: var(--surface-3); }
+.tools-item b { display: block; font-size: 12.5px; font-weight: 650; color: var(--text-1); }
+.tools-item span { display: block; font-size: 10.5px; color: var(--text-3); margin-top: 2px; line-height: 1.45; }
 .settings-group { border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px 14px 2px; margin-bottom: 12px; background: var(--surface-3); }
 .settings-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .settings-h b { font-size: 12.5px; }

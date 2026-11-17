@@ -13,9 +13,51 @@ function topicLabel(s) {
   return s === 'adopted' ? '已采纳' : s === 'rejected' ? '已弃用' : '待拍板';
 }
 function sourceTone(s) {
-  if (s === '已导入') return 'b-green';
-  if (s.startsWith('需')) return 'b-amber';
+  if (s === '已导入' || s === '已接入') return 'b-green';
+  if (s.startsWith('需') || s === '限流') return 'b-amber';
   return 'b-neutral';
+}
+
+/** 打开免费情报源检索弹层：输入关键词，实时拉 HN + RSS 的真实信号。 */
+async function openIntelSearch() {
+  const modal = openModal({
+    title: '检索情报源',
+    sub: 'Hacker News + 少数派 / OpenAI / Google AI / The Verge RSS · 免费公开源 · 只作选题信号',
+    body: `
+      <div style="display:flex;gap:8px;margin-bottom:14px">
+        <input id="intel-kw" class="input" placeholder="关键词，如「AI agent 成本」；留空取最新" style="flex:1" autocomplete="off" />
+        <button class="btn" id="intel-go">检索</button>
+      </div>
+      <div id="intel-out"><div class="muted">输入关键词后点检索，或留空看各源最新动态。</div></div>`,
+    okText: '关闭', cancelText: '', width: 720
+  });
+  const out = modal.wrap.querySelector('#intel-out');
+  const run = async () => {
+    const kw = modal.wrap.querySelector('#intel-kw').value.trim();
+    out.innerHTML = '<div class="muted">检索中…</div>';
+    try {
+      const q = new URLSearchParams();
+      if (kw) q.set('keyword', kw);
+      q.set('limit', '6');
+      const r = await api.get('/intel/search?' + q.toString());
+      const blocks = (r.sources || []).map(s => {
+        if (!s.ok) return `<div class="notice" style="margin:8px 0">${esc(s.name)}：暂不可用（${esc(s.error || '无结果')}）</div>`;
+        if (!s.items.length) return `<div class="muted" style="margin:8px 0">${esc(s.name)}：无匹配</div>`;
+        return `<div style="margin:12px 0 4px"><b style="font-size:12px">${esc(s.name)}</b> <span class="muted">· ${s.count} 条</span></div>
+          ${s.items.map(i => `<div style="padding:6px 0;border-bottom:1px solid var(--line)">
+            <a href="${esc(i.url)}" target="_blank" rel="noopener" style="font-size:12.5px">${esc(i.title)}</a>
+            ${i.publishedAt ? `<div class="muted" style="font-size:11px">${esc(i.publishedAt).slice(0, 22)}${i.score != null ? ' · ' + i.score + ' 分' : ''}</div>` : ''}
+            ${i.summary ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(i.summary).slice(0, 120)}</div>` : ''}
+          </div>`).join('')}`;
+      }).join('');
+      out.innerHTML = `<div class="muted" style="margin-bottom:6px">${r.ok_count}/${r.source_count} 个源可用 · 共 ${r.total} 条 · ${esc(r.fetched_at)} · <b style="color:var(--rose)">只作选题信号，写进正文须另核事实</b></div>${blocks || '<div class="muted">没有结果</div>'}`;
+    } catch (e) {
+      out.innerHTML = `<div class="notice">检索失败：${esc(e.message)}</div>`;
+    }
+  };
+  modal.wrap.querySelector('#intel-go').addEventListener('click', run);
+  modal.wrap.querySelector('#intel-kw').addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+  setTimeout(() => modal.wrap.querySelector('#intel-kw')?.focus(), 50);
 }
 
 async function startDraft(topic) {
@@ -98,7 +140,14 @@ export async function render(root, params, ctx) {
         <button class="chip ${state.sourceCat === 'all' ? 'active' : ''}" data-cat="all">全部<span class="n">${cfg.sources.length}</span></button>
         ${Object.keys(counts).map(c => `<button class="chip ${state.sourceCat === c ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}<span class="n">${counts[c]}</span></button>`).join('')}
       </div>
-      ${card('数据源', `${list.length} 个 · 已导入 ${imported} 个`, `
+      <div class="card" style="padding:16px 20px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+        <div>
+          <div style="font-weight:700;font-size:14px;margin-bottom:3px">检索情报源 · 选题找壳</div>
+          <div class="muted" style="font-size:12px">Hacker News + 4 个行业 RSS，免鉴权实时检索；对话里让 AI 用同一批源边聊边找角度</div>
+        </div>
+        <button class="btn btn-sm" id="intel-search">检索情报源</button>
+      </div>
+      ${card('数据源', `${list.length} 个 · 已接入/导入 ${cfg.sources.filter(s => s.status === '已接入' || s.status === '已导入').length} 个`, `
         <div class="scroll-x"><table>
           <thead><tr><th>来源</th><th>类别</th><th>接入方式</th><th>更新</th><th>状态</th><th>说明</th></tr></thead>
           <tbody>${list.map(s => `<tr>
@@ -137,6 +186,7 @@ export async function render(root, params, ctx) {
   root.querySelectorAll('[data-section]').forEach(el => el.addEventListener('click', () => { state.section = el.dataset.section; state.page = 1; render(root, params, ctx); }));
   bindPager(root, 'topics-pool', p => { state.page = p; render(root, params, ctx); });
   root.querySelectorAll('[data-cat]').forEach(el => el.addEventListener('click', () => { state.sourceCat = el.dataset.cat; render(root, params, ctx); }));
+  root.querySelector('#intel-search')?.addEventListener('click', openIntelSearch);
   root.querySelectorAll('[data-adopt]').forEach(el => el.addEventListener('click', async () => {
     await api.patch('/topics/' + el.dataset.adopt, { status: 'adopted' });
     toast('已拍板'); render(root, params, ctx);

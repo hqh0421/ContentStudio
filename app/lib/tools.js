@@ -5,6 +5,7 @@ import { db } from './db.js';
 import { LIMITS } from './llm.js';
 import { generateCover, coverHistory } from './image.js';
 import { pushDraft, draftHistory, listRemoteDrafts, syncAll } from './wechat.js';
+import { searchIntel as searchIntelSrc } from './intel.js';
 
 const SECTIONS = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sections.json'), 'utf8'));
 const SECTION_CODES = SECTIONS.sections.map(s => s.code);
@@ -180,7 +181,7 @@ function listBenchmarkArticles({ limit = 15, account } = {}) {
   };
 }
 
-async function searchHotTopics({ platforms } = {}) {
+async function searchHotTopics({ platforms, keyword } = {}) {
   const all = ['weibo', 'zhihu', 'baidu/hot', 'douyin', 'toutiao', 'bili'];
   const want = Array.isArray(platforms) && platforms.length
     ? all.filter(p => platforms.some(w => p.startsWith(String(w))))
@@ -189,7 +190,7 @@ async function searchHotTopics({ platforms } = {}) {
   const results = await Promise.all(want.map(async p => {
     try {
       const res = await fetch(`${HOT_BASE}/${p}`, { signal: AbortSignal.timeout(12000) });
-      if (!res.ok) return { platform: p, error: `HTTP ${res.status}` };
+      if (!res.ok) return { platform: p, error: `HTTP ${res.status}（该免费榜已被限流，改用 search_intel 行业源）` };
       const json = await res.json();
       const items = (json.data || []).slice(0, 10).map(x => ({
         title: x.title || x.name || '',
@@ -202,6 +203,11 @@ async function searchHotTopics({ platforms } = {}) {
   }));
 
   return { fetched_at: nowStamp(), results };
+}
+
+/** 检索免费行业情报源（HN + RSS）。选题对话的主力检索工具。 */
+async function searchIntel({ keyword = '', sources, limit = 8 } = {}) {
+  return searchIntelSrc({ keyword, sources, limit });
 }
 
 /* ---------- 工具声明（OpenAI function schema） ---------- */
@@ -239,6 +245,18 @@ const DEFINITIONS = [
           items: { type: 'string', enum: ['weibo', 'zhihu', 'baidu', 'douyin', 'toutiao', 'bili'] },
           description: '限定平台，不传则全部'
         }
+      }
+    }
+  },
+  {
+    name: 'search_intel',
+    description: '检索免费行业情报源（Hacker News 全文 + 少数派/OpenAI/Google AI/The Verge RSS），按关键词拿真实标题与摘要。选题找壳、验证热点、查有没有人聊过某话题时用。只作选题信号，成稿引用须另核事实。',
+    parameters: {
+      type: 'object',
+      properties: {
+        keyword: { type: 'string', description: '检索词，如「AI agent 成本」；留空取各源最新' },
+        sources: { type: 'array', items: { type: 'string', enum: ['hn', 'rss'] }, description: '限定源类型，不传则全部' },
+        limit: { type: 'integer', description: '每源条数，默认 8' }
       }
     }
   },
@@ -364,6 +382,7 @@ const HANDLERS = {
   get_performance_summary: getPerformanceSummary,
   list_topics: listTopics,
   search_hot_topics: searchHotTopics,
+  search_intel: searchIntel,
   list_benchmark_articles: listBenchmarkArticles,
   save_topic: saveTopic,
   save_draft: saveDraft,

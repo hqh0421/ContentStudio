@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>选题共创对话 · 交互原型</title>
+<style>
+/* ===== 从 app/public/styles.css → body.theme-studio 原样提取的设计 token（迭代模式，非默认配色兜底）===== */
+:root{
+  --bg:#FBF7F2; --surface:#FFFFFF; --surface-2:#F6EEE4; --surface-3:#FEFBF7;
+  --border:#EADCCB; --border-strong:#DDCAB4; --line:#F0E4D5; --line-soft:#F7EFE5;
+  --text:#241E19; --text-2:#6E6155; --text-3:#A3937F;
+  --primary:#E0522D; --primary-dark:#B23A18; --primary-weak:#FDEADF;
+  --amber:#B26A00; --amber-weak:#FDF1DC; --rose:#C22B4A; --rose-weak:#FDE9EE;
+  --green:#17795E; --green-weak:#E5F4ED;
+  --radius:18px; --radius-sm:10px; --radius-xs:6px;
+  --shadow:0 1px 2px rgba(36,30,25,.04),0 20px 44px -34px rgba(36,30,25,.34);
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased;
+  background-image:radial-gradient(920px 430px at 84% -10%,#FDE6D3 0%,rgba(253,230,211,0) 62%),radial-gradient(760px 400px at 2% 0%,#F1E4F8 0%,rgba(241,228,248,0) 64%),radial-gradient(720px 520px at 52% 112%,#E4F0FA 0%,rgba(228,240,250,0) 62%);background-attachment:fixed}
+button,input,textarea{font-family:inherit}
+button{cursor:pointer}
+.muted{color:var(--text-3)}
+[hidden]{display:none!important}
+
+/* 骨架 */
+.layout{display:flex;min-height:100vh}
+.sidebar{width:212px;flex:0 0 212px;background:rgba(255,255,255,.74);backdrop-filter:blur(14px);border-right:1px solid var(--line);padding:24px 12px;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:10px;padding:0 10px 20px;margin-bottom:6px;border-bottom:1px solid var(--line)}
+.brand-mark{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#E0522D,#F2A03D);color:#fff;display:grid;place-items:center;font-weight:700;font-size:12px;box-shadow:0 6px 16px -8px rgba(224,82,45,.9)}
+.brand-name{font-weight:750;font-size:15px;letter-spacing:-.02em}
+.brand-sub{font-size:10px;color:var(--text-3);letter-spacing:.03em}
+.nav-group{font-size:10.5px;color:var(--text-3);padding:18px 10px 7px;font-weight:600;letter-spacing:.05em}
+.nav-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;color:var(--text-2);padding:9px 11px;border-radius:9px;font-size:12.9px;margin-bottom:2px}
+.nav-item.active{background:linear-gradient(100deg,#FDEADF,#FFF6EE);color:var(--primary-dark);font-weight:650;box-shadow:inset 0 0 0 1px #F7D6C4}
+.nav-item .ico{width:16px;text-align:center;opacity:.8}
+.main{flex:1;min-width:0}
+.topbar{background:rgba(251,247,242,.84);backdrop-filter:blur(14px);border-bottom:1px solid #F0E2D2;padding:20px 32px 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;position:sticky;top:0;z-index:20}
+.topbar h1{font-size:23px;font-weight:750;letter-spacing:-.035em;margin:0}
+.topbar .sub{font-size:11.5px;color:var(--text-3);margin-top:3px}
+.context-pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border:1px solid #F0D9C6;background:rgba(255,255,255,.8);border-radius:999px;font-size:11.5px;color:var(--text-2)}
+.context-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 3px rgba(224,82,45,.14)}
+.content{padding:24px 36px 80px;max-width:1300px}
+
+/* 卡片 / 按钮 */
+.card{background:var(--surface);border:1px solid #F0E2D2;border-radius:18px;box-shadow:var(--shadow);padding:22px;margin-bottom:18px}
+.card-t{font-size:15px;font-weight:700;letter-spacing:-.015em}
+.card-sub{font-size:11.5px;color:var(--text-3);margin-top:3px}
+.btn{border:1px solid #E3D2BE;background:var(--surface);color:var(--text);padding:8px 14px;border-radius:9px;font-size:12.5px;font-weight:600;transition:.14s}
+.btn:hover{background:#FFF8F1;border-color:#EDBEA6}
+.btn-primary{background:linear-gradient(135deg,#E0522D,#EE7A3C);border-color:var(--primary);color:#fff;box-shadow:0 8px 18px -12px rgba(224,82,45,.9)}
+.btn-primary:hover{background:linear-gradient(135deg,#C9451F,#E0522D);border-color:#C9451F;color:#fff}
+.btn-sm{padding:5px 10px;font-size:11.5px;border-radius:8px}
+.badge{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px}
+.b-amber{background:var(--amber-weak);color:var(--amber)}
+.b-green{background:var(--green-weak);color:var(--green)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.tab{border:0;background:none;color:var(--text-3);padding:9px 14px;border-radius:9px 9px 0 0;font-size:12.5px}
+.tab.active{color:var(--primary-dark);border-bottom:2px solid var(--primary);font-weight:650}
+
+/* 选题页基线条目 */
+.topic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.topic-card{border:1px solid #F0E2D2;border-radius:14px;padding:15px 16px;background:linear-gradient(180deg,#FFFDFA,#fff);transition:.18s}
+.topic-card:hover{transform:translateY(-2px);border-color:#EDC3A9;box-shadow:0 18px 34px -26px rgba(36,30,25,.5)}
+.topic-head{display:flex;align-items:center;gap:9px;margin-bottom:7px}
+.topic-letter{width:22px;height:22px;flex:0 0 22px;border-radius:7px;background:var(--primary-weak);color:var(--primary-dark);font-weight:700;font-size:11px;display:grid;place-items:center}
+.topic-title{font-weight:600;font-size:12.8px}
+.topic-meta{font-size:11.5px;color:var(--text-2);line-height:1.5}
+.topic-foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px}
+.hero-entry{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  border:1px solid #F3D8C4;border-radius:18px;padding:18px 22px;margin-bottom:18px;
+  background:linear-gradient(112deg,#FFF3E7 0%,#FFE9DE 48%,#F4ECFB 100%);box-shadow:0 24px 56px -40px rgba(224,82,45,.55)}
+.hero-entry .ttl{font-size:16px;font-weight:750;letter-spacing:-.02em}
+.hero-entry .desc{font-size:11.5px;color:#8C7261;margin-top:3px}
+
+/* ===== 抽屉 ===== */
+.backdrop{position:fixed;inset:0;background:rgba(36,30,25,.34);backdrop-filter:blur(2px);z-index:80;opacity:0;pointer-events:none;transition:opacity .28s}
+.backdrop.open{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;height:100%;width:min(560px,100vw);background:var(--bg);z-index:81;
+  box-shadow:-24px 0 60px -30px rgba(36,30,25,.5);display:flex;flex-direction:column;
+  transform:translateX(102%);transition:transform .34s cubic-bezier(.22,.7,.3,1)}
+.drawer.open{transform:translateX(0)}
+.dw-head{padding:18px 20px 14px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.72);backdrop-filter:blur(12px);display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.dw-title{font-size:15px;font-weight:750;letter-spacing:-.015em;display:flex;align-items:center;gap:8px}
+.dw-title .spark{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,#E0522D,#F2A03D);color:#fff;display:grid;place-items:center;font-size:12px}
+.dw-sub{font-size:11px;color:var(--text-3);margin-top:3px}
+.dw-close{border:1px solid var(--border);background:var(--surface);width:30px;height:30px;border-radius:9px;font-size:16px;color:var(--text-2);line-height:1}
+.dw-close:hover{background:var(--surface-2)}
+.dw-progress{display:flex;gap:6px;padding:12px 20px 0}
+.pstep{flex:1;height:3px;border-radius:3px;background:var(--line);transition:background .3s}
+.pstep.on{background:linear-gradient(90deg,#E0522D,#F2A03D)}
+.dw-hint{padding:8px 20px 0;font-size:11px;color:var(--text-3);display:flex;justify-content:space-between}
+.msgs{flex:1;overflow-y:auto;padding:16px 20px 8px;display:flex;flex-direction:column;gap:14px}
+.msg{display:flex;gap:10px;max-width:94%;animation:rise .32s ease both}
+.msg.user{align-self:flex-end;flex-direction:row-reverse}
+@keyframes rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+.avatar{width:28px;height:28px;flex:0 0 28px;border-radius:9px;display:grid;place-items:center;font-size:11px;font-weight:700}
+.avatar.ai{background:linear-gradient(135deg,#E0522D,#F2A03D);color:#fff}
+.avatar.me{background:#241E19;color:#fff}
+.bubble{background:var(--surface);border:1px solid #F0E2D2;border-radius:4px 14px 14px 14px;padding:11px 14px;font-size:12.6px;line-height:1.68;box-shadow:var(--shadow)}
+.msg.user .bubble{background:linear-gradient(135deg,#E0522D,#EE7A3C);border-color:transparent;color:#fff;border-radius:14px 4px 14px 14px;box-shadow:0 8px 18px -14px rgba(224,82,45,.9)}
+.bubble b{color:var(--primary-dark)}
+.msg.user .bubble b{color:#fff}
+.qbox{margin-top:10px;display:flex;flex-wrap:wrap;gap:7px}
+.q chip,.qchip{border:1px solid #EFC3AC;background:#FFF8F1;color:var(--primary-dark);border-radius:999px;padding:5px 11px;font-size:11.5px;font-weight:600;transition:.14s}
+.qchip:hover{background:var(--primary-weak);border-color:var(--primary)}
+
+/* 选题卡预览 */
+.tcard{border:1px solid #F0D9C6;border-radius:14px;background:linear-gradient(180deg,#FFFDF9,#fff);padding:14px 15px;margin-top:2px;box-shadow:var(--shadow)}
+.tcard .lbl{font-size:10px;font-weight:700;color:var(--text-3);letter-spacing:.08em;margin-bottom:8px}
+.tcard .ct{font-size:13.4px;font-weight:700;line-height:1.5;letter-spacing:-.01em}
+.tcard .row{display:flex;gap:8px;margin-top:9px;font-size:11.5px;color:var(--text-2);line-height:1.55}
+.tcard .row .k{color:var(--text-3);flex:0 0 46px}
+.dims{display:flex;align-items:center;gap:5px;margin-top:10px}
+.dims i{width:16px;height:5px;border-radius:3px;background:var(--primary);display:block}
+.tcard .divider{height:1px;background:var(--line);margin:11px 0}
+.tcard .acts{display:flex;gap:8px;flex-wrap:wrap}
+
+/* 输入区 */
+.dw-foot{border-top:1px solid var(--line);background:rgba(255,255,255,.8);backdrop-filter:blur(12px);padding:12px 20px 16px}
+.quick{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px}
+.quick .qchip{background:#FFFDF9;border-color:#EFE2D2;color:var(--text-2);font-weight:500;padding:4px 10px;font-size:11px}
+.inputline{display:flex;gap:8px;align-items:flex-end}
+.inputline textarea{flex:1;resize:none;border:1px solid var(--border-strong);border-radius:10px;padding:9px 11px;font-size:12.5px;line-height:1.5;min-height:42px;max-height:120px;background:var(--surface);color:var(--text)}
+.inputline textarea:focus{outline:2px solid var(--primary-weak);border-color:var(--primary)}
+.send{width:42px;height:42px;flex:0 0 42px;border-radius:10px;border:0;background:linear-gradient(135deg,#E0522D,#EE7A3C);color:#fff;font-size:17px;box-shadow:0 8px 18px -12px rgba(224,82,45,.9)}
+.send:disabled{opacity:.45;cursor:not-allowed}
+.typing{display:inline-flex;gap:4px;align-items:center}
+.typing i{width:5px;height:5px;border-radius:50%;background:var(--primary);animation:bob 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes bob{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-4px);opacity:1}}
+.done-note{text-align:center;padding:9px;font-size:11.5px;color:var(--green);background:var(--green-weak);border-radius:9px;margin-top:8px}
+.toast{position:fixed;left:50%;top:26px;transform:translateX(-50%) translateY(-20px);background:#241E19;color:#fff;padding:10px 18px;border-radius:10px;font-size:12.5px;z-index:99;opacity:0;transition:.3s;box-shadow:0 16px 40px -18px rgba(0,0,0,.6)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.proto-tag{position:fixed;left:14px;bottom:12px;font-size:10px;color:var(--text-3);background:rgba(255,255,255,.8);border:1px solid var(--line);padding:4px 9px;border-radius:8px;z-index:5}
+@media(max-width:760px){.topic-grid{grid-template-columns:1fr}.sidebar{display:none}.content{padding:18px}.drawer{width:100vw}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">CS</div><div><div class="brand-name">ContentStudio</div><div class="brand-sub">编辑部创作台</div></div></div>
+    <div class="nav-group">工作台</div>
+    <button class="nav-item"><span class="ico">◫</span>总览</button>
+    <button class="nav-item active"><span class="ico">✦</span>选题<span class="badge b-amber" style="margin-left:auto">6</span></button>
+    <button class="nav-item"><span class="ico">✎</span>创作</button>
+    <button class="nav-item"><span class="ico">▣</span>素材</button>
+    <button class="nav-item"><span class="ico">◷</span>运营</button>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div><h1>选题</h1><div class="sub">从信号到可开写的选题卡</div></div>
+      <div class="context-pill">6 张待拍板 · 142 条素材</div>
+    </header>
+    <div class="content">
+      <div class="hero-entry">
+        <div><div class="ttl">和 AI 聊出一个选题</div><div class="desc">说出你的大致想法，它追问两三轮，收敛成一张可拍板的选题卡</div></div>
+        <button class="btn btn-primary" id="openDrawer">✦ 和 AI 聊选题</button>
+      </div>
+      <div class="tabs"><button class="tab active">选题库</button><button class="tab">数据源</button><button class="tab">对标账号</button></div>
+      <div class="topic-grid">
+        <div class="topic-card"><div class="topic-head"><span class="topic-letter">A</span><span class="topic-title">银行对公一页纸 Agent</span></div>
+          <div class="topic-meta">借历史最高阅读选题，换「能交给 AI 的三段工序」角度</div>
+          <div class="topic-foot"><span class="muted" style="font-size:10.5px">依据：后台数据 + 已发文章</span><span class="badge b-amber">待拍板</span></div></div>
+        <div class="topic-card"><div class="topic-head"><span class="topic-letter">B</span><span class="topic-title">AI 财务审核的三道闸</span></div>
+          <div class="topic-meta">合同 / 财务审核落地，承接「数字不编、人拍板」</div>
+          <div class="topic-foot"><span class="muted" style="font-size:10.5px">依据：方法论沉淀</span><span class="badge b-amber">待拍板</span></div></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- 抽屉 -->
+<div class="backdrop" id="backdrop"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-label="选题共创对话">
+  <div class="dw-head">
+    <div><div class="dw-title"><span class="spark">✦</span>选题共创</div><div class="dw-sub">说想法 → AI 追问 → 收敛成卡 → 你拍板</div></div>
+    <button class="dw-close" id="closeDrawer" aria-label="关闭">×</button>
+  </div>
+  <div class="dw-progress">
+    <div class="pstep on" data-step="0"></div><div class="pstep" data-step="1"></div><div class="pstep" data-step="2"></div><div class="pstep" data-step="3"></div>
+  </div>
+  <div class="dw-hint"><span id="stepLabel">① 你的想法</span><span>约需 2–3 轮</span></div>
+  <div class="msgs" id="msgs">
+    <div class="msg ai"><div class="avatar ai">✦</div><div class="bubble">想写点什么？说个大概方向、最近看到的事、或者一个你想回答的问题都行。<div class="qbox"><button class="qchip" data-quick="最近想写 AI 在中小企业落地，但不知道切哪个角度">最近想写 AI 落地</button><button class="qchip" data-quick="我想借一个刚出的政策聊聊企业该怎么用 AI">借政策聊落地</button></div></div></div>
+  </div>
+  <div class="dw-foot">
+    <div class="quick" id="quickBar"><button class="qchip" data-fill="我想写一篇关于 AI 帮小团队干大活的选题">小团队 + AI</button><button class="qchip" data-fill="从一篇爆款换个角度重写">旧题换壳</button><button class="qchip" data-fill="围绕智能体监管，讲企业授权边界">智能体监管</button></div>
+    <div class="inputline">
+      <textarea id="input" rows="1" placeholder="把你的想法说出来…（Enter 发送，Shift+Enter 换行）"></textarea>
+      <button class="send" id="send" aria-label="发送">↑</button>
+    </div>
+  </div>
+</aside>
+<div class="toast" id="toast"></div>
+<div class="proto-tag">交互原型 · 右侧抽屉 · 对话为演示，情报源检索为真实数据</div>
+
+<script>
+/* ===== 演示脚本：模拟多轮对话收敛。真实落地时这段由 Agent 会话接口驱动 ===== */
+const $ = s => document.querySelector(s);
+const msgs = $('#msgs'), input = $('#input'), send = $('#send');
+let step = 0, busy = false, answered = { want:'', who:'', proof:'', title:'' };
+
+function toast(t){ const el=$('#toast'); el.textContent=t; el.classList.add('show'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),2200); }
+function setStep(n){ step=n; document.querySelectorAll('.pstep').forEach((p,i)=>p.classList.toggle('on',i<=n)); $('#stepLabel').textContent=['① 你的想法','② 受众与角度','③ 事实与依据','④ 确认成卡'][n]; }
+function scroll(){ msgs.scrollTop=msgs.scrollHeight; }
+function bubble(role, html){ const d=document.createElement('div'); d.className='msg '+role; d.innerHTML=`<div class="avatar ${role==='user'?'me':'ai'}">${role==='user'?'你':'✦'}</div><div class="bubble">${html}</div>`; msgs.appendChild(d); scroll(); return d; }
+function typing(){ const d=document.createElement('div'); d.className='msg ai'; d.innerHTML='<div class="avatar ai">✦</div><div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>'; msgs.appendChild(d); scroll(); return d; }
+function aiSay(html, after, delay=620){ const t=typing(); setTimeout(()=>{ t.remove(); bubble('ai',html); if(after) after(); }, delay); }
+
+function openDrawer(){ $('#backdrop').classList.add('open'); $('#drawer').classList.add('open'); setTimeout(()=>input.focus(),360); }
+function closeDrawer(){ $('#backdrop').classList.remove('open'); $('#drawer').classList.remove('open'); }
+$('#openDrawer').onclick=openDrawer; $('#closeDrawer').onclick=closeDrawer; $('#backdrop').onclick=closeDrawer;
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && $('#drawer').classList.contains('open')) closeDrawer(); });
+
+$('#quickBar').addEventListener('click',e=>{ const b=e.target.closest('[data-fill]'); if(b){ input.value=b.dataset.fill; input.focus(); } });
+msgs.addEventListener('click',e=>{ const b=e.target.closest('[data-quick]'); if(b){ input.value=b.dataset.quick; input.focus(); } });
+input.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); submit(); } });
+send.onclick=submit;
+
+function submit(){
+  const text=input.value.trim(); if(!text||busy) return;
+  input.value=''; input.style.height='auto'; bubble('user', text.replace(/</g,'&lt;')); busy=true; send.disabled=true;
+  if(step===0){ answered.want=text; setStep(1);
+    // 演示：AI 先检索已接入的免费数据源（真实平台里这一步是 Agent 调 search_intel 工具）
+    aiSay('收到。我先查一下已接入的情报源，看有没有能借壳的真实信号——', ()=>{
+      const searching=bubble('ai','<span class="muted">✦ 正在检索 Hacker News + 少数派 / OpenAI / Google AI / The Verge…</span>');
+      setTimeout(()=>{
+        searching.querySelector('.bubble').innerHTML=`<div style="font-size:11.5px;line-height:1.7">
+          <b style="color:var(--accent,#E0522D)">情报源检索完成 · 6 个源可用</b><br>
+          <span class="muted">· Hacker News：3 条 · AI agent published a hit piece on me</span><br>
+          <span class="muted">· OpenAI News：3 条 · Strengthening allied cyber defenses with AI</span><br>
+          <span class="muted">· Google AI Blog / The Verge：3 条</span><br>
+          <span class="muted" style="font-size:10.5px">仅作选题信号，写进正文会另核官方来源</span></div>`;
+        aiSay('查到了几条能落回「企业 AI 落地」的信号。再帮我定一下<b>写给谁、想让它记住哪一句</b>——是小老板、财务负责人，还是一线执行的人？', ()=>unbusy());
+      }, 900);
+    }, 500);
+  } else if(step===1){ answered.who=text; setStep(2);
+    aiSay('好。最关键的一条：<b>有没有真实、可查证的来源</b>撑住它？一份官方文件、一个后台数据、一篇我们已发的文章都算；没有我就标注「待核实」，绝不编。', ()=>unbusy());
+  } else if(step===2){ answered.proof=text; setStep(3); showCard(); }
+}
+function unbusy(){ busy=false; send.disabled=false; input.focus(); }
+
+function showCard(){
+  const title=makeTitle();
+  aiSay('够了，我收敛成一张卡你看看。合适就点「确认进待拍板」，不合适继续聊，我改。', ()=>{
+    const wrap=document.createElement('div'); wrap.className='msg ai';
+    wrap.innerHTML=`<div class="avatar ai">✦</div><div class="bubble">
+      <div class="tcard">
+        <div class="lbl">选题卡 · 待你确认</div>
+        <div class="ct">${title}</div>
+        <div class="row"><span class="k">角度</span><span>${esc(answered.want)}</span></div>
+        <div class="row"><span class="k">受众</span><span>${esc(answered.who)}</span></div>
+        <div class="row"><span class="k">依据</span><span>${esc(answered.proof)}（入库前我会核对是否官方可查）</span></div>
+        <div class="dims"><i style="opacity:.95"></i><i style="opacity:.7"></i><i style="opacity:.45"></i><i style="opacity:.3"></i><i style="opacity:.2"></i><span class="muted" style="font-size:10.5px">五维评分：3 / 5 · 2 / 5 · 4 / 5 · 2 / 5 · 3 / 5</span></div>
+        <div class="divider"></div>
+        <div class="acts"><button class="btn btn-primary btn-sm" id="confirmCard">✓ 确认进待拍板</button><button class="btn btn-sm" id="regenCard">再聊一轮调整</button></div>
+      </div></div>`;
+    msgs.appendChild(wrap); scroll();
+    $('#confirmCard').onclick=()=>{
+      wrap.querySelector('.tcard .lbl').textContent='选题卡 · 已加入「待拍板」';
+      wrap.querySelectorAll('.acts').forEach(x=>x.remove());
+      const note=document.createElement('div'); note.className='done-note'; note.textContent='✓ 已写入选题库「待拍板」，你可以在选题页拍板或弃用'; wrap.querySelector('.bubble').appendChild(note);
+      toast('选题卡已加入待拍板'); setStep(3); send.placeholder='这张已确认，可以说下一个选题';
+      answered={want:'',who:'',proof:'',title:''}; // 演示：重置以开下一轮
+    };
+    $('#regenCard').onclick=()=>{ setStep(2); unbusy(); input.placeholder='说说想改哪里…'; input.focus(); };
+  }, 700);
+}
+function makeTitle(){
+  const w=answered.want;
+  if(/中小|企业|落地/.test(w)) return '小团队怎么把 AI 真正用起来：从「演示成功一次」到「每天都能交」';
+  if(/智能体|监管|授权/.test(w)) return '智能体进了规则里：能办事不算数，能被托付才是企业 AI 的真门槛';
+  if(/爆款|换壳|重写/.test(w)) return '6 个会计管 180 家客户：小团队用 Agent 扛大业务量，换一个行业怎么讲';
+  return (w.length>26?w.slice(0,26)+'…':w)+'：一份能给老板看的 AI 落地选题';
+}
+function esc(s){ return String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+input.addEventListener('input',()=>{ input.style.height='auto'; input.style.height=Math.min(120,input.scrollHeight)+'px'; });
+</script>
+</body>
+</html>

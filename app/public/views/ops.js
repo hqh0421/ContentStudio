@@ -6,6 +6,19 @@ const state = { tab: 'articles', q: '', sort: 'reads', page: 1, notice: '' };
 const PAGE_SIZE = 15;        // 单篇表现每页行数
 const PUB_PAGE_SIZE = 10;    // 发布记录每页行数
 
+/* 低频数据操作收进「数据工具」，运营页主路径只剩一个按钮：一键更新数据。
+   一键已覆盖后台取数九类 + 单篇详情 + 入库 + 文章清单，下面这些是补漏用的。 */
+const TOOLS = [
+  { key: 'import', label: '导入本地导出数据', desc: '运营数据目录里最新的九类后台 CSV' },
+  { key: 'upload', label: '上传 CSV', desc: '手工挑后台导出文件，单个不超过 2MB' },
+  { key: 'pub', label: '只刷发表记录', desc: '后台发表清单：标题、msgid、发表时间' },
+  { key: 'web', label: '只刷每日数据', desc: '近 30 天趋势、阅读来源、关注来源、文章累计' },
+  { key: 'missing', label: '补更早的历史缺口', desc: '后台只留 30 天，更早的要用本地 CSV 补' },
+  { key: 'articles', label: '同步文章清单', desc: '新文章入库、按刊出时间校正日期' },
+  { key: 'audit', label: '复核草稿箱排版', desc: '只读检查线上草稿的 Markdown 残留' }
+];
+let popHandler = null;       // 数据工具下拉的外部点击关闭（每次 render 前解绑旧的）
+
 function barRows(rows, { max, tone = '', unit = '', noteKey = null } = {}) {
   const m = max || Math.max(1, ...rows.map(r => r.n));
   return rows.map(r => `<div class="source-row"><span class="name"${r.isRest ? ' style="color:#A3937F"' : ''}>${esc(r.name)}</span><div class="bar ${tone}"><i style="width:${Math.round(r.n / m * 100)}%"></i></div><span class="n">${fmt(r.n)}${unit}</span>${noteKey ? `<span class="muted" style="font-size:10.5px;min-width:118px;text-align:right">${esc(r[noteKey])}</span>` : ''}</div>`).join('');
@@ -27,11 +40,9 @@ const SRC_COLORS = ['#E0522D', '#F2A03D', '#E0A94B', '#D8836B', '#9FB7A8', '#8CA
 const FOL_COLORS = ['#0A78D1', '#4A9BD8', '#7DBBE0', '#AFD2EC'];
 
 export async function render(root, params, ctx) {
-  const [m, ov, ins, hist, pubs] = await Promise.all([
-    api.get('/metrics'), api.get('/overview'), api.get('/insights'),
-    api.get('/wechat/sync/history'), api.get('/publications')
+  const [m, ov, ins, pubs] = await Promise.all([
+    api.get('/metrics'), api.get('/overview'), api.get('/insights'), api.get('/publications')
   ]);
-  const lastSync = hist.items?.[0];
   const t = ov.totals;
   ctx.setContext(`阅读 ${fmt(t.reads)} · 分享率 ${pct(t.shareRate, 2)}`);
 
@@ -49,9 +60,10 @@ export async function render(root, params, ctx) {
   const folTotal = m.followers.reduce((s, x) => s + (x.follows || 0), 0);
   const adopted = ins.items.filter(i => i.status === 'adopted').length;
   const trendRows = (m.trend || []).slice(-7);
-  const csvNote = m.csv?.files?.length
-    ? `已发现 ${m.csv.files.length} 类后台导出${m.csv.lastImport ? ` · 上次导入 ${esc(m.csv.lastImport.slice(0, 16).replace('T', ' '))}` : ''}`
-    : '把后台导出的 CSV 放进运营数据目录，或点「上传 CSV」';
+  // 顶部只留「数据保鲜」一行：上次更新、导出就绪情况、指标覆盖，替代原来一屏按钮的说明
+  const csvCount = m.csv?.files?.length ?? 0;
+  const lastFull = m.lastFullSync ? `上次更新 ${esc(m.lastFullSync.slice(5, 16))}` : '还没跑过一键更新';
+  const syncNote = `${lastFull} · ${csvCount ? `${csvCount} 类后台导出就绪` : '本地还没有后台导出'} · 已发 ${m.articles.length} 篇 / ${t.measured} 篇有指标`;
 
   /* 板块一：单篇表现（分页） */
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -159,17 +171,16 @@ export async function render(root, params, ctx) {
   root.innerHTML = `
   <div class="toolbar sync-bar">
     <div class="toolbar-left"><b>公众号运营数据</b>
-      <span class="view-note">${csvNote}${lastSync ? ` · 上次同步 ${esc(lastSync.created_at)}` : ''}</span></div>
+      <span class="view-note">${syncNote}</span></div>
     <div class="toolbar-right">
-      <button class="btn btn-primary btn-sm" id="mp-refresh">从后台刷新数据</button>
-      <button class="btn btn-sm" id="import-csv">导入最新导出数据</button>
-      <button class="btn btn-sm" id="upload-csv">上传 CSV</button>
+      <div class="tools-wrap">
+        <button class="btn btn-primary btn-sm" id="full-sync">一键更新数据</button>
+        <button class="btn btn-sm" id="data-tools" aria-haspopup="true">数据工具</button>
+        <div class="tools-pop" id="tools-pop" hidden>
+          ${TOOLS.map(x => `<button class="tools-item" data-tool="${x.key}"><b>${x.label}</b><span>${x.desc}</span></button>`).join('')}
+        </div>
+      </div>
       <input type="file" id="csv-files" accept=".csv" multiple hidden>
-      <button class="btn btn-sm" id="pull-pubs">拉取发表记录</button>
-      <button class="btn btn-sm" id="sync-recent">拉取最近 7 天</button>
-      <button class="btn btn-sm" id="sync-missing">补历史缺口</button>
-      <button class="btn btn-sm" id="sync-articles">从微信同步文章</button>
-      <button class="btn btn-sm" id="audit-drafts">复核草稿箱排版</button>
     </div>
   </div>
   <div id="sync-result">${state.notice ? `<div class="run-done" style="margin-bottom:12px">${esc(state.notice)}</div>` : ''}</div>
@@ -191,9 +202,8 @@ export async function render(root, params, ctx) {
 
   /* 复核线上草稿箱正文：底层 render-check 逐条查残留 Markdown，只读不改线上数据。 */
   const doAuditDrafts = async btn => {
-    btn.disabled = true;
-    const original = btn.textContent;
-    btn.textContent = '复核中…';
+    const original = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '复核中…'; }
     try {
       const r = await api.post('/wechat/audit-drafts', {});
       const rows = (r.items || []).map(it => {
@@ -222,14 +232,13 @@ export async function render(root, params, ctx) {
     } catch (err) {
       toast('复核失败：' + (err.message || '未知错误'), 'err');
     } finally {
-      btn.disabled = false;
-      btn.textContent = original;
+      if (btn) { btn.disabled = false; btn.textContent = original; }
     }
   };
 
   const doImport = async btn => {
     const box = root.querySelector('#sync-result');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在导入后台导出数据…</div>';
     try {
       const r = await api.post('/metrics/import', {});
@@ -238,7 +247,7 @@ export async function render(root, params, ctx) {
     } catch (err) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('导入失败，请看页面上的说明', 'err');
-    } finally { btn.disabled = false; }
+    } finally { if (btn) btn.disabled = false; }
   };
 
   /* 从微信同步文章清单（0.4.6 / 0.4.8 改异步任务 / 0.4.13 补扫码引导）：数据权威级第一来源。
@@ -295,25 +304,42 @@ export async function render(root, params, ctx) {
       return null;
     } finally { if (btn) btn.disabled = false; }
   };
+  /* 账号昵称只问一次：一键更新、文章清单同步都靠它认账号（设置面板里改了以设置为准）。 */
+  const askNickname = () => new Promise((resolve, reject) => {
+    let settled = false;
+    const modal = openModal({
+      title: '填一次账号昵称',
+      sub: '拉本账号已发清单、按微信实际刊出时间校正日期都要靠它识别账号。存一次即可，之后不再问。',
+      okText: '开始',
+      body: '<div class="field"><label>本账号昵称（公众号后台右上角显示的账号名）</label><input type="text" id="fs-nick" placeholder="如：做AI落地的Hassan"></div>',
+      onOk: wrap => {
+        const v = wrap.querySelector('#fs-nick').value.trim();
+        if (!v) { toast('昵称不能为空', 'err'); return false; }
+        try { localStorage.setItem('cs.wechat.nickname', v); } catch { /* 忽略 */ }
+        settled = true;
+        resolve(v);
+      }
+    });
+    // openModal 没有取消回调：靠弹层从 body 移除判断「取消」
+    const observer = new MutationObserver(() => {
+      if (!document.body.contains(modal.wrap)) {
+        observer.disconnect();
+        if (!settled) reject(new Error('已取消'));
+      }
+    });
+    observer.observe(document.body, { childList: true });
+    setTimeout(() => modal.wrap.querySelector('#fs-nick')?.focus(), 50);
+  });
+
   const doSyncArticles = async btn => {
     // 昵称以服务端设置优先（设置面板④公众号里可改），浏览器缓存只是兜底
     let saved = '';
     try { saved = (await api.get('/connections')).wechat?.nickname || ''; } catch { /* 忽略 */ }
     if (!saved) saved = localStorage.getItem('cs.wechat.nickname') || '';
-    if (saved) return runSyncArticles(btn, saved);
-    const modal = openModal({
-      title: '从微信同步文章 · 首次设置',
-      sub: '数据以微信为准：走你后台的「查找文章」通道拉本账号全量已发清单（含实际刊出时间），本地索引只作编辑元数据兜底。只需填一次昵称。',
-      okText: '开始同步',
-      body: '<div class="field"><label>本账号昵称（后台显示的账号名）</label><input type="text" id="sa-nick" placeholder="如：做AI落地的Hassan"></div>',
-      onOk: async wrap => {
-        const v = wrap.querySelector('#sa-nick').value.trim();
-        if (!v) { toast('昵称不能为空', 'err'); return false; }
-        localStorage.setItem('cs.wechat.nickname', v);
-        await runSyncArticles(btn, v);
-      }
-    });
-    setTimeout(() => modal.wrap.querySelector('#sa-nick')?.focus(), 50);
+    if (!saved) {
+      try { saved = await askNickname(); } catch { return; }
+    }
+    return runSyncArticles(btn, saved);
   };
 
   /* 平台点拉取 → 未登录弹二维码 → 扫码后自动继续取数。
@@ -364,17 +390,16 @@ export async function render(root, params, ctx) {
     }, 3000);
   });
 
-  /* 所有拉取按钮共用这一条 opencli 链路：查登录态 → 必要时扫码 →
-     桥按 scope 选 skill 脚本取数 → 网盘/平台双写 → 入库。 */
+  /* 单项补拉（数据工具里的低频项）共用这一条 opencli 链路：查登录态 → 必要时扫码 →
+     桥按 scope 选 skill 脚本取数 → 网盘/平台双写 → 入库。一键更新走下面的 runFullSync。 */
   const SCOPE_TEXT = {
-    all: { check: '正在检查公众号后台登录态…', run: '登录态已确认，正在从后台取数（约 1~3 分钟）…', done: '已从公众号后台取数' },
     pub: { check: '正在检查后台登录态，准备刷新发表记录…', run: '正在从公众号后台读取发表记录…', done: '已从公众号后台刷新发表记录' },
     web: { check: '正在检查后台登录态，准备刷新每日数据…', run: '正在从公众号后台读取每日数据、来源与文章累计（约 1 分钟）…', done: '已从公众号后台刷新每日数据 / 阅读来源 / 关注来源 / 文章累计' }
   };
-  const doBackendRefresh = async (btn, scope = 'all', hint = '') => {
-    const text = SCOPE_TEXT[scope] || SCOPE_TEXT.all;
+  const doBackendRefresh = async (btn, scope = 'web', hint = '') => {
+    const text = SCOPE_TEXT[scope] || SCOPE_TEXT.web;
     const box = root.querySelector('#sync-result');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     box.innerHTML = `<div class="run-pending" style="margin-bottom:12px">${text.check}</div>`;
     try {
       let st = await api.get('/metrics/mp-status');
@@ -397,30 +422,101 @@ export async function render(root, params, ctx) {
       const failed = (r.steps || []).filter(s => !s.ok).map(s => s.label);
       const windowNote = scope === 'web'
         ? (hint === 'missing'
-          ? ' · 后台取数窗口约 30 天，窗口内按增量补齐；更早的历史缺口请用「导入最新导出数据」补 CSV'
+          ? ' · 后台取数窗口约 30 天，窗口内按增量补齐；更早的历史缺口用「数据工具 › 导入本地导出数据」补'
           : ' · 后台取数窗口约 30 天，按增量写库')
         : '';
       await refresh(`${text.done}并双写同步（网盘 + 平台各一份）· ${describeImport(r.imported)}${windowNote}`
         + (failed.length ? ` · 未取到：${failed.join('、')}（保留原数据）` : ''));
       toast('后台数据已刷新并入库');
-      // 0.4.18：主链路成功后自动接文章清单同步（新文章入库 + 日期校正），一个按钮全跑完
-      if (scope === 'all') {
-        let nick = '';
-        try { nick = (await api.get('/connections')).wechat?.nickname || ''; } catch { /* 忽略 */ }
-        if (!nick) { try { nick = localStorage.getItem('cs.wechat.nickname') || ''; } catch { /* 忽略 */ } }
-        if (nick) await runSyncArticles(null, nick);
-      }
     } catch (err) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('后台刷新未完成，请看页面说明', 'err');
-    } finally { btn.disabled = false; }
+    } finally { if (btn) btn.disabled = false; }
+  };
+
+  /* 刷新进度的实时渲染：7 步固定清单（排队 / 进行中 / 完成 / 未取到），
+     桥侧步骤由桥的 /progress 实时推进，平台侧步骤跑完即补。
+     失败项标红并保留 detail——「未取到」必须如实显示，不能静默当成功。 */
+  const renderProgress = (box, job = {}) => {
+    const steps = job.steps || [];
+    const done = steps.filter(s => s.ok === true).length;
+    const failed = steps.filter(s => s.ok === false).length;
+    const head = [job.phase || '正在更新', job.current ? `正在跑「${job.current}」` : '',
+      steps.length ? `已完成 ${done}/${steps.length} 步` : '',
+      failed ? `${failed} 项未取到` : ''].filter(Boolean).join(' · ');
+    const rows = steps.map(s => {
+      const cls = s.ok === true ? 'ok' : s.ok === false ? 'err' : (job.current && s.label === job.current ? 'run' : '');
+      const detail = s.detail || (s.ok === null ? '排队中' : '');
+      return `<div class="run-step ${cls}"><i class="run-dot"></i><b>${esc(s.label)}</b><span class="run-args" title="${esc(detail)}">${esc(detail)}</span></div>`;
+    }).join('');
+    box.innerHTML = `<div class="run-say" style="margin-bottom:8px">${esc(head)}</div>
+      <div class="run-steps" style="max-height:none">${rows}</div>`;
+  };
+
+  /* 一键更新（0.4.22）：一个是按钮跑完整条链——扫码 → 后台取数（九类 + 单篇详情 + 评论）
+     → 双写 → 入库 → 文章清单与日期校正。长任务走 jobId 轮询，逐步骤显示进度。 */
+  const runFullSync = async btn => {
+    const box = root.querySelector('#sync-result');
+    if (btn) { btn.disabled = true; btn.textContent = '更新中…'; }
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在检查公众号后台登录态…</div>';
+    try {
+      let st = await api.get('/metrics/mp-status');
+      if (!st.available) throw new Error(st.error || '宿主机桥接不可用');
+      if (!st.loggedIn) {
+        const qr = await api.post('/metrics/mp-login', {});
+        // 桥判定登录态其实有效（首次探测可能瞬时失败）——不阻断，直接继续
+        if (!qr.qr && !/仍有效|已直接进入/.test(qr.message || '')) throw new Error(qr.message || '未能取得登录二维码');
+        if (qr.qr) {
+          box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">等待扫码登录公众号后台…</div>';
+          await waitForQrLogin(qr);
+          st = await api.get('/metrics/mp-status');
+          if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
+        }
+      }
+      let nickname = '';
+      try { nickname = (await api.get('/connections')).wechat?.nickname || ''; } catch { /* 忽略 */ }
+      if (!nickname) nickname = localStorage.getItem('cs.wechat.nickname') || '';
+      if (!nickname) nickname = await askNickname();
+
+      renderProgress(box, { phase: '正在启动更新' });
+      const start = await api.post('/metrics/full-sync', { nickname });
+      let job = null;
+      for (let elapsed = 0; elapsed < 900000; elapsed += 2000) {
+        await wait(2000);
+        job = await api.get('/metrics/full-sync/' + start.jobId);
+        renderProgress(box, job);
+        if (job.status !== 'running') break;
+      }
+      if (!job || job.status === 'running') throw new Error('更新超时（15 分钟），请稍后重试');
+      if (job.status === 'error') {
+        renderProgress(box, job);
+        box.insertAdjacentHTML('afterbegin', `<div class="run-fail" style="margin-bottom:10px">${esc(job.error || '更新未完成')}</div>`);
+        toast('更新未完成，请看页面说明', 'err');
+        return;
+      }
+      const failedSteps = (job.steps || []).filter(s => s.ok === false);
+      const okCount = (job.steps || []).filter(s => s.ok === true).length;
+      const total = (job.steps || []).length;
+      const articleStep = (job.steps || []).find(s => s.label.startsWith('文章清单'));
+      await refresh(`一键更新完成：${okCount}/${total} 步成功`
+        + ` · ${describeImport(job.imported || {})}`
+        + (articleStep ? ` · ${articleStep.detail}` : '')
+        + (failedSteps.length ? ` · 未取到：${failedSteps.map(s => s.label).join('、')}（保留原数据）` : ''));
+      toast(failedSteps.length ? `更新完成，${failedSteps.length} 项未取到` : '运营数据已全部更新');
+    } catch (err) {
+      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+      toast('更新未完成，请看页面说明', 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '一键更新数据'; }
+    }
   };
 
   const doUpload = async (input, btn) => {
     const picked = [...input.files];
     if (!picked.length) return;
     const box = root.querySelector('#sync-result');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在读取并导入 CSV…</div>';
     try {
       const files = await Promise.all(picked.map(async f => ({ name: f.name, text: await f.text() })));
@@ -430,7 +526,7 @@ export async function render(root, params, ctx) {
     } catch (err) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('导入失败', 'err');
-    } finally { btn.disabled = false; input.value = ''; }
+    } finally { if (btn) btn.disabled = false; input.value = ''; }
   };
 
   const openDetail = async id => {
@@ -478,20 +574,30 @@ export async function render(root, params, ctx) {
     });
   };
 
-  root.querySelector('#mp-refresh')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'all'));
-  root.querySelector('#pull-pubs')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'pub'));
-  root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => openDetail(Number(el.dataset.detail))));
-  root.querySelector('#import-csv')?.addEventListener('click', e => doImport(e.currentTarget));
-  const uploadBtn = root.querySelector('#upload-csv');
+  /* 主路径：一个按钮。低频补漏操作收进「数据工具」下拉，点完自动收起。 */
+  root.querySelector('#full-sync')?.addEventListener('click', e => runFullSync(e.currentTarget));
+  const toolsPop = root.querySelector('#tools-pop');
   const csvInput = root.querySelector('#csv-files');
-  if (uploadBtn && csvInput) {
-    uploadBtn.addEventListener('click', () => csvInput.click());
-    csvInput.addEventListener('change', () => doUpload(csvInput, uploadBtn));
-  }
-  root.querySelector('#sync-recent')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'web'));
-  root.querySelector('#sync-missing')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'web', 'missing'));
-  root.querySelector('#sync-articles')?.addEventListener('click', e => doSyncArticles(e.currentTarget));
-  root.querySelector('#audit-drafts')?.addEventListener('click', e => doAuditDrafts(e.currentTarget));
+  root.querySelector('#data-tools')?.addEventListener('click', e => {
+    e.stopPropagation();
+    if (toolsPop) toolsPop.hidden = !toolsPop.hidden;
+  });
+  if (popHandler) document.removeEventListener('click', popHandler);
+  popHandler = () => { const p = root.querySelector('#tools-pop'); if (p) p.hidden = true; };
+  document.addEventListener('click', popHandler);
+  toolsPop?.querySelectorAll('[data-tool]').forEach(el => el.addEventListener('click', () => {
+    const key = el.dataset.tool;
+    toolsPop.hidden = true;
+    // 菜单项不参与按钮态：进度与结果统一显示在下方的 #sync-result
+    if (key === 'import') return doImport(null);
+    if (key === 'upload') { csvInput.value = ''; return csvInput.click(); }
+    if (key === 'articles') return doSyncArticles(null);
+    if (key === 'audit') return doAuditDrafts(null);
+    return doBackendRefresh(null, key === 'missing' ? 'web' : key, key === 'missing' ? 'missing' : '');
+  }));
+  csvInput?.addEventListener('change', () => doUpload(csvInput, null));
+
+  root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => openDetail(Number(el.dataset.detail))));
 
   root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.tab; render(root, params, ctx); }));
 
