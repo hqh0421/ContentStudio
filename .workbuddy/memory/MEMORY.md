@@ -2,6 +2,8 @@
 
 更新：2026-11-17（v0.4.24 已部署；首篇全流程真发稿已推草稿箱；开机后若 8787 不通，在根目录 `docker compose up -d` 拉起；取数桥在 `app/` 下 `node scripts/mp-bridge.mjs`，扫码态按需登录）
 
+> **记忆同步约定（2026-11-17 起）**：`.workbuddy/memory/` 已纳入版本管理（`.gitignore` 用 `.workbuddy/*` + `!.workbuddy/memory/`），**多端同步靠 `git pull`**。收尾时把新增日志一起提交（`git add .workbuddy/memory && git commit`），否则另一台机器拿到的是旧上下文。写记忆时路径尽量用环境变量名或相对表述（如 `WECHAT_CSV_DIR`、`app/data`），别写死盘符——另一台可能是 `E:` 或不同用户名；**明文密钥永不入记忆**（只留 key 尾号与所在文件位置）。
+
 ## 产品定位与用户偏好
 - 与 GEO-Scope 平级的独立自用工具，经 `ContentOS-Shared` 三种交接单（down/up/reflex）联动；不做可见度评分、AI 平台采集、信源监测。平台 = 微信公众号 + 小红书，流程对齐现有一手自媒体运营 SOP。
 - UI：生动美观有设计感，不要教学式提示/开发者注解/「演示」标记。v1.4 视觉基线 = 暖色编辑部创作台 / light / 暖纸 `#FBF7F2` / 白卡 / 珊瑚橙 `#E0522D` / 软阴影 / 渐变仅用于 hero·封面·品牌；正文成稿区保持白纸。
