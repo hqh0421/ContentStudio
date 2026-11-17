@@ -246,18 +246,22 @@ export async function render(root, params, ctx) {
      未登录时与取数按钮共用同一条扫码链路。 */
   const runSyncArticles = async (btn, nickname) => {
     const box = root.querySelector('#sync-result');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     const wait = ms => new Promise(r => setTimeout(r, ms));
+    let summary = null;
     try {
       let st = await api.get('/metrics/mp-status');
       if (!st.available) throw new Error(st.error || '宿主机桥接不可用');
       if (!st.loggedIn) {
         const qr = await api.post('/metrics/mp-login', {});
-        if (!qr.qr) throw new Error(qr.message || '未能取得登录二维码');
-        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">等待扫码登录公众号后台…</div>';
-        await waitForQrLogin(qr);
-        st = await api.get('/metrics/mp-status');
-        if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
+        // 桥判定登录态其实有效（首次探测可能瞬时失败）——不阻断，直接继续
+        if (!qr.qr && !/仍有效|已直接进入/.test(qr.message || '')) throw new Error(qr.message || '未能取得登录二维码');
+        if (qr.qr) {
+          box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">等待扫码登录公众号后台…</div>';
+          await waitForQrLogin(qr);
+          st = await api.get('/metrics/mp-status');
+          if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
+        }
       }
       const start = await api.post('/articles/sync-from-wechat', { nickname, count: 100 });
       const jobId = start.jobId;
@@ -281,12 +285,15 @@ export async function render(root, params, ctx) {
       if (r.created.length) {
         lines.push('新入库：' + r.created.map(c => `#${c.id}《${c.title}》${c.published_at ? `（${c.published_at.slice(0, 10)}）` : ''}`).join('、'));
       }
-      await refresh(lines.join(' · '));
+      summary = lines.join(' · ');
+      await refresh(summary);
       toast('微信文章清单已同步，日期以微信为准');
+      return summary;
     } catch (err) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('微信同步未完成，请看页面说明', 'err');
-    } finally { btn.disabled = false; }
+      return null;
+    } finally { if (btn) btn.disabled = false; }
   };
   const doSyncArticles = async btn => {
     // 昵称以服务端设置优先（设置面板④公众号里可改），浏览器缓存只是兜底
@@ -396,6 +403,13 @@ export async function render(root, params, ctx) {
       await refresh(`${text.done}并双写同步（网盘 + 平台各一份）· ${describeImport(r.imported)}${windowNote}`
         + (failed.length ? ` · 未取到：${failed.join('、')}（保留原数据）` : ''));
       toast('后台数据已刷新并入库');
+      // 0.4.18：主链路成功后自动接文章清单同步（新文章入库 + 日期校正），一个按钮全跑完
+      if (scope === 'all') {
+        let nick = '';
+        try { nick = (await api.get('/connections')).wechat?.nickname || ''; } catch { /* 忽略 */ }
+        if (!nick) { try { nick = localStorage.getItem('cs.wechat.nickname') || ''; } catch { /* 忽略 */ } }
+        if (nick) await runSyncArticles(null, nick);
+      }
     } catch (err) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('后台刷新未完成，请看页面说明', 'err');

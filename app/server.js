@@ -466,7 +466,8 @@ app.get('/api/agent/runs/:id', (req, res) => {
 const SETTING_KEYS = new Set([
   'net.proxy_enabled', 'net.proxy_url', 'net.proxy_hosts',
   'image.provider', 'image.model', 'image.api_key',
-  'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push', 'wechat.nickname'
+  'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push', 'wechat.nickname',
+  'sync.auto_time'
 ]);
 
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -731,7 +732,7 @@ const wechatSyncJobs = new Map();      // jobId -> job
 let wechatSyncRunningId = null;        // 同一时间只允许一个任务
 
 function runWechatArticleSync(job, nickname, count) {
-  ownArticles(nickname, count).then(out => {
+  return ownArticles(nickname, count).then(out => {
     if (!out.ok) throw new Error(out.needLogin ? out.message
       : (out.error || `后台返回错误 ret=${out.ret}${out.errmsg ? ` ${out.errmsg}` : ''}`));
     const dateChanges = []; const createdItems = [];
@@ -812,6 +813,49 @@ function runWechatArticleSync(job, nickname, count) {
     while (ids.length > 20) { wechatSyncJobs.delete(ids.shift()); }
   });
 }
+
+/** 每日自动同步（0.4.18）：每天 sync.auto_time（默认 09:30）自动跑整条链——
+    取数(scope=all)→双写→入库→文章清单同步→发布记录日期校正。
+    登录态失效当日静默跳过（次日重试；手动点任意拉取按钮会引导扫码）；
+    当日去重靠 sync.auto_last_date，结果记录在 sync.auto_last_result。 */
+let autoSyncBusy = false;
+async function autoDailySync() {
+  if (autoSyncBusy) return;
+  autoSyncBusy = true;
+  const today = nowStamp().slice(0, 10);
+  try {
+    setSetting('sync.auto_last_date', today);   // 先占位，防同日重入
+    const out = await mpRefresh('all');
+    if (!out.ok) throw new Error(out.needLogin ? '后台未登录，当日跳过（手动点按钮会引导扫码）'
+      : (out.error || out.message || '取数失败'));
+    let importNote = '无新增导出';
+    try {
+      const imported = importMetrics({});
+      importNote = `导入 ${imported.files?.length ?? 0} 类导出`;
+    } catch (e) { importNote = 'CSV 导入失败：' + String(e.message || e).slice(0, 80); }
+    let syncNote = '未配置昵称，跳过文章清单同步';
+    const nickname = getSetting('wechat.nickname', '');
+    if (nickname) {
+      const job = { id: 'auto-' + Date.now().toString(36), status: 'running',
+        startedAt: nowStamp(), finishedAt: null, result: null, error: null };
+      wechatSyncJobs.set(job.id, job);
+      await runWechatArticleSync(job, nickname, 100);
+      if (job.status === 'done') syncNote = `文章清单拉 ${job.result.fetched} 篇 · 新入库 ${job.result.created.length}`;
+      else syncNote = '文章清单同步失败：' + (job.error || '未知');
+    }
+    setSetting('sync.auto_last_result', `${nowStamp()} 成功 · ${importNote} · ${syncNote}`);
+  } catch (err) {
+    setSetting('sync.auto_last_result', `${nowStamp()} 未完成：${String(err.message || err).slice(0, 120)}`);
+  } finally {
+    autoSyncBusy = false;
+  }
+}
+setInterval(() => {
+  const hm = nowStamp().slice(11, 16);
+  if (hm < getSetting('sync.auto_time', '09:30')) return;
+  if (getSetting('sync.auto_last_date', '') === nowStamp().slice(0, 10)) return;
+  autoDailySync();
+}, 60_000);
 
 app.post('/api/articles/sync-from-wechat', (req, res) => {
   const nickname = String((req.body || {}).nickname
