@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nowStamp } from './time.js';
 import path from 'node:path';
 import { db } from './db.js';
 import { LIMITS } from './llm.js';
@@ -200,7 +201,7 @@ async function searchHotTopics({ platforms } = {}) {
     }
   }));
 
-  return { fetched_at: new Date().toISOString(), results };
+  return { fetched_at: nowStamp(), results };
 }
 
 /* ---------- 工具声明（OpenAI function schema） ---------- */

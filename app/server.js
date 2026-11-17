@@ -4,6 +4,7 @@ import path from 'node:path';
 import { backup } from 'node:sqlite';
 import { db, DATA_DIR, transaction, getSetting, setSetting } from './lib/db.js';
 import { renderMarkdown, normTitle } from './lib/content.js';
+import { nowStamp, localStamp, epochStamp } from './lib/time.js';
 import { renderWechat } from './lib/wechat-format.js';
 import { publicNet } from './lib/net.js';
 import { chat, publicConfig } from './lib/llm.js';
@@ -64,7 +65,7 @@ app.use((req, res, next) => {
    Windows Docker 数据卷上，外部进程无法同时打开 SQLite 文件。 */
 app.post('/api/admin/backup', async (req, res, next) => {
   try {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const stamp = nowStamp().replace(/[:.]/g, '-');
     const backups = path.join(DATA_DIR, 'backups');
     const dir = path.join(backups, stamp);
     fs.mkdirSync(dir, { recursive: true });
@@ -582,7 +583,7 @@ app.post('/api/publications/pull', wrap(async (req, res) => {
     fallback_reason = err.message;
     imported = importMetrics({});
   }
-  setSetting('last_publication_pull_at', new Date().toISOString());
+  setSetting('last_publication_pull_at', nowStamp());
   res.json({ source, fallback_reason, pulled, imported, ...publicationList() });
 }));
 
@@ -612,7 +613,7 @@ app.post('/api/articles/:id/detail/pull', wrap(async (req, res) => {
   }
   // 在线接口只给正文 / 链接，指标仍以导出为准；两条通道都刷新一次数据
   const imported = importMetrics({});
-  setSetting('last_detail_pull_at', new Date().toISOString());
+  setSetting('last_detail_pull_at', nowStamp());
   res.json({ source, fallback_reason, online, imported, ...articleDetailBundle(id) });
 }));
 
@@ -739,7 +740,7 @@ function runWechatArticleSync(job, nickname, count) {
       const title = String(it.title || '').trim();
       if (!title) { skipped++; continue; }
       const publishedAt = it.publish_time
-        ? new Date(Number(it.publish_time) * 1000).toISOString().slice(0, 16).replace('T', ' ') : null;
+        ? epochStamp(it.publish_time) : null;
       const tnorm = normTitle(title);
       const a = db.prepare('SELECT id, published_at FROM articles WHERE title_norm = ?').get(tnorm)
         || db.prepare(`SELECT id, published_at FROM articles WHERE title_norm LIKE ? AND status != 'draft'`)
@@ -768,7 +769,7 @@ function runWechatArticleSync(job, nickname, count) {
     job.status = 'error';
     job.error = err.message || String(err);
   }).finally(() => {
-    job.finishedAt = new Date().toISOString();
+    job.finishedAt = nowStamp();
     if (wechatSyncRunningId === job.id) wechatSyncRunningId = null;
     // 只保留最近 20 个任务
     const ids = [...wechatSyncJobs.keys()];
@@ -783,7 +784,7 @@ app.post('/api/articles/sync-from-wechat', (req, res) => {
   if (wechatSyncRunningId) return res.status(409).json({ error: '已有同步任务在进行中', jobId: wechatSyncRunningId });
   const count = Math.min(Math.max(Number((req.body || {}).count) || 100, 1), 200);
   const job = { id: 'wsync-' + Date.now().toString(36), status: 'running',
-    startedAt: new Date().toISOString(), finishedAt: null, result: null, error: null };
+    startedAt: nowStamp(), finishedAt: null, result: null, error: null };
   wechatSyncJobs.set(job.id, job);
   wechatSyncRunningId = job.id;
   runWechatArticleSync(job, nickname, count);
@@ -860,7 +861,7 @@ app.post('/api/benchmark/accounts/:id/pull', wrap(async (req, res) => {
     const r = upsertBenchmarkArticle({
       account_id: acct.id, account_name: acct.name,
       title: a.title || '(未取到标题)', url: a.link,
-      published_at: a.publish_time ? new Date(Number(a.publish_time) * 1000).toISOString().slice(0, 16).replace('T', ' ') : null,
+      published_at: epochStamp(a.publish_time),
       digest: a.digest || '', cover: a.cover || '', fetched_via: 'bridge'
     });
     if (r.created) added += 1;
@@ -890,7 +891,7 @@ app.post('/api/benchmark/import-url', wrap(async (req, res) => {
     published_at: parsed.publishedAt || null, digest: parsed.digest || '',
     cover: parsed.cover || '', content_html: parsed.contentHtml,
     content_text: parsed.contentText, fetched_via: 'manual',
-    content_fetched_at: new Date().toISOString().slice(0, 16).replace('T', ' ')
+    content_fetched_at: nowStamp().slice(0, 16)
   });
   res.json({
     ok: true, id: r.id, created: r.created, title: parsed.title,

@@ -3,6 +3,7 @@
  * 每一步都落库，前端轮询可见；单步 REST 与 Agent 工具复用同一批 lib 函数。
  */
 import { randomUUID } from 'node:crypto';
+import { nowStamp } from './time.js';
 import { db } from './db.js';
 import { runSync } from './agent.js';
 import { generateCover } from './image.js';
@@ -110,7 +111,7 @@ async function execute(id, articleId, steps, options) {
   let fatal = '';
 
   for (const key of steps) {
-    const step = { key, label: STEP_LABELS[key], status: 'running', started_at: new Date().toISOString() };
+    const step = { key, label: STEP_LABELS[key], status: 'running', started_at: nowStamp() };
     records.push(step);
     persist(id, { steps_json: JSON.stringify(records), current_step: key });
     const started = Date.now();
@@ -137,7 +138,7 @@ async function execute(id, articleId, steps, options) {
     current_step: '',
     error: fatal || '',
     result_json: JSON.stringify(result),
-    finished_at: new Date().toISOString()
+    finished_at: nowStamp()
   });
 }
 
@@ -177,7 +178,7 @@ export function startPipeline({ article_id, steps, options = {} } = {}) {
               VALUES(?,?,?,'[]','running','')`)
     .run(runId, id, JSON.stringify(want));
   execute(runId, id, want, options).catch(err => {
-    persist(runId, { status: 'failed', error: err.message, finished_at: new Date().toISOString() });
+    persist(runId, { status: 'failed', error: err.message, finished_at: nowStamp() });
   });
   return { id: runId, article_id: id, steps: want };
 }

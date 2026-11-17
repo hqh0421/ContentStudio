@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { nowStamp } from './time.js';
 import { db } from './db.js';
 import { chat, resolveConfig, LIMITS, SKILLS } from './llm.js';
 import { buildSkillText, loadSkill } from './skills.js';
@@ -151,7 +152,7 @@ async function execute(runId, skillKey, task, params) {
           result_json: JSON.stringify(result),
           prompt_tokens: promptTokens,
           completion_tokens: completionTokens,
-          finished_at: new Date().toISOString()
+          finished_at: nowStamp()
         });
         return result;
       }
@@ -218,7 +219,7 @@ async function execute(runId, skillKey, task, params) {
       result_json: JSON.stringify(result),
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,
-      finished_at: new Date().toISOString()
+      finished_at: nowStamp()
     });
     return result;
   } catch (err) {
@@ -228,7 +229,7 @@ async function execute(runId, skillKey, task, params) {
       error: err.message,
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,
-      finished_at: new Date().toISOString()
+      finished_at: nowStamp()
     });
     return { summary: '', artifacts, error: err.message, turns: steps.length };
   }

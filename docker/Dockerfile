@@ -1,11 +1,15 @@
 FROM node:22-alpine
 
+# 北京时间东八区：tzdata 供 SQLite 'localtime' 使用，TZ 供 Node Date 使用
+RUN apk add --no-cache tzdata
+
 WORKDIR /app
 ENV NODE_ENV=production \
     NODE_NO_WARNINGS=1 \
     PORT=8787 \
     DATA_DIR=/data \
-    APP_VERSION=0.4.9
+    TZ=Asia/Shanghai \
+    APP_VERSION=0.4.10
 
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --omit=dev

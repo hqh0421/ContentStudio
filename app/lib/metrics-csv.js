@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, DATA_DIR, setSetting } from './db.js';
 import { normTitle } from './content.js';
+import { nowStamp, localStamp } from './time.js';
 import { CSV_FILES, discoverSources, parseCsv } from './csv-sources.js';
 
 export { discoverSources, parseCsv } from './csv-sources.js';
@@ -67,7 +68,7 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
   const sources = texts
     ? texts.map(t => {
         const spec = CSV_FILES.find(f => t.name === f.name || t.name.startsWith(f.name.replace('.csv', '')));
-        return spec ? { ...spec, file: `上传:${t.name}`, text: t.text, mtime: new Date().toISOString(), bytes: t.text.length } : null;
+        return spec ? { ...spec, file: `上传:${t.name}`, text: t.text, mtime: localStamp(new Date()), bytes: t.text.length } : null;
       }).filter(Boolean)
     : discoverSources(root);
   const read = key => {
@@ -135,7 +136,7 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
     return {
       msgid: recordKey(r), title: String(r['标题'] || ''),
       published_at: normDate(r['发表日期']), publish_type: String(r['发表类型'] || ''),
-      article_id: a?.id ?? null, url: '', source: 'csv', pulled_at: new Date().toISOString()
+      article_id: a?.id ?? null, url: '', source: 'csv', pulled_at: nowStamp()
     };
   }).filter(r => r.msgid && r.msgid !== 'title:');
   stats.publishRecords.upserted = publishRows.length;
@@ -323,7 +324,7 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
     db.prepare(`INSERT INTO wechat_sync_runs(kind,date_from,date_to,matched,updated,error)
                 VALUES('csv-import',?,?,?,?,NULL)`)
       .run(latest[0] || '', latest[latest.length - 1] || '', stats.articles.matched, stats.articles.filled + stats.articles.overwritten);
-    setSetting('last_csv_import_at', new Date().toISOString());
+    setSetting('last_csv_import_at', nowStamp());
   }
   return stats;
 }

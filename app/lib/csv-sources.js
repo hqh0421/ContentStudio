@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { localStamp } from './time.js';
 
 /**
  * 支持带引号、逗号、BOM 的 CSV。这是全项目唯一的 CSV 解析器：
@@ -63,7 +64,7 @@ export function discoverSources(...roots) {
         if (!prev || stat.mtimeMs > prev.mtimeMs) {
           found.set(spec.key, {
             ...spec, file, mtimeMs: stat.mtimeMs,
-            mtime: stat.mtime.toISOString(), bytes: stat.size
+            mtime: localStamp(stat.mtime), bytes: stat.size
           });
         }
       }

@@ -11,6 +11,7 @@
  */
 import { db } from './db.js';
 import { externalFetch } from './net.js';
+import { epochStamp } from './time.js';
 
 const MP_HOST = 'mp.weixin.qq.com';
 
@@ -91,7 +92,7 @@ export function parseArticlePage(html) {
   let publishedAt = match1(html, [/id="publish_time"[^>]*>([\s\S]*?)<\//i, /var createTime = ['"]([^'"]+)['"]/, /publish_time['"]?\s*[:=]\s*['"]([^'"]+)['"]/]);
   if (!publishedAt) {
     const ct = html.match(/var ct = ["'](\d{10})["']/) || html.match(/["']ct["']\s*:\s*["']?(\d{10})/);
-    if (ct) publishedAt = new Date(Number(ct[1]) * 1000).toISOString().slice(0, 16).replace('T', ' ');
+    if (ct) publishedAt = epochStamp(ct[1]);
   }
 
   const rawContent = extractJsContent(html);
