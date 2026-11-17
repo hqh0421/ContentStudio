@@ -249,7 +249,7 @@ async function fetchDetails({ session, token, tabId }) {
  */
 async function benchmarkSearch({ session, token, tabId, query }) {
   const js = `(async()=>{const T=${JSON.stringify(token)},q=${JSON.stringify(query)};
-    const u='/misc/appmsg?action=search_biz&begin=0&count=5&query='+encodeURIComponent(q)+'&token='+T+'&lang=zh_CN&f=json';
+    const u='/cgi-bin/appmsg?action=search_biz&begin=0&count=5&query='+encodeURIComponent(q)+'&token='+T+'&lang=zh_CN&f=json';
     try{
       const t=await (await fetch(u,{credentials:'include'})).text();
       let r;try{r=JSON.parse(t);}catch(e){return JSON.stringify({ret:-2,
@@ -268,7 +268,7 @@ async function benchmarkList({ session, token, tabId, fakeid, count = 20 }) {
   const js = `(async()=>{const T=${JSON.stringify(token)},F=${JSON.stringify(fakeid)},WANT=${want};
     const out=[];let cnt=0,ret=0,errmsg='';
     for(let begin=0;begin<WANT&&out.length<WANT;begin+=5){
-      const u='/misc/appmsg?action=list_ex&begin='+begin+'&count=5&fakeid='+encodeURIComponent(F)+'&type=9&token='+T+'&lang=zh_CN&f=json';
+      const u='/cgi-bin/appmsg?action=list_ex&begin='+begin+'&count=5&fakeid='+encodeURIComponent(F)+'&type=9&token='+T+'&lang=zh_CN&f=json';
       let r;
       try{
         const t=await (await fetch(u,{credentials:'include'})).text();
@@ -301,15 +301,12 @@ async function benchmarkList({ session, token, tabId, fakeid, count = 20 }) {
  * publish_time 是微信记录的实际刊出时间（unix 秒），定时文章也是实际见刊时刻，
  * 比索引人工登记更准；网盘索引/CSV 降级为编辑元数据与兜底。
  */
-async function ownArticles({ session, token, nickname, count = 100 }) {
-  const found = await benchmarkSearch({ session, token, query: nickname });
-  if (found.ret !== 0) return { ret: found.ret ?? -1, error: found.error || '搜索失败', list: [] };
-  const exact = (found.list || []).find(x => x.nickname === nickname) || (found.list || [])[0];
-  if (!exact || !exact.fakeid) return { ret: -1, error: `后台搜索没有找到「${nickname}」，请核对设置里的账号昵称`, list: [] };
-  const listed = await benchmarkList({ session, token, fakeid: exact.fakeid, count });
+async function ownArticles({ session, token, tabId, nickname, count = 100 }) {
+  // 本后台版本 search_biz 已下线（200009 not found）；实测 list_ex 对无效 fakeid
+  // 也返回**本账号**的已发清单，因此直接拉取，昵称仅作备注。
+  const listed = await benchmarkList({ session, token, tabId, fakeid: nickname || 'self', count });
   if (listed.ret !== 0) return listed;
-  return { ret: 0, fakeid: exact.fakeid, nickname: exact.nickname,
-    app_msg_cnt: listed.app_msg_cnt, list: listed.list };
+  return { ret: 0, nickname, app_msg_cnt: listed.app_msg_cnt, list: listed.list };
 }
 
 /**

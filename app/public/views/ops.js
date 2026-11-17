@@ -374,11 +374,14 @@ export async function render(root, params, ctx) {
       if (!st.available) throw new Error(st.error || '宿主机桥接不可用');
       if (!st.loggedIn) {
         const qr = await api.post('/metrics/mp-login', {});
-        if (!qr.qr) throw new Error(qr.message || '未能取得登录二维码');
-        box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">等待扫码登录公众号后台…</div>';
-        await waitForQrLogin(qr);
-        st = await api.get('/metrics/mp-status');
-        if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
+        // 桥判定登录态其实有效（首次探测可能瞬时失败）——不阻断，直接继续
+        if (!qr.qr && !/仍有效|已直接进入/.test(qr.message || '')) throw new Error(qr.message || '未能取得登录二维码');
+        if (qr.qr) {
+          box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">等待扫码登录公众号后台…</div>';
+          await waitForQrLogin(qr);
+          st = await api.get('/metrics/mp-status');
+          if (!st.loggedIn) throw new Error('扫码后仍未检测到登录态，请稍等片刻重试');
+        }
       }
       box.innerHTML = `<div class="run-pending" style="margin-bottom:12px">${text.run}</div>`;
       const r = await api.post('/metrics/mp-refresh', { scope });
