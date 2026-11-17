@@ -148,11 +148,11 @@ function toCsv(cols, rows) {
 
 /** 在已登录页面上下文里 eval JS（base64 包裹，避免 cmd.exe 切碎 & | < >；
     浏览器侧用 TextDecoder 解 UTF-8——atob 本身不解 UTF-8，中文会变乱码）。 */
-async function evalJs(session, js, timeout = 180000) {
+async function evalJs(session, js, timeout = 180000, tabId = '') {
   const b64 = Buffer.from(js, 'utf8').toString('base64');
-  const out = await oc(['browser', session, 'eval',
-    `(async()=>{const js=new TextDecoder().decode(Uint8Array.from(atob('${b64}'),c=>c.charCodeAt(0)));return eval(js);})()`],
-    timeout);
+  const wrapper = `(async()=>{const js=new TextDecoder().decode(Uint8Array.from(atob('${b64}'),c=>c.charCodeAt(0)));return eval(js);})()`;
+  // 必须钉到后台标签页：会话的活动标签页可能是任意网站，相对路径 fetch 会打错域名
+  const out = await oc(['browser', session, 'eval', wrapper, ...(tabId ? ['--tab', tabId] : [])], timeout);
   const s = String(out).trim();
   try { return JSON.parse(s); } catch { return s; }
 }
@@ -162,7 +162,7 @@ async function evalJs(session, js, timeout = 180000) {
  * 提取完读率/阅读时长/点赞在看/分享回流。字段名与平台 article_details 表一一对应。
  * 与旧 CSV 按 msgid 合并，避免某个历史页面失效时丢数据。
  */
-async function fetchDetails({ session, token }) {
+async function fetchDetails({ session, token, tabId }) {
   const pub = path.join(CFG.csvDir, '发表记录.csv');
   if (!fs.existsSync(pub)) throw new Error('缺少发表记录.csv，无法定位单篇详情');
   // 最新文章优先：后台只对近期文章提供单篇详情，老文章会返回错误页。
@@ -205,7 +205,7 @@ async function fetchDetails({ session, token }) {
         }catch(e){out.push({msgid:it.msgid,err:String(e).slice(0,120)});}
       }
       return JSON.stringify(out);})()`;
-    let batch = await evalJs(session, js);
+    let batch = await evalJs(session, js, 180000, tabId);
     if (typeof batch === 'string') { try { batch = JSON.parse(batch); } catch { batch = []; } }
     if (!Array.isArray(batch)) { stopped = true; break; }
     for (const r of batch) {
@@ -247,7 +247,7 @@ async function fetchDetails({ session, token }) {
  * 按名称搜索公众号拿 fakeid，再分页拉对方的已发文章列表（标题/链接/时间，公开信息）。
  * 不需要对方任何授权；内部接口非官方契约且频控严格——每批间隔 sleep，连续失败即停。
  */
-async function benchmarkSearch({ session, token, query }) {
+async function benchmarkSearch({ session, token, tabId, query }) {
   const js = `(async()=>{const T=${JSON.stringify(token)},q=${JSON.stringify(query)};
     const u='/misc/appmsg?action=search_biz&begin=0&count=5&query='+encodeURIComponent(q)+'&token='+T+'&lang=zh_CN&f=json';
     try{
@@ -258,12 +258,12 @@ async function benchmarkSearch({ session, token, query }) {
       return JSON.stringify({ret:(r.base_resp&&r.base_resp.ret)??0,
         list:list.map(x=>({fakeid:x.fakeid||'',nickname:x.nickname||x.nick_name||'',avatar:x.round_head_img||''}))});
     }catch(e){return JSON.stringify({ret:-1,error:String(e).slice(0,120)});}})()`;
-  const out = await evalJs(session, js);
+  const out = await evalJs(session, js, 180000, tabId);
   if (typeof out === 'string') { try { return JSON.parse(out); } catch { return { ret: -1, error: '返回解析失败' }; } }
   return out;
 }
 
-async function benchmarkList({ session, token, fakeid, count = 20 }) {
+async function benchmarkList({ session, token, tabId, fakeid, count = 20 }) {
   const want = Math.max(1, Math.min(Number(count) || 20, 50));
   const js = `(async()=>{const T=${JSON.stringify(token)},F=${JSON.stringify(fakeid)},WANT=${want};
     const out=[];let cnt=0,ret=0,errmsg='';
@@ -289,7 +289,7 @@ async function benchmarkList({ session, token, fakeid, count = 20 }) {
       await new Promise(s=>setTimeout(s,700));
     }
     return JSON.stringify({ret,errmsg,app_msg_cnt:cnt,list:out});})()`;
-  const out = await evalJs(session, js, 180000);
+  const out = await evalJs(session, js, 180000, tabId);
   if (typeof out === 'string') { try { return JSON.parse(out); } catch { return { ret: -1, error: '返回解析失败', list: [] }; } }
   if (!Array.isArray(out.list)) out.list = [];
   return out;
@@ -359,7 +359,7 @@ async function chatgptImage({ session, prompt }) {
       for(let i=0;i<bytes.length;i+=CH) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));
       return JSON.stringify({ret:0,b64:btoa(bin),bytes:bytes.length});
     }catch(e){return JSON.stringify({ret:-1,error:String(e).slice(0,200)});}})()`;
-  const out = await evalJs(session, js, 300000);
+  const out = await evalJs(session, js, 300000, tab.page);
   let r = out;
   if (typeof r === 'string') { try { r = JSON.parse(r); } catch { return { ok: false, error: 'ChatGPT 返回解析失败' }; } }
   if (r.ret !== 0) return { ok: false, error: r.error || `ChatGPT 返回错误 ret=${r.ret}` };
@@ -434,7 +434,7 @@ async function refresh(scope = 'all') {
 async function benchmarkRoute(fn, body) {
   const st = await status();
   if (!st.loggedIn) return { ok: false, needLogin: true, message: '公众号后台未登录，请先在运营页或桥的 /login 扫码' };
-  const out = await fn({ session: st.session, token: st.token, ...body });
+  const out = await fn({ session: st.session, token: st.token, tabId: st.tabId, ...body });
   return { ok: out.ret === 0, needLogin: false, ...out };
 }
 
