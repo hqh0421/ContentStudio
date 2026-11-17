@@ -212,8 +212,11 @@ function upsertArticle(rec) {
   const existing = db.prepare('SELECT id, source FROM articles WHERE title_norm = ?').get(rec.titleNorm);
   if (existing) {
     if (existing.source === 'wechat-import') {
+      // 指标列用 COALESCE 保护：数据源（文章累计等）只覆盖近期文章，
+      // 缺数时保留库内已有值，绝不能把老文章的累计阅读抹成 NULL（0.4.7 修复的覆盖率回退根因）。
       db.prepare(`UPDATE articles SET no=?, title=?, platform=?, status=?, published_at=?, type=?, topic=?, industry=?,
-        summary=?, content_md=?, reads=?, shares=?, follows=?, favorites=?, msgid=?, source='wechat-import',
+        summary=?, content_md=?, reads=COALESCE(?, reads), shares=COALESCE(?, shares),
+        follows=COALESCE(?, follows), favorites=COALESCE(?, favorites), msgid=?, source='wechat-import',
         updated_at=datetime('now','localtime') WHERE id=?`)
         .run(rec.no, rec.title, 'wechat', rec.status, rec.publishedAt, rec.type, rec.topic, rec.industry,
           rec.summary, rec.contentMd, rec.reads, rec.shares, rec.follows, rec.favorites, rec.msgid, existing.id);
