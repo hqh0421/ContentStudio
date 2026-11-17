@@ -37,7 +37,7 @@ function pick(...vals) {
 }
 
 function articleIndex() {
-  const rows = db.prepare(`SELECT id,title,title_norm,msgid,published_at,reads,shares,favorites FROM articles`).all();
+  const rows = db.prepare(`SELECT id,title,title_norm,msgid,published_at,reads,shares,follows,favorites FROM articles`).all();
   const byTitle = new Map();
   const byMsgid = new Map();
   for (const r of rows) {
@@ -266,7 +266,7 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
         ON CONFLICT(date,title) DO UPDATE SET article_id=COALESCE(excluded.article_id,promotion_records.article_id),
         beans=excluded.beans, cny=excluded.cny, observed_follows=excluded.observed_follows, note=excluded.note`);
     const fillReads = db.prepare('UPDATE articles SET reads=?, updated_at=datetime(\'now\',\'localtime\') WHERE id=? AND reads IS NULL');
-    const fillShareFav = db.prepare(`UPDATE articles SET shares=COALESCE(?, shares), favorites=COALESCE(?, favorites),
+    const fillShareFav = db.prepare(`UPDATE articles SET shares=COALESCE(?, shares), favorites=COALESCE(?, favorites), follows=COALESCE(?, follows),
         updated_at=datetime('now','localtime') WHERE id=?`);
 
     db.exec('BEGIN');
@@ -296,7 +296,7 @@ export function importMetrics({ root = IMPORT_DIR, dryRun = false, overwrite = f
       }
       for (const p of conversionFill) {
         if (p.reads != null) fillReads.run(p.reads, p.id);
-        if (p.shares != null || p.favorites != null) fillShareFav.run(p.shares ?? null, p.favorites ?? null, p.id);
+        if (p.shares != null || p.favorites != null || p.follows != null) fillShareFav.run(p.shares ?? null, p.favorites ?? null, p.follows ?? null, p.id);
       }
       for (const r of publishRows) {
         updPublishRecord.run(r.msgid, r.title, r.published_at, r.publish_type,

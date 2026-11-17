@@ -777,14 +777,29 @@ function runWechatArticleSync(job, nickname, count) {
           const info = db.prepare(`INSERT INTO articles(title, title_norm, platform, status, summary, content_md, published_at, source)
             VALUES (?, ?, 'wechat', 'published', ?, '', ?, 'wechat-api')`)
             .run(g.title.slice(0, 200), g.tnorm, String(g.digest).slice(0, 140), publishedAt);
-          claimedTitles.add(g.tnorm);
           createdItems.push({ id: Number(info.lastInsertRowid), title: g.title.slice(0, 26), published_at: publishedAt });
         } catch { skipped++; }   // title_norm 唯一键兜底（前缀匹配没接住的极端重名）
       }
     }
+    // 发布记录日期校正：发表记录 CSV 的「发表日期」是发表动作日（定时文会早一天），
+    // 以 list_ex 实际刊出时刻为准回写（msgid = appmsgid_itemidx），并计数入结果
+    let recordDateFixes = 0;
+    const updRecDate = db.prepare('UPDATE wechat_publish_records SET published_at = ? WHERE msgid = ?');
+    for (const it of out.list || []) {
+      if (!it.appmsgid || it.publish_time == null) continue;
+      const stamp = epochStamp(it.publish_time);
+      if (!stamp) continue;
+      const msgid = `${it.appmsgid}_${it.itemidx || 1}`;
+      const rec = db.prepare('SELECT published_at FROM wechat_publish_records WHERE msgid = ?').get(msgid);
+      if (rec && rec.published_at && rec.published_at.slice(0, 10) !== stamp.slice(0, 10)) {
+        updRecDate.run(stamp, msgid);
+        recordDateFixes++;
+      }
+    }
     setSetting('wechat.nickname', nickname);
     job.result = { nickname: out.nickname || nickname, fetched: (out.list || []).length,
-      accountTotal: out.app_msg_cnt ?? null, matched, created: createdItems, dateChanges, skipped };
+      accountTotal: out.app_msg_cnt ?? null, matched, created: createdItems, dateChanges,
+      recordDateFixes, skipped };
     job.status = 'done';
   }).catch(err => {
     job.status = 'error';

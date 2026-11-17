@@ -283,6 +283,7 @@ async function benchmarkList({ session, token, tabId, fakeid, count = 20 }) {
         const link=a.link||a.content_url||'';
         if(!link) continue;
         out.push({title:a.title||'',link,publish_time:a.publish_time||a.update_time||null,
+        appmsgid:a.appmsgid||null,itemidx:a.itemidx||null,
           digest:a.digest||'',cover:a.cover||''});
         if(out.length>=WANT) break;
       }
