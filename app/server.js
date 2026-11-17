@@ -16,7 +16,7 @@ import {
 import {
   IMPORT_DIR, discoverSources, importMetrics
 } from './lib/metrics-csv.js';
-import { mpStatus, mpLogin, mpRefresh, benchmarkSearch, benchmarkList } from './lib/mp-bridge.js';
+import { mpStatus, mpLogin, mpRefresh, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
 import { listSkills } from './lib/skills.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
@@ -465,7 +465,7 @@ app.get('/api/agent/runs/:id', (req, res) => {
 const SETTING_KEYS = new Set([
   'net.proxy_enabled', 'net.proxy_url', 'net.proxy_hosts',
   'image.provider', 'image.model', 'image.api_key',
-  'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push'
+  'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push', 'wechat.nickname'
 ]);
 
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -720,6 +720,54 @@ app.get('/api/pipeline/runs/:id', (req, res) => {
   if (!run) return res.status(404).json({ error: '流水线任务不存在' });
   res.json(run);
 });
+
+/* ---------- 微信同步文章清单（0.4.6）：数据权威级第一来源 ---------- */
+
+/** 微信为第一信息源：走桥的 opencli 会话通道拉本账号全量已发清单（实际刊出时间戳）。
+    幂等 upsert——已存在的稿件按标题匹配（全等 → 12 字前缀），只校正见刊日期；
+    新文章直接以 published 入库（正文留空，本地索引后续只补类型/话题等编辑元数据，
+    且 import-wechat 对 source='wechat-api' 的稿件不覆盖）。本地索引/CSV 降为兜底。 */
+app.post('/api/articles/sync-from-wechat', wrap(async (req, res) => {
+  const nickname = String((req.body || {}).nickname
+    || getSetting('wechat.nickname', '') || process.env.WECHAT_NICKNAME || '').trim();
+  if (!nickname) return res.status(400).json({ error: '第一次使用请填写本账号昵称（会保存，之后不再询问）' });
+  const count = Math.min(Math.max(Number((req.body || {}).count) || 100, 1), 200);
+  const out = await ownArticles(nickname, count);
+  if (!out.ok) throw new Error(out.needLogin ? out.message
+    : (out.error || `后台返回错误 ret=${out.ret}${out.errmsg ? ` ${out.errmsg}` : ''}`));
+  const dateChanges = []; const createdItems = [];
+  let matched = 0; let skipped = 0;
+  for (const it of out.list || []) {
+    const title = String(it.title || '').trim();
+    if (!title) { skipped++; continue; }
+    const publishedAt = it.publish_time
+      ? new Date(Number(it.publish_time) * 1000).toISOString().slice(0, 16).replace('T', ' ') : null;
+    const tnorm = normTitle(title);
+    const a = db.prepare('SELECT id, published_at FROM articles WHERE title_norm = ?').get(tnorm)
+      || db.prepare(`SELECT id, published_at FROM articles WHERE title_norm LIKE ? AND status != 'draft'`)
+          .get(tnorm.slice(0, 12) + '%');
+    if (a) {
+      matched++;
+      if (publishedAt && String(a.published_at || '').slice(0, 10) !== publishedAt.slice(0, 10)) {
+        dateChanges.push({ id: a.id, title: title.slice(0, 24), before: a.published_at, after: publishedAt });
+      }
+      db.prepare(`UPDATE articles SET published_at = COALESCE(?, published_at),
+          updated_at = datetime('now','localtime') WHERE id = ?`).run(publishedAt, a.id);
+    } else {
+      try {
+        const info = db.prepare(`INSERT INTO articles(title, title_norm, platform, status, summary, content_md, published_at, source)
+          VALUES (?, ?, 'wechat', 'published', ?, '', ?, 'wechat-api')`)
+          .run(title.slice(0, 200), tnorm, String(it.digest || '').slice(0, 140), publishedAt);
+        createdItems.push({ id: Number(info.lastInsertRowid), title: title.slice(0, 26), published_at: publishedAt });
+      } catch { skipped++; }   // title_norm 唯一键兜底（前缀匹配没接住的极端重名）
+    }
+  }
+  setSetting('wechat.nickname', nickname);
+  res.json({ ok: true, nickname: out.nickname || nickname, fetched: (out.list || []).length,
+    accountTotal: out.app_msg_cnt ?? null, matched, created: createdItems,
+    dateChanges, skipped,
+    note: '微信为第一信息源：日期已按微信实际刊出时间校正；本地索引/CSV 只补编辑元数据（类型/话题/正文）与兜底' });
+}));
 
 /* ---------- 对标账号内容（0.4.2）---------- */
 

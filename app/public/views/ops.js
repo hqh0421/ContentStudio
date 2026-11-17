@@ -168,6 +168,7 @@ export async function render(root, params, ctx) {
       <button class="btn btn-sm" id="pull-pubs">拉取发表记录</button>
       <button class="btn btn-sm" id="sync-recent">拉取最近 7 天</button>
       <button class="btn btn-sm" id="sync-missing">补历史缺口</button>
+      <button class="btn btn-sm" id="sync-articles">从微信同步文章</button>
       <button class="btn btn-sm" id="audit-drafts">复核草稿箱排版</button>
     </div>
   </div>
@@ -238,6 +239,49 @@ export async function render(root, params, ctx) {
       box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
       toast('导入失败，请看页面上的说明', 'err');
     } finally { btn.disabled = false; }
+  };
+
+  /* 从微信同步文章清单（0.4.6）：数据权威级第一来源。
+     走后台「查找文章」通道拉本账号全量已发列表（含实际刊出时间），
+     幂等——已入库的只校正见刊日期，新文章直接入库等索引补编辑元数据。 */
+  const runSyncArticles = async (btn, nickname) => {
+    const box = root.querySelector('#sync-result');
+    btn.disabled = true;
+    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在从微信后台拉取本账号全量文章清单（约 1 分钟）…</div>';
+    try {
+      const r = await api.post('/articles/sync-from-wechat', { nickname, count: 100 });
+      const lines = [`拉到 ${r.fetched} 篇（后台总量 ${r.accountTotal ?? '—'}）· 匹配站内 ${r.matched} 篇 · 新入库 ${r.created.length} 篇`];
+      if (r.dateChanges.length) {
+        lines.push(`按微信刊出时间校正日期 ${r.dateChanges.length} 篇：`
+          + r.dateChanges.slice(0, 5).map(d => `#${d.id} ${d.before || '未登记'} → ${d.after}`).join('；')
+          + (r.dateChanges.length > 5 ? '…' : ''));
+      }
+      if (r.created.length) {
+        lines.push('新入库：' + r.created.map(c => `#${c.id}《${c.title}》${c.published_at ? `（${c.published_at.slice(0, 10)}）` : ''}`).join('、'));
+      }
+      await refresh(lines.join(' · '));
+      toast('微信文章清单已同步，日期以微信为准');
+    } catch (err) {
+      box.innerHTML = `<div class="run-fail" style="margin-bottom:12px">${esc(err.message)}</div>`;
+      toast('微信同步未完成，请看页面说明', 'err');
+    } finally { btn.disabled = false; }
+  };
+  const doSyncArticles = async btn => {
+    const saved = localStorage.getItem('cs.wechat.nickname') || '';
+    if (saved) return runSyncArticles(btn, saved);
+    const modal = openModal({
+      title: '从微信同步文章 · 首次设置',
+      sub: '数据以微信为准：走你后台的「查找文章」通道拉本账号全量已发清单（含实际刊出时间），本地索引只作编辑元数据兜底。只需填一次昵称。',
+      okText: '开始同步',
+      body: '<div class="field"><label>本账号昵称（后台显示的账号名）</label><input type="text" id="sa-nick" placeholder="如：千智启源"></div>',
+      onOk: async wrap => {
+        const v = wrap.querySelector('#sa-nick').value.trim();
+        if (!v) { toast('昵称不能为空', 'err'); return false; }
+        localStorage.setItem('cs.wechat.nickname', v);
+        await runSyncArticles(btn, v);
+      }
+    });
+    setTimeout(() => modal.wrap.querySelector('#sa-nick')?.focus(), 50);
   };
 
   /* 平台点拉取 → 未登录弹二维码 → 扫码后自动继续取数。
@@ -404,6 +448,7 @@ export async function render(root, params, ctx) {
   }
   root.querySelector('#sync-recent')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'web'));
   root.querySelector('#sync-missing')?.addEventListener('click', e => doBackendRefresh(e.currentTarget, 'web', 'missing'));
+  root.querySelector('#sync-articles')?.addEventListener('click', e => doSyncArticles(e.currentTarget));
   root.querySelector('#audit-drafts')?.addEventListener('click', e => doAuditDrafts(e.currentTarget));
 
   root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.tab; render(root, params, ctx); }));

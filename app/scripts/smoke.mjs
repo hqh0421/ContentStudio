@@ -186,6 +186,13 @@ check('对标文章列表接口', bmArticles.status === 200 && Array.isArray(bmA
 const badImport = await post('/api/benchmark/import-url', { url: 'https://example.com/not-mp' });
 check('非微信链接被拒（SSRF 防护）', badImport.status === 400,
   badImport.data?.error || '');
+/* 微信同步文章（0.4.6）：接口在线即可响应——未配置昵称 400；桥未登录报 needLogin 类错误（>=400）；
+   桥在线且已登录则 200。三种形态都算通过，只要响应结构化且带 ok 或 error/message。 */
+const syncArticles = await post('/api/articles/sync-from-wechat', {});
+check('微信同步文章接口在线', syncArticles.status === 200
+  ? syncArticles.data?.ok === true
+  : syncArticles.status >= 400 && Boolean(syncArticles.data?.error || syncArticles.data?.message),
+  `HTTP ${syncArticles.status} · ${String(syncArticles.data?.error || syncArticles.data?.message || 'ok').slice(0, 60)}`);
 
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

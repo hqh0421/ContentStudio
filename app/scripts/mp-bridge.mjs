@@ -291,6 +291,23 @@ async function benchmarkList({ session, token, fakeid, count = 20 }) {
   return out;
 }
 
+/**
+ * 本账号文章清单（0.4.6）：数据权威级第一来源。复用对标通道的 search_biz + list_ex，
+ * 按本账号昵称搜出 fakeid 后分页拉自己的已发列表（标题/链接/发布时间戳/摘要/封面）。
+ * publish_time 是微信记录的实际刊出时间（unix 秒），定时文章也是实际见刊时刻，
+ * 比索引人工登记更准；网盘索引/CSV 降级为编辑元数据与兜底。
+ */
+async function ownArticles({ session, token, nickname, count = 100 }) {
+  const found = await benchmarkSearch({ session, token, query: nickname });
+  if (found.ret !== 0) return { ret: found.ret ?? -1, error: found.error || '搜索失败', list: [] };
+  const exact = (found.list || []).find(x => x.nickname === nickname) || (found.list || [])[0];
+  if (!exact || !exact.fakeid) return { ret: -1, error: `后台搜索没有找到「${nickname}」，请核对设置里的账号昵称`, list: [] };
+  const listed = await benchmarkList({ session, token, fakeid: exact.fakeid, count });
+  if (listed.ret !== 0) return listed;
+  return { ret: 0, fakeid: exact.fakeid, nickname: exact.nickname,
+    app_msg_cnt: listed.app_msg_cnt, list: listed.list };
+}
+
 /** 唯一真源复制：网盘最新九类 -> 平台数据卷 import/，两份内容完全一致。 */
 function syncToImport() {
   fs.mkdirSync(CFG.importDir, { recursive: true });
@@ -373,7 +390,8 @@ const ROUTES = {
     return refresh(scope);
   },
   'POST /benchmark-search': body => benchmarkRoute(benchmarkSearch, body),
-  'POST /benchmark-list': body => benchmarkRoute(benchmarkList, body)
+  'POST /benchmark-list': body => benchmarkRoute(benchmarkList, body),
+  'POST /own-articles': body => benchmarkRoute(ownArticles, body)
 };
 
 const server = http.createServer(async (req, res) => {

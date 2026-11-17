@@ -68,3 +68,11 @@ export function benchmarkSearch(query) {
 export function benchmarkList(fakeid, count = 20) {
   return call('/benchmark-list', { method: 'POST', body: { fakeid, count }, timeout: 300000 });
 }
+
+/**
+ * 本账号文章清单（数据权威级第一来源）：按昵称搜自己的 fakeid 后拉已发列表，
+ * publish_time 为微信记录的实际刊出时间。count 默认 100，桥内分批 + 频控。
+ */
+export function ownArticles(nickname, count = 100) {
+  return call('/own-articles', { method: 'POST', body: { nickname, count }, timeout: 300000 });
+}
