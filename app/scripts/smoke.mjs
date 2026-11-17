@@ -186,13 +186,14 @@ check('对标文章列表接口', bmArticles.status === 200 && Array.isArray(bmA
 const badImport = await post('/api/benchmark/import-url', { url: 'https://example.com/not-mp' });
 check('非微信链接被拒（SSRF 防护）', badImport.status === 400,
   badImport.data?.error || '');
-/* 微信同步文章（0.4.6）：接口在线即可响应——未配置昵称 400；桥未登录报 needLogin 类错误（>=400）；
-   桥在线且已登录则 200。三种形态都算通过，只要响应结构化且带 ok 或 error/message。 */
+/* 微信同步文章（0.4.6 / 0.4.8 异步任务）：未配置昵称 400；未知任务轮询 404。
+   （带昵称的 202 + 轮询链路依赖桥登录态，属浏览器/人工验收范围） */
 const syncArticles = await post('/api/articles/sync-from-wechat', {});
-check('微信同步文章接口在线', syncArticles.status === 200
-  ? syncArticles.data?.ok === true
-  : syncArticles.status >= 400 && Boolean(syncArticles.data?.error || syncArticles.data?.message),
-  `HTTP ${syncArticles.status} · ${String(syncArticles.data?.error || syncArticles.data?.message || 'ok').slice(0, 60)}`);
+check('微信同步文章接口（无昵称 400）', syncArticles.status === 400,
+  syncArticles.data?.error || '');
+const bogusJob = await get('/api/articles/sync-from-wechat/wsync-nonexistent');
+check('同步任务轮询接口（未知任务 404）', bogusJob.status === 404,
+  bogusJob.data?.error || '');
 
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

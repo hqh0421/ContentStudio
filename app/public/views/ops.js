@@ -241,15 +241,26 @@ export async function render(root, params, ctx) {
     } finally { btn.disabled = false; }
   };
 
-  /* 从微信同步文章清单（0.4.6）：数据权威级第一来源。
-     走后台「查找文章」通道拉本账号全量已发列表（含实际刊出时间），
-     幂等——已入库的只校正见刊日期，新文章直接入库等索引补编辑元数据。 */
+  /* 从微信同步文章清单（0.4.6 / 0.4.8 改异步任务）：数据权威级第一来源。
+     POST 立即拿 jobId，轮询进度——长挂同步请求经 Docker 代理易被掐断（0.4.6 线上实测）。 */
   const runSyncArticles = async (btn, nickname) => {
     const box = root.querySelector('#sync-result');
     btn.disabled = true;
-    box.innerHTML = '<div class="run-pending" style="margin-bottom:12px">正在从微信后台拉取本账号全量文章清单（约 1 分钟）…</div>';
+    const wait = ms => new Promise(r => setTimeout(r, ms));
     try {
-      const r = await api.post('/articles/sync-from-wechat', { nickname, count: 100 });
+      const start = await api.post('/articles/sync-from-wechat', { nickname, count: 100 });
+      const jobId = start.jobId;
+      let elapsed = 0;
+      let job = null;
+      while (elapsed < 480000) {
+        await wait(2500); elapsed += 2500;
+        box.innerHTML = `<div class="run-pending" style="margin-bottom:12px">正在从微信后台拉取本账号全量文章清单…（已等待 ${Math.round(elapsed / 1000)} 秒）</div>`;
+        job = await api.get('/articles/sync-from-wechat/' + jobId);
+        if (job.status !== 'running') break;
+      }
+      if (!job || job.status === 'running') throw new Error('同步超时（8 分钟），请稍后重试');
+      if (job.status === 'error') throw new Error(job.error || '同步失败');
+      const r = job.result;
       const lines = [`拉到 ${r.fetched} 篇（后台总量 ${r.accountTotal ?? '—'}）· 匹配站内 ${r.matched} 篇 · 新入库 ${r.created.length} 篇`];
       if (r.dateChanges.length) {
         lines.push(`按微信刊出时间校正日期 ${r.dateChanges.length} 篇：`
