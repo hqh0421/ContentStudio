@@ -766,10 +766,11 @@ function runWechatArticleSync(job, nickname, count) {
     const entries = [...agg.entries()].map(([tnorm, g]) => ({ tnorm, ...g }))
       .sort((x, y) => (x.ms ?? Infinity) - (y.ms ?? Infinity));
     const claimed = new Set();   // 本轮已归属的稿件 id，防重复清单记录二次写入
+    let statusFixes = 0;
     for (const g of entries) {
       const publishedAt = g.ms != null ? epochStamp(g.ms / 1000) : null;
-      const a = db.prepare('SELECT id, published_at FROM articles WHERE title_norm = ?').get(g.tnorm)
-        || db.prepare(`SELECT id, published_at FROM articles WHERE title_norm LIKE ? AND status != 'draft'`)
+      const a = db.prepare('SELECT id, published_at, status FROM articles WHERE title_norm = ?').get(g.tnorm)
+        || db.prepare(`SELECT id, published_at, status FROM articles WHERE title_norm LIKE ? AND status != 'draft'`)
             .get(g.tnorm.slice(0, 12) + '%');
       if (a) {
         if (claimed.has(a.id)) { skipped++; continue; }   // 同稿重复记录，跳过
@@ -777,6 +778,12 @@ function runWechatArticleSync(job, nickname, count) {
         matched++;
         if (publishedAt && String(a.published_at || '').slice(0, 10) !== publishedAt.slice(0, 10)) {
           dateChanges.push({ id: a.id, title: g.title.slice(0, 24), before: a.published_at, after: publishedAt });
+        }
+        // 状态校正（ADR-8 微信优先）：稿件出现在微信已发清单里 = 已实际发表，
+        // 平台侧 draft/scheduled 一律纠正（本机索引「已推草稿箱」备注曾被误判为草稿）
+        if (a.status && a.status !== 'published') {
+          db.prepare("UPDATE articles SET status = 'published' WHERE id = ?").run(a.id);
+          statusFixes++;
         }
         db.prepare(`UPDATE articles SET published_at = COALESCE(?, published_at),
             updated_at = datetime('now','localtime') WHERE id = ?`).run(publishedAt, a.id);
@@ -838,7 +845,7 @@ function runWechatArticleSync(job, nickname, count) {
     setSetting('wechat.nickname', nickname);
     job.result = { nickname: out.nickname || nickname, fetched: (out.list || []).length,
       accountTotal: out.app_msg_cnt ?? null, matched, created: createdItems, dateChanges,
-      recordDateFixes, coverFilled, skipped };
+      recordDateFixes, statusFixes, coverFilled, skipped };
     job.status = 'done';
   }).catch(err => {
     job.status = 'error';
