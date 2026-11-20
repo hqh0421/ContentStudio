@@ -315,6 +315,8 @@ ensureColumn('topics', 'run_id', 'run_id TEXT');
 /* 日志追溯：把触发任务的请求 traceId 存进 run 记录，连接结构化日志行（0.4.25） */
 ensureColumn('agent_runs', 'trace_id', 'trace_id TEXT');
 ensureColumn('pipeline_runs', 'trace_id', 'trace_id TEXT');
+/* 微信同步文章清单（0.4.6）需要存公开页链接，供正文按需拉取与「看原文」 */
+ensureColumn('articles', 'url', "url TEXT DEFAULT ''");
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);

@@ -123,6 +123,7 @@ export async function render(root, params, ctx) {
                 ${t.status === 'undecided' ? `<button class="btn btn-sm" data-adopt="${t.id}">拍板</button><button class="btn btn-sm" data-reject="${t.id}">弃用</button>` : ''}
                 ${t.status === 'adopted' ? `<button class="btn btn-sm" data-draft="${t.id}">开始创作</button>` : ''}
                 ${t.status === 'rejected' ? `<button class="btn btn-sm" data-restore="${t.id}">恢复</button>` : ''}
+                <button class="btn btn-sm" data-del-topic="${t.id}" title="物理删除，不可恢复">删除</button>
               </span>
             </div>
             <div class="hr-text">${esc(t.risk || '')}</div>
@@ -213,6 +214,18 @@ export async function render(root, params, ctx) {
   root.querySelectorAll('[data-restore]').forEach(el => el.addEventListener('click', async () => {
     await api.patch('/topics/' + el.dataset.restore, { status: 'undecided' });
     toast('已恢复'); render(root, params, ctx);
+  }));
+  root.querySelectorAll('[data-del-topic]').forEach(el => el.addEventListener('click', () => {
+    const t = topics.find(x => String(x.id) === el.dataset.delTopic);
+    const modal = openModal({
+      title: '删除这张选题？',
+      sub: '删除 = 物理移除、不可恢复（与「弃用」不同：弃用保留记录、可随时恢复）。删除后不再出现在任何分区。',
+      okText: '确认删除',
+      onOk: async () => {
+        await api.del('/topics/' + el.dataset.delTopic);
+        toast('已删除'); render(root, params, ctx);
+      }
+    });
   }));
   root.querySelectorAll('[data-draft]').forEach(el => el.addEventListener('click', () => {
     const t = topics.find(x => String(x.id) === el.dataset.draft);

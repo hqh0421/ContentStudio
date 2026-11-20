@@ -400,6 +400,38 @@ function titleSimilarity(a, b) {
   return 2 * hit / (A.size + B.size);
 }
 
+/** 已发对账自动退役（免登录）：待拍板选题命中站内已发布文章 → 自动移入 E·退役/暂缓 留档。
+    判定优先 source_article_id（权威链路，标题可能已被提炼改写），退而求其次才用标题相似度。
+    数据来源 = 站内已发文章表（微信同步 + 导入共建），不依赖桥登录态。容器启动与每次同步完成后各扫一遍。 */
+function retirePublishedDupTopics() {
+  const pubs = db.prepare("SELECT id, title, title_norm, published_at, reads FROM articles WHERE status = 'published'").all();
+  const undecided = db.prepare("SELECT id, title, risk, source_article_id FROM topics WHERE status='undecided' AND section != 'E'").all();
+  let retired = 0;
+  for (const t of undecided) {
+    const tn = normTitle(t.title);
+    // 1) 权威：来源文章已发表（source_article_id 直连）
+    let hit = t.source_article_id
+      ? pubs.find(p => p.id === t.source_article_id)
+      : null;
+    // 2) 兜底：标题归一化相同 / 前 12 字一致 / 相似度达标
+    if (!hit) {
+      const tn2 = normTitle(t.title);
+      hit = pubs.find(p => {
+        const pn = p.title_norm || normTitle(p.title);
+        return pn && tn2 && (pn === tn2 || pn.slice(0, 12) === tn2.slice(0, 12) || titleSimilarity(pn, tn2) >= 0.75);
+      });
+    }
+    if (!hit) continue;
+    const date = hit.published_at ? String(hit.published_at).slice(0, 10) : '';
+    const note = `该题原型已于${date}发表（阅读 ${hit.reads ?? '未登记'}）· 站内已发对账自动退役`;
+    db.prepare(`UPDATE topics SET section = 'E',
+        risk = CASE WHEN IFNULL(risk,'') = '' THEN ? ELSE risk || ' · ' || ? END
+        WHERE id = ? AND risk NOT LIKE '%自动退役%'`).run(note, note, t.id);
+    retired++;
+  }
+  return retired;
+}
+
 app.get('/api/topics', (req, res) => {
   const { section = '', status = '', } = req.query;
   const where = [], params = [];
@@ -453,6 +485,13 @@ app.post('/api/topics', (req, res) => {
       VALUES(?,?,?,'undecided','[]',?,?,?)`)
     .run(section, String(title).trim(), angle, JSON.stringify(five_dim), risk, source_article_id);
   res.status(201).json({ id: info.lastInsertRowid, dup_published: dup });
+});
+
+/** 物理删除选题（与弃用不同：弃用保留记录可恢复，删除不可恢复）。级联不涉及稿件。 */
+app.delete('/api/topics/:id', (req, res) => {
+  const out = db.prepare('DELETE FROM topics WHERE id = ?').run(Number(req.params.id));
+  if (!out.changes) return res.status(404).json({ error: '选题不存在或已删除' });
+  res.json({ ok: true });
 });
 
 app.patch('/api/topics/:id', (req, res) => {
@@ -816,7 +855,7 @@ function runWechatArticleSync(job, nickname, count) {
     if (!out.ok) throw new Error(out.needLogin ? out.message
       : (out.error || `后台返回错误 ret=${out.ret}${out.errmsg ? ` ${out.errmsg}` : ''}`));
     const dateChanges = []; const createdItems = [];
-    let matched = 0; let skipped = 0; let coverFilled = 0;
+    let matched = 0; let skipped = 0; let coverFilled = 0; let retired = 0; let statusFixes = 0;
     // 已有封面不重复下载：cover_path 指向 /media/<id>/<file>，落盘在 MEDIA_DIR 下；
     // 文件被手工清掉（换机/清缓存）才重新回填。远程 URL 视为可用，不覆盖。
     const coverReady = p => {
@@ -856,7 +895,6 @@ function runWechatArticleSync(job, nickname, count) {
     const entries = [...agg.entries()].map(([tnorm, g]) => ({ tnorm, ...g }))
       .sort((x, y) => (x.ms ?? Infinity) - (y.ms ?? Infinity));
     const claimed = new Set();   // 本轮已归属的稿件 id，防重复清单记录二次写入
-    let statusFixes = 0;
     for (const g of entries) {
       const publishedAt = g.ms != null ? epochStamp(g.ms / 1000) : null;
       const a = db.prepare('SELECT id, published_at, status, cover_path FROM articles WHERE title_norm = ?').get(g.tnorm)
@@ -932,10 +970,13 @@ function runWechatArticleSync(job, nickname, count) {
         recordDateFixes++;
       }
     }
+    // 已发对账自动退役（0.4.22）：待拍板选题命中微信已发清单 = 该题已发表过，
+    // 自动移入 E·退役/暂缓 留档（复盘价值保留），不再占待拍板队列冒充新题
+    retired += retirePublishedDupTopics();
     setSetting('wechat.nickname', nickname);
     job.result = { nickname: out.nickname || nickname, fetched: (out.list || []).length,
       accountTotal: out.app_msg_cnt ?? null, matched, created: createdItems, dateChanges,
-      recordDateFixes, statusFixes, coverFilled, skipped };
+      recordDateFixes, statusFixes, coverFilled, retired, skipped };
     job.status = 'done';
   }).catch(err => {
     job.status = 'error';
@@ -1125,6 +1166,20 @@ app.get('/api/articles/sync-from-wechat/:jobId', (req, res) => {
 
 /* ---------- 对标账号内容（0.4.2）---------- */
 
+/* ---------- 对标账号内容（0.4.2）---------- */
+
+/** 删除稿件（物理移除）：已发布稿件不可删（保数据完整），仅限草稿/未命名测试稿。 */
+app.delete('/api/articles/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT id, status, title FROM articles WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: '稿件不存在' });
+  if (row.status === 'published') return res.status(400).json({ error: '已发布稿件不可删除（保数据完整），如需下架请改状态为 archived' });
+  db.prepare('DELETE FROM articles WHERE id = ?').run(id);
+  db.prepare('DELETE FROM cover_generations WHERE article_id = ?').run(id);
+  db.prepare('DELETE FROM wechat_drafts WHERE article_id = ?').run(id);
+  res.json({ ok: true, deleted: row.title });
+});
+
 app.get('/api/benchmark/accounts', (req, res) => {
   const items = db.prepare(`
     SELECT a.id, a.name, a.fakeid IS NOT NULL AND a.fakeid != '' AS fakeidReady,
@@ -1271,6 +1326,11 @@ app.use((err, req, res, next) => {
 
 const server = app.listen(PORT, () => {
   log.info('server started', { version: APP_VERSION, port: PORT, data_dir: DATA_DIR, auth: AUTH_PASS ? 'on' : 'off' });
+  // 启动即扫一遍：待拍板选题命中站内已发文章的，自动退役到 E 区（免登录）
+  try {
+    const n = retirePublishedDupTopics();
+    if (n) log.info('已发对账', { retired: n });
+  } catch (err) { log.error('已发对账退役扫描失败', { error: err.message }); }
 });
 
 process.on('SIGTERM', () => server.close(() => db.close()));
