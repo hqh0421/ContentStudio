@@ -11,7 +11,7 @@ services:
       # 构建上下文仍是仓库根目录，Dockerfile 里的 COPY 路径不变
       context: ..
       dockerfile: docker/Dockerfile
-    image: contentstudio:0.4.24
+    image: contentstudio:0.4.25
     container_name: contentstudio
     ports:
       # 默认只绑本机；局域网访问改成 "8787:8787"，并同时设置 AUTH_USER/AUTH_PASS
@@ -21,7 +21,7 @@ services:
       - ../.env
     environment:
       DATA_DIR: /data
-      APP_VERSION: "0.4.24"
+      APP_VERSION: "0.4.25"
       NODE_NO_WARNINGS: "1"
       CS_IN_DOCKER: "1"
       # 容器内访问宿主机的 7892 代理（Windows/macOS Docker Desktop 也兼容）
@@ -41,3 +41,10 @@ services:
       # 相对路径以本文件所在目录为基准，仓库根目录的 app/data 挂到容器 /data
       - ../app/data:/data
     restart: unless-stopped
+    # 结构化日志同时落盘 app/data/logs/（按天轮转）；这里限制容器 stdout 的 json-file，
+    # 避免长跑把 Docker 默认无限增长的日志撑爆磁盘。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

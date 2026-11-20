@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getSetting } from './db.js';
+import { log } from './logger.js';
 import { externalFetch, publicNet } from './net.js';
 
 const CONFIG_PATH = path.join(process.cwd(), 'config', 'agents.json');
@@ -126,12 +127,24 @@ export async function chat({ messages, tools, temperature, maxTokens, signal }) 
     const choice = json.choices?.[0];
     if (!choice) throw new LlmError('模型未返回 choices，检查模型名是否正确', 502);
 
+    log.debug('llm call ok', {
+      model: cfg.model,
+      prompt_tokens: json.usage?.prompt_tokens || 0,
+      completion_tokens: json.usage?.completion_tokens || 0,
+      finish_reason: choice.finish_reason || ''
+    });
+
     return {
       message: choice.message || { role: 'assistant', content: '' },
       finishReason: choice.finish_reason,
       usage: json.usage || {}
     };
   } catch (err) {
+    log.error('llm call failed', {
+      model: cfg.model,
+      status: err.status || 0,
+      error: (err.message || String(err)).slice(0, 300)
+    });
     if (err.name === 'AbortError') throw new LlmError(`模型调用超时（${LIMITS.timeout_ms / 1000}s）`, 504);
     if (err instanceof LlmError) throw err;
     throw new LlmError(`模型调用失败：${err.message}`, 502);

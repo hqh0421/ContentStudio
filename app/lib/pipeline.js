@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { nowStamp } from './time.js';
 import { db } from './db.js';
+import { getTrace } from './logger.js';
 import { runSync } from './agent.js';
 import { generateCover } from './image.js';
 import { pushDraft, draftHistory, syncAll } from './wechat.js';
@@ -37,13 +38,14 @@ export function getPipeline(id) {
     current_step: row.current_step,
     result: row.result_json ? JSON.parse(row.result_json) : null,
     error: row.error,
+    trace_id: row.trace_id || '',
     created_at: row.created_at,
     finished_at: row.finished_at
   };
 }
 
 export function listPipelines(limit = 20) {
-  return db.prepare(`SELECT id,article_id,status,current_step,error,created_at,finished_at
+  return db.prepare(`SELECT id,article_id,status,current_step,error,trace_id,created_at,finished_at
                      FROM pipeline_runs ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(limit);
 }
 
@@ -174,9 +176,9 @@ export function startPipeline({ article_id, steps, options = {} } = {}) {
     throw err;
   }
   const runId = `pipe_${randomUUID().slice(0, 8)}`;
-  db.prepare(`INSERT INTO pipeline_runs(id,article_id,requested_json,steps_json,status,current_step)
-              VALUES(?,?,?,'[]','running','')`)
-    .run(runId, id, JSON.stringify(want));
+  db.prepare(`INSERT INTO pipeline_runs(id,article_id,requested_json,steps_json,status,current_step,trace_id)
+              VALUES(?,?,?,'[]','running','',?)`)
+    .run(runId, id, JSON.stringify(want), getTrace() || null);
   execute(runId, id, want, options).catch(err => {
     persist(runId, { status: 'failed', error: err.message, finished_at: nowStamp() });
   });

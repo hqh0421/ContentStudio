@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import { fetch as undiciFetch, ProxyAgent } from 'undici';
 import { getSetting } from './db.js';
+import { log } from './logger.js';
 
 const IN_DOCKER = process.env.CS_IN_DOCKER === '1' || fs.existsSync('/.dockerenv');
 const DEFAULT_PROXY = IN_DOCKER ? 'http://host.docker.internal:7892' : 'http://127.0.0.1:7892';
@@ -43,8 +44,19 @@ const RETRYABLE = new Set([
   'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT'
 ]);
 
+/** 只保留 host + path，剥掉 query（可能含 access_token / key） */
+function safeTarget(target) {
+  try {
+    const u = new URL(target);
+    return `${u.hostname}${u.pathname}`.slice(0, 160);
+  } catch {
+    return String(target).split('?')[0].slice(0, 160);
+  }
+}
+
 export async function externalFetch(target, init = {}, opts = {}) {
   const use = opts.useProxy === true || (opts.useProxy !== false && needsProxy(target));
+  const safe = safeTarget(target);
   const finalInit = { ...init };
   if (use) finalInit.dispatcher = dispatcher(proxySettings().url);
   try {
@@ -53,14 +65,17 @@ export async function externalFetch(target, init = {}, opts = {}) {
     const code = err.cause?.code || err.code || '';
     // Windows Docker 的 DNS 转发会偶发 EAI_AGAIN；此时由宿主机代理解析域名即可自愈。
     if (!use && RETRYABLE.has(code) && opts.useProxy !== false && proxySettings().enabled) {
+      log.warn('net retry via proxy', { target: safe, code, proxy: Boolean(proxySettings().url) });
       try {
         return await undiciFetch(target, { ...init, dispatcher: dispatcher(proxySettings().url) });
       } catch (err2) {
+        log.error('net proxy retry failed', { target: safe, code: err2.cause?.code || err2.code || '', error: String(err2.message || '').slice(0, 200) });
         err2.message = `${err2.message}（直连 ${code}，代理重试仍失败）`;
         throw err2;
       }
     }
     if (code) err.message = `${err.message}（${code}）`;
+    log.error('net request failed', { target: safe, code, proxied: use, error: String(err.message || '').slice(0, 200) });
     throw err;
   }
 }

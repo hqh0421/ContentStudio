@@ -8,6 +8,7 @@ import path from 'node:path';
 import { File } from 'node:buffer';
 import { FormData as UndiciFormData } from 'undici';
 import { db, DATA_DIR, getSetting } from './db.js';
+import { log } from './logger.js';
 import { externalFetch, fetchJson } from './net.js';
 import { normTitle, renderMarkdown, plainText } from './content.js';
 import { renderWechat } from './wechat-format.js';
@@ -60,7 +61,10 @@ function friendly(code, msg) {
 }
 
 function assertOk(json, label) {
-  if (json?.errcode) throw new Error(`${label}失败：${friendly(json.errcode, json.errmsg)}`);
+  if (json?.errcode) {
+    log.warn('wechat api error', { api: label, errcode: json.errcode, errmsg: String(json.errmsg || '').slice(0, 200) });
+    throw new Error(`${label}失败：${friendly(json.errcode, json.errmsg)}`);
+  }
   return json;
 }
 

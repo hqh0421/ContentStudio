@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { backup } from 'node:sqlite';
+import { log, traceMiddleware, withTrace, newTrace } from './lib/logger.js';
 import { db, DATA_DIR, transaction, getSetting, setSetting } from './lib/db.js';
 import { renderMarkdown, normTitle } from './lib/content.js';
 import { nowStamp, localStamp, epochStamp } from './lib/time.js';
@@ -36,6 +37,28 @@ const GATE = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'gate
 
 const app = express();
 app.disable('x-powered-by');
+
+/* 日志：trace 贯穿 + 访问日志（0.4.25）。
+   trace 放最前，保证后续所有中间件/错误都带同一个 request id。 */
+app.use(traceMiddleware);
+app.use((req, res, next) => {
+  const start = process.hrtime.bigint();
+  const isApi = req.path.startsWith('/api/');
+  const noisy = req.path === '/api/health' || /\.(js|css|png|jpg|svg|ico|woff2?)$/i.test(req.path);
+  res.on('finish', () => {
+    if (!isApi || noisy) return;
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    const ctx = {
+      method: req.method,
+      path: req.originalUrl.split('?')[0],
+      status: res.statusCode,
+      ms: Math.round(ms * 10) / 10,
+      ip: req.ip || req.socket.remoteAddress || ''
+    };
+    log[res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info']('http', ctx);
+  });
+  next();
+});
 app.use(express.json({ limit: '8mb' }));
 
 app.use((req, res, next) => {
@@ -365,26 +388,71 @@ app.post('/api/insights/:id/adopt', (req, res) => {
 });
 
 /* ---------------- topics ---------------- */
+/** 标题相似度（字符二元组 Dice 系数，0~1）：选题查重用，同题改写也能命中 */
+function titleSimilarity(a, b) {
+  if (a === b) return 1;
+  if (!a.length || !b.length) return 0;
+  const grams = s => { const set = new Set(); for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2)); return set; };
+  const A = grams(a), B = grams(b);
+  if (!A.size || !B.size) return 0;
+  let hit = 0;
+  for (const g of A) if (B.has(g)) hit++;
+  return 2 * hit / (A.size + B.size);
+}
+
 app.get('/api/topics', (req, res) => {
-  const { section = '', status = '' } = req.query;
+  const { section = '', status = '', } = req.query;
   const where = [], params = [];
   if (section) { where.push('section = ?'); params.push(section); }
   if (status) { where.push('status = ?'); params.push(status); }
-  const rows = db.prepare(`SELECT t.*, a.title AS article_title, a.reads AS article_reads
+  const rows = db.prepare(`SELECT t.*, a.title AS article_title, a.reads AS article_reads,
+      a.published_at AS article_published_at, a.status AS article_status
       FROM topics t LEFT JOIN articles a ON a.id = t.source_article_id
       ${where.length ? 'WHERE ' + where.map(x => 't.' + x).join(' AND ') : ''}
       ORDER BY t.id DESC`).all(...params);
-  res.json({ items: rows.map(r => ({ ...r, refs: JSON.parse(r.refs_json || '[]'), five_dim: JSON.parse(r.five_dim_json || '[]') })) });
+  // 已发查重：来源文章已发表，或标题与已发文章相似（同题改写也能命中）
+  const pubs = db.prepare("SELECT id, title, title_norm, published_at, reads FROM articles WHERE status = 'published'").all();
+  const DUP_SIM = 0.55;
+  res.json({
+    items: rows.map(r => {
+      let dup = null;
+      if (r.article_status === 'published') {
+        dup = { article_id: r.source_article_id, title: r.article_title, published_at: r.article_published_at, reads: r.article_reads, via: '来源文章' };
+      } else if (r.title) {
+        const tnorm = normTitle(r.title);
+        let best = null;
+        for (const p of pubs) {
+          const score = Math.max(titleSimilarity(tnorm, p.title_norm),
+            titleSimilarity(tnorm.slice(0, 12), (p.title_norm || '').slice(0, 12)));
+          if (score >= DUP_SIM && (!best || score > best.score)) {
+            best = { article_id: p.id, title: p.title, published_at: p.published_at, reads: p.reads, score: +score.toFixed(2) };
+          }
+        }
+        if (best) dup = { ...best, via: '标题相似' };
+      }
+      return { ...r, refs: JSON.parse(r.refs_json || '[]'), five_dim: JSON.parse(r.five_dim_json || '[]'), dup_published: dup };
+    })
+  });
 });
 
 app.post('/api/topics', (req, res) => {
   const { section = 'A', title, angle = '', risk = '', five_dim = [3, 3, 3, 3, 3], source_article_id = null } = req.body || {};
   if (!title || !String(title).trim()) return res.status(400).json({ error: '选题标题不能为空' });
   if (!/^[A-F]$/.test(section)) return res.status(400).json({ error: '分区必须是 A–F' });
+  // 已发查重预警：与已发文章同题/高度相似的选题，创建时即提示（不阻塞——复盘复用是合法动作）
+  const tnorm = normTitle(title);
+  let dup = null;
+  for (const p of db.prepare("SELECT id, title, title_norm, published_at, reads FROM articles WHERE status = 'published'").all()) {
+    const score = Math.max(titleSimilarity(tnorm, p.title_norm),
+      titleSimilarity(tnorm.slice(0, 12), (p.title_norm || '').slice(0, 12)));
+    if (score >= 0.55 && (!dup || score > dup.score)) {
+      dup = { article_id: p.id, title: p.title, published_at: p.published_at, reads: p.reads, score: +score.toFixed(2) };
+    }
+  }
   const info = db.prepare(`INSERT INTO topics(section,title,angle,status,refs_json,five_dim_json,risk,source_article_id)
       VALUES(?,?,?,'undecided','[]',?,?,?)`)
     .run(section, String(title).trim(), angle, JSON.stringify(five_dim), risk, source_article_id);
-  res.status(201).json({ id: info.lastInsertRowid });
+  res.status(201).json({ id: info.lastInsertRowid, dup_published: dup });
 });
 
 app.patch('/api/topics/:id', (req, res) => {
@@ -1190,13 +1258,19 @@ app.use((req, res, next) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error(err);
-  res.status(err.status || 500).json({ error: err.message || '服务器错误' });
+  const status = err.status || 500;
+  log[status >= 500 ? 'error' : 'warn']('request failed', {
+    method: req.method,
+    path: req.originalUrl.split('?')[0],
+    status,
+    error: err.message || String(err),
+    stack: status >= 500 && err.stack ? String(err.stack).split('\n').slice(0, 6).join(' | ') : undefined
+  });
+  res.status(status).json({ error: err.message || '服务器错误' });
 });
 
 const server = app.listen(PORT, () => {
-  console.log(`ContentStudio ${APP_VERSION} listening on http://127.0.0.1:${PORT}`);
-  console.log(`DATA_DIR=${DATA_DIR}  auth=${AUTH_PASS ? 'on' : 'off'}`);
+  log.info('server started', { version: APP_VERSION, port: PORT, data_dir: DATA_DIR, auth: AUTH_PASS ? 'on' : 'off' });
 });
 
 process.on('SIGTERM', () => server.close(() => db.close()));

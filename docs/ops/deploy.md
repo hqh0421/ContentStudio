@@ -33,6 +33,15 @@ cd app && node scripts/smoke.mjs
 
 打开 <http://127.0.0.1:8787>。
 
+## 2.5 一键启动（日常，0.4.24 起）
+
+双击 `scripts/start-contentstudio.cmd`，按顺序拉起 **Docker daemon → 容器 → 宿主机桥**，幂等（已运行的组件自动跳过），最后自动打开工作台。适用于日常开机后恢复服务。所有启动/运维类 `.cmd` 统一放在仓库根目录的 `scripts/`；应用内部 `.mjs`（`npm run import/backup/smoke` 等）仍在 `app/scripts/`。
+
+- 桥无法容器化（依赖宿主机 opencli / Chrome 扩展登录态 / 网盘路径），只能与容器并列启动，故脚本把两者串在一起。
+- 脚本为纯 ASCII 输出：cmd.exe 会按 ANSI 代码页预读 `.cmd`，中文提示即使 `chcp 65001` 也会乱码。
+- 页面运营页红条「后台会话服务未启动/不可达」指的就是这座桥；桥起来后若仍提示未登录，是 Chrome 扩展会话问题——启动 Chrome + 扩展，在运营页点登录扫码即可（见 §13.3）。
+- 停止容器仍用 `docker compose -f docker/docker-compose.yml down`。
+
 ## 3. 数据卷
 
 `docker/docker-compose.yml` 把仓库根目录的 `app/data` 挂到容器 `/data`：
@@ -42,9 +51,21 @@ app/data/contentstudio.db     SQLite（WAL）
 app/data/media/<id>/          封面与正文插图
 app/data/import-report.json   最近一次导入报告
 app/data/backups/<时间戳>/    备份
+app/data/logs/YYYY-MM-DD.log  结构化运行日志（按天，0.4.25 起）
 ```
 
 换机器时复制整个 `app/data` 即可；`data/` 不进镜像。
+
+## 3.5 日志与排障（0.4.25 起）
+
+零依赖的轻量结构化日志（`app/lib/logger.js`），**stdout + `app/data/logs/` 按天落盘**双输出；compose 已给容器 stdout 配 `json-file` 轮转（10m × 3）。
+
+- **格式**：单行 JSON，字段 `ts`(UTC ISO) / `level` / `trace` / `msg` / `ctx`。敏感字段（apiKey / token / authorization / 密码）自动打码；URL query 不落盘。
+- **分级**：`CS_LOG_LEVEL` 控制，`debug < info < warn < error`，默认 `info`。`warn/error` 同时写 stderr。
+- **trace 贯穿**：每个 API 请求由 `traceMiddleware` 分配/继承 `X-Request-Id`（响应头回传，用户报障时提供即可定位）。agent / pipeline 任务把这个 trace 存进 `agent_runs.trace_id` / `pipeline_runs.trace_id`，因此「一条日志行 → 一个任务 → 一次 LLM/微信调用」可串联穿透；异步链由 Node AsyncLocalStorage 自动继承。
+- **记录点**：所有 `/api/` 请求的 method/path/status/耗时/IP（health 与静态资源降噪不记）；错误中间件记路径+状态+堆栈；`llm` 调用成败与 token 用量、`net` 网络失败与代理重试、`wechat` 接口 errcode（含 48001/40164）均落日志。
+- **业务追溯**：Agent / 一键成稿 / 同步任务的完整步骤、结果、错误、用量仍在 DB 的 `agent_runs` / `pipeline_runs` / `wechat_sync_runs`，与日志文件互补。
+- **排障命令**：`docker compose -f docker/docker-compose.yml logs -f contentstudio` 看 stdout；`type app\data\logs\contentstudio-YYYY-MM-DD.log | findstr "ERROR"`（或本机 `grep`）查错误；拿用户给的 `X-Request-Id` 过滤同一请求全链路。
 
 ## 4. 认证
 
@@ -64,7 +85,7 @@ app/data/backups/<时间戳>/    备份
 
 > 运营页 → 「从微信同步文章」→ 首次填一次本账号昵称 → 桥拉全量已发清单 → 新文章自动入库、日期按微信实际刊出时间校正
 
-前置：宿主机桥在线（`start-mp-bridge.cmd`）+ 后台已登录（未登录会引导扫码）。新文章正文与类型/话题等编辑元数据，跑一次 §5.2 的本地导入即可补齐（`source='wechat-api'` 的稿件不会被索引日期覆盖）。
+前置：宿主机桥在线（`scripts/start-mp-bridge.cmd`）+ 后台已登录（未登录会引导扫码）。新文章正文与类型/话题等编辑元数据，跑一次 §5.2 的本地导入即可补齐（`source='wechat-api'` 的稿件不会被索引日期覆盖）。
 
 ### 5.2 本地导入（补编辑元数据 / 窗口外历史 / 索引外文章）
 
@@ -298,7 +319,7 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 **桥为何不在 Docker 里**：桥的全部能力锚在宿主机三件套——opencli CLI（Windows .cmd，取数脚本经 `subprocess` 调用）、Chrome 扩展登录态、宿主机 Python/网盘路径；容器里没有这三样，也没有可直连的 opencli 守护端口。硬做「桥容器」只是把 opencli 调用挪到宿主机另一个常驻代理层，复杂度 +1、能力 +0，故桥保留在宿主机、以**受管理守护模式**常驻。
 
 **已配置（一次到位）**：
-- `scripts/start-mp-bridge.cmd` = 守护模式：崩溃 5 秒自动重启，日志 `%APPDATA%\ContentStudio\mp-bridge.log`
+- `scripts/start-mp-bridge.cmd` = 守护模式：崩溃 5 秒自动重启，日志 `%APPDATA%\ContentStudio\mp-bridge.log`（配合 `scripts/start-contentstudio.cmd` 一键拉起容器 + 桥）
 - 开机自启：启动文件夹 `shell:startup\ContentStudio-MPBridge.cmd`（登录时最小化窗口拉起守护，无需管理员；卸载删该文件即可）
 
 日常**不需要任何手动操作**。手动排查时：
@@ -307,7 +328,7 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 # 1) 宿主机：确认浏览器桥在线
 opencli doctor                    # Daemon / Extension / profile 全绿
 
-# 2) 桥状态（守护挂了时手动拉起：双击 scripts/start-mp-bridge.cmd）
+# 2) 桥状态（守护挂了时手动拉起：双击仓库根 scripts/start-mp-bridge.cmd）
 curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/health
 
 # 3) 平台：运营页「一键更新数据」（0.4.23 起主路径）

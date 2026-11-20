@@ -312,6 +312,9 @@ function ensureColumn(table, column, ddl) {
 }
 ensureColumn('topics', 'origin', "origin TEXT DEFAULT 'manual'");
 ensureColumn('topics', 'run_id', 'run_id TEXT');
+/* 日志追溯：把触发任务的请求 traceId 存进 run 记录，连接结构化日志行（0.4.25） */
+ensureColumn('agent_runs', 'trace_id', 'trace_id TEXT');
+ensureColumn('pipeline_runs', 'trace_id', 'trace_id TEXT');
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);

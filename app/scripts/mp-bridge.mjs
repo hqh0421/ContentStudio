@@ -525,6 +525,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+/** 端口被占时安静退出，避免守护循环疯狂重启并刷满日志。 */
+server.on('error', err => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[${new Date().toISOString()}] 端口 ${CFG.port} 已被占用，已有桥实例在运行或端口被其他程序占用，退出。`);
+    process.exit(0);
+  }
+  throw err;
+});
+
 server.listen(CFG.port, '0.0.0.0', () => {
   console.log('ContentStudio · 宿主机 opencli 桥已启动');
   console.log(`  监听      http://0.0.0.0:${CFG.port}  (容器用 host.docker.internal:${CFG.port})`);

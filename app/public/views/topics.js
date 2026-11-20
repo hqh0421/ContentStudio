@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc } from '../format.js';
+import { esc, fmt } from '../format.js';
 import { card, badge, empty, srcTile, openModal, toast, pager, bindPager } from '../ui.js';
 import { runTask } from '../agentui.js';
 
@@ -113,6 +113,7 @@ export async function render(root, params, ctx) {
           <div class="topic-card ${t.status === 'adopted' ? 'done' : ''}">
             <div class="topic-head"><span class="topic-letter">${esc(t.section)}</span><div class="topic-title">${esc(t.title)}</div></div>
             <div class="topic-meta">${esc(t.angle || '手动录入')}</div>
+            ${t.dup_published ? `<div class="topic-meta" style="color:var(--amber)">⚠ 该题已发表${t.dup_published.published_at ? ` · ${esc(String(t.dup_published.published_at).slice(0, 10))}` : ''}${t.dup_published.reads != null ? ` · 阅读 ${fmt(t.dup_published.reads)}` : ''} · <a href="#/create?id=${t.dup_published.article_id}" style="color:inherit">看原文</a></div>` : ''}
             <div class="topic-refs">
               ${t.article_title ? `<a class="src-inline" href="#/create?id=${t.source_article_id}" style="color:inherit">${esc(t.article_title.slice(0, 22))}${t.article_title.length > 22 ? '…' : ''}</a>` : '<span class="muted">无来源文章</span>'}
             </div>
@@ -188,8 +189,22 @@ export async function render(root, params, ctx) {
   root.querySelectorAll('[data-cat]').forEach(el => el.addEventListener('click', () => { state.sourceCat = el.dataset.cat; render(root, params, ctx); }));
   root.querySelector('#intel-search')?.addEventListener('click', openIntelSearch);
   root.querySelectorAll('[data-adopt]').forEach(el => el.addEventListener('click', async () => {
-    await api.patch('/topics/' + el.dataset.adopt, { status: 'adopted' });
-    toast('已拍板'); render(root, params, ctx);
+    const t = topics.find(x => String(x.id) === el.dataset.adopt);
+    const doAdopt = async () => {
+      await api.patch('/topics/' + el.dataset.adopt, { status: 'adopted' });
+      toast('已拍板'); render(root, params, ctx);
+    };
+    if (t?.dup_published) {
+      const d = t.dup_published;
+      const modal = openModal({
+        title: '该题已发表过，确认按复盘拍板？',
+        sub: `与已发文章《${d.title}》同题（${String(d.published_at || '').slice(0, 10)} 发表${d.reads != null ? ` · 阅读 ${fmt(d.reads)}` : ''}）。拍板 = 按复盘创作，写稿前须换壳避免同质化。`,
+        okText: '按复盘拍板', cancelText: '取消',
+        onOk: doAdopt
+      });
+    } else {
+      await doAdopt();
+    }
   }));
   root.querySelectorAll('[data-reject]').forEach(el => el.addEventListener('click', async () => {
     await api.patch('/topics/' + el.dataset.reject, { status: 'rejected' });

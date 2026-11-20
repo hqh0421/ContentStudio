@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { nowStamp } from './time.js';
 import { db } from './db.js';
+import { getTrace } from './logger.js';
 import { chat, resolveConfig, LIMITS, SKILLS } from './llm.js';
 import { buildSkillText, loadSkill } from './skills.js';
 import { toolSchemas, runTool, saveDraft } from './tools.js';
@@ -85,6 +86,7 @@ export function getRun(id) {
     steps: JSON.parse(row.steps_json || '[]'),
     result: row.result_json ? JSON.parse(row.result_json) : null,
     error: row.error,
+    trace_id: row.trace_id || '',
     usage: { prompt: row.prompt_tokens, completion: row.completion_tokens },
     created_at: row.created_at,
     finished_at: row.finished_at
@@ -93,7 +95,7 @@ export function getRun(id) {
 
 export function listRuns(limit = 20) {
   return db.prepare(`
-    SELECT id, skill_id, task, status, model, error, created_at, finished_at
+    SELECT id, skill_id, task, status, model, error, trace_id, created_at, finished_at
     FROM agent_runs ORDER BY created_at DESC LIMIT ?
   `).all(limit);
 }
@@ -250,9 +252,9 @@ function createRun({ skill, task, params }, defaultSkill = 'topic') {
   }
   const id = `run_${randomUUID().slice(0, 8)}`;
   db.prepare(`
-    INSERT INTO agent_runs(id, skill_id, task, params_json, status, model)
-    VALUES(?, ?, ?, ?, 'running', ?)
-  `).run(id, SKILLS[skillKey].skill_id, task || SKILLS[skillKey].task, JSON.stringify(params || {}), cfg.model);
+    INSERT INTO agent_runs(id, skill_id, task, params_json, status, model, trace_id)
+    VALUES(?, ?, ?, ?, 'running', ?, ?)
+  `).run(id, SKILLS[skillKey].skill_id, task || SKILLS[skillKey].task, JSON.stringify(params || {}), cfg.model, getTrace() || null);
   return { id, skillKey, task, params, model: cfg.model };
 }
 
