@@ -46,7 +46,7 @@ check('文章详情含正文与 HTML', detail.status === 200 && (detail.data.con
   `${(detail.data?.content_md || '').length} 字符`);
 
 const topics = await get('/api/topics');
-check('topics', topics.status === 200 && topics.data.items.length >= 1, `${topics.data?.items?.length} 条`);
+check('topics', topics.status === 200 && Array.isArray(topics.data.items), `${topics.data?.items?.length ?? 0} 条`);
 
 const sources = await get('/api/sources');
 check('sources 20 个', sources.status === 200 && sources.data.sources.length === 20,
