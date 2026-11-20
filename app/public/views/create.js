@@ -271,7 +271,13 @@ function bind(root) {
       onOk: async () => {
         await api.del('/articles/' + S.detail.id);
         toast('已删除');
-        S.detail = null;
+        const res = await api.get('/articles?limit=500');
+        S.items = res.items;
+        const first = S.items.find(a => a.status === 'draft') || S.items[0];
+        S.detail = first ? await api.get('/articles/' + first.id) : null;
+        S.edit = !!(S.detail && S.detail.status === 'draft');
+        S.previewHtml = '';
+        if (S.ctx) S.ctx.setContext(`${res.total} 篇稿件 · ${S.items.filter(a => a.status === 'draft').length} 篇草稿`);
         paint(root);
       }
     });
@@ -317,22 +323,33 @@ function bind(root) {
         content_md: '## 开头\n\n先写一句判断。\n'
       });
       toast('已创建草稿');
+      // 列表同步：新草稿立即出现在左侧，顶部计数一并更新
+      const res = await api.get('/articles?limit=500');
+      S.items = res.items;
+      if (S.ctx) S.ctx.setContext(`${res.total} 篇稿件 · ${S.items.filter(x => x.status === 'draft').length} 篇草稿`);
       await openArticle(a.id, root);
     } catch (err) { toast(err.message, 'err'); }
   });
 }
 
 export async function render(root, params, ctx) {
+  S.ctx = ctx;
   const [res, cfg] = await Promise.all([api.get('/articles?limit=500'), api.get('/sources')]);
   S.items = res.items;
   S.gate = cfg.gate || { checks: [], manual: [] };
   ctx.setContext(`${res.total} 篇稿件 · ${S.items.filter(a => a.status === 'draft').length} 篇草稿`);
   const id = params.get('id');
   const first = S.items.find(a => a.status === 'draft') || S.items[0];
-  const target = id || (first && first.id);
+  let target = id || (first && first.id);
   if (target) {
-    S.detail = await api.get('/articles/' + target);
-    S.edit = S.detail.status === 'draft';
+    try {
+      S.detail = await api.get('/articles/' + target);
+    } catch {
+      // 目标稿件已不存在（如刚删除后刷新）：回退到列表第一篇，避免整页报错
+      target = first && first.id;
+      S.detail = target ? await api.get('/articles/' + target) : null;
+    }
+    S.edit = !!(S.detail && S.detail.status === 'draft');
     S.previewHtml = '';
   } else {
     S.detail = null; S.edit = false;
