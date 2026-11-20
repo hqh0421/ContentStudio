@@ -58,6 +58,7 @@ function mainHtml() {
       ${canEdit ? `<div class="seg"><button class="${!S.edit ? 'active' : ''}" data-mode="preview">预览</button><button class="${S.edit ? 'active' : ''}" data-mode="edit">编辑</button></div>` : ''}
       ${canEdit && S.edit ? `<button class="btn btn-primary btn-sm" id="save">保存</button>` : ''}
       ${canEdit ? `<button class="btn btn-sm" id="publish">发布登记</button>` : ''}
+      ${canEdit ? `<button class="btn btn-sm" id="del-article" style="color:var(--rose)">删除</button>` : ''}
     </div>
   </div>`;
 
@@ -260,6 +261,20 @@ function bind(root) {
       toast('已保存');
       paint(root);
     } catch (err) { toast(err.message, 'err'); }
+  });
+  const delBtn = root.querySelector('#del-article');
+  if (delBtn) delBtn.addEventListener('click', () => {
+    openModal({
+      title: '删除这篇稿件？',
+      sub: '删除 = 物理移除、不可恢复（含封面历史与草稿推送记录）。已发布稿件服务端会拒绝。',
+      okText: '确认删除',
+      onOk: async () => {
+        await api.del('/articles/' + S.detail.id);
+        toast('已删除');
+        S.detail = null;
+        paint(root);
+      }
+    });
   });
   const pub = root.querySelector('#publish');
   if (pub) pub.addEventListener('click', () => {
