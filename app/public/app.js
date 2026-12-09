@@ -4,6 +4,7 @@ import { esc } from './format.js';
 import { openSettings } from './agentui.js';
 
 const routes = {
+  chat: () => import('./views/chat.js'),
   overview: () => import('./views/overview.js'),
   topics: () => import('./views/topics.js'),
   create: () => import('./views/create.js'),
@@ -12,6 +13,7 @@ const routes = {
 };
 
 const titles = {
+  chat: ['对话', '统一入口 · 大脑派活'],
   overview: ['总览', '结果与待办'],
   topics: ['选题', '可用选题与信源'],
   create: ['创作', '稿件、编辑与预览'],

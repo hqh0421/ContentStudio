@@ -456,3 +456,18 @@ body.theme-studio .hr-text{color:#A3937F}
 }
 @media(max-width:520px){.stat-row{grid-template-columns:1fr}.hero-stats{grid-template-columns:1fr}.hero-stat{border-right:0;border-bottom:1px solid rgba(224,82,45,.1)}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none !important;animation:none !important;scroll-behavior:auto !important}}
+
+/* ---------- 对话（C1-③ 0.4.30） ---------- */
+.chat-feed{max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px}
+.msg{border:1px solid var(--line);border-radius:var(--radius-md,10px);padding:10px 14px;max-width:92%}
+.msg-user{align-self:flex-end;background:var(--surface-3)}
+.msg-brain{align-self:flex-start;background:var(--surface-2)}
+.msg-system{align-self:center;background:transparent;border-style:dashed;max-width:70%}
+.msg-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.msg-body{font-size:13px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.taskcard,.decisioncard{border:1px solid var(--line);border-radius:var(--radius-md,10px);padding:10px 12px;margin-top:8px;background:var(--surface-2)}
+.taskcard-title{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--text-2);margin-bottom:6px}
+.taskcard-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:3px 0;font-size:12px}
+.chat-input-row{display:flex;gap:10px;margin-top:12px}
+.chat-input-row textarea{flex:1;resize:vertical;font-family:inherit;font-size:13px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-md,10px);background:var(--surface-2);color:var(--text-1)}
+.chat-input-row .btn{align-self:flex-end;min-width:96px}

@@ -89,7 +89,7 @@ function renderCardBody(card) {
     <div class="field"><label>必须换壳（3 点）</label><ol style="margin-left:18px">${list(card.re_shell)}</ol></div>`;
 }
 
-async function openSampleDetail(id, refresh) {
+export async function openSampleDetail(id, refresh) {
   const d = await api.get(`/samples/${id}`);
   const s = d.sample;
   const t = d.transcript;

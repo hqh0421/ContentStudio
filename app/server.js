@@ -19,7 +19,13 @@ import {
   IMPORT_DIR, discoverSources, importMetrics
 } from './lib/metrics-csv.js';
 import { mpStatus, mpLogin, mpRefresh, mpProgress, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
-import { mediaStatus, mediaExtract, mediaJob } from './lib/media.js';
+import { mediaStatus } from './lib/media.js';
+import {
+  listSamples, getSample, sampleDetail, startSampleImport, pollSampleStatus,
+  cleanSampleTranscript, generateSampleCard, setCardStatus, deleteSample
+} from './lib/samples.js';
+import { listTasks, getTask, cancelTask, markInterruptedTasks } from './lib/tasks.js';
+import { brainTurn, wakeForTask, brainState, ensureConversation, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './lib/teardown.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
 import { listSkills } from './lib/skills.js';
@@ -1170,204 +1176,94 @@ app.get('/api/articles/sync-from-wechat/:jobId', (req, res) => {
 
 /* ---------- 对标账号内容（0.4.2）---------- */
 
-/* ---------- 爆款样本与脚本拆解卡（C1-② 0.4.29）----------
-   链接 → 媒体桥代下/转写 → 入库 → GLM 纠错+繁转简 → 拆解卡（draft）→ 确认。
-   轮询驱动状态：samples.status='importing' 的行由 GET /:id/status 向桥查询并就地收敛，
-   重启后轮询自然续上，不需要进程内任务表。 */
+/* ---------- 爆款样本与脚本拆解卡（C1-② 0.4.29，逻辑在 lib/samples.js，C1-③ 起任务链共用）---------- */
 
-const SAMPLE_VIEW = `
-  SELECT s.*, t.clean_text IS NOT NULL AS cleaned, t.raw_text IS NOT NULL AS has_transcript,
-         c.status AS card_status
-  FROM samples s
-  LEFT JOIN transcripts t ON t.sample_id = s.id
-  LEFT JOIN teardown_cards c ON c.sample_id = s.id`;
-
-function getSample(id) {
-  return db.prepare(`${SAMPLE_VIEW} WHERE s.id = ?`).get(Number(id));
-}
-
-/** 媒体桥就绪探测：桥不在线不算错误，前端据此显灰按钮。 */
 app.get('/api/media/status', wrap(async (req, res) => {
   res.json(await mediaStatus());
 }));
 
 app.get('/api/samples', (req, res) => {
-  const items = db.prepare(`${SAMPLE_VIEW} ORDER BY s.created_at DESC`).all();
+  const items = listSamples();
   res.json({ items, total: items.length });
 });
 
 app.post('/api/samples/import', wrap(async (req, res) => {
-  const url = String((req.body || {}).url || '').trim();
-  const bvid = (url.match(/BV[0-9A-Za-z]{8,12}/) || [])[0];
-  if (!bvid) return res.status(400).json({ error: '只支持 B 站链接（未能识别 BV 号）' });
-  const dup = db.prepare("SELECT id, status, title FROM samples WHERE url = ?").get(url);
-  if (dup && dup.status !== 'error') {
-    return res.status(409).json({ error: `该链接已在样本库（#${dup.id} ${dup.status === 'importing' ? '导入中' : dup.title || ''}）`, sampleId: dup.id });
-  }
-  const health = await mediaStatus();
-  if (!health.available) return res.status(502).json({ error: health.error });
-  if (health.running) return res.status(409).json({ error: '媒体桥已有任务在跑（一次只跑一个），稍后再试' });
-  if (health.tools && Object.values(health.tools).some(v => !v)) {
-    return res.status(502).json({ error: '媒体桥工具不齐（yt-dlp / whisper / ffmpeg / ffprobe），先在宿主机补齐再导入' });
-  }
-  const r = await mediaExtract(url, (req.body || {}).transcribe !== false);
-  if (dup) {
-    db.prepare(`UPDATE samples SET bridge_job_id = ?, status = 'importing', error = NULL, updated_at = ? WHERE id = ?`)
-      .run(r.jobId, nowStamp(), dup.id);
-    return res.status(202).json({ ok: true, sampleId: dup.id, bridgeJobId: r.jobId, reused: true });
-  }
-  const info = db.prepare(`
-    INSERT INTO samples (account_id, platform, bvid, url, source_mode, bridge_job_id, status)
-    VALUES ('main', 'bilibili', ?, ?, 'bridge', ?, 'importing')`).run(bvid, url, r.jobId);
-  res.status(202).json({ ok: true, sampleId: Number(info.lastInsertRowid), bridgeJobId: r.jobId });
+  const out = await startSampleImport(req.body || {});
+  res.status(out.reused ? 202 : 202).json({ ok: true, ...out });
 }));
-
-/** 轮询收敛：桥 done → 解析转写并入库；error → 落错误。幂等，可反复调用。 */
-function finalizeSampleFromBridge(sample, job) {
-  if (job.status === 'error') {
-    db.prepare("UPDATE samples SET status = 'error', error = ?, updated_at = ? WHERE id = ?")
-      .run(String(job.error || '桥任务失败').slice(0, 400), nowStamp(), sample.id);
-    return { status: 'error', error: job.error };
-  }
-  if (job.status !== 'done') return { status: job.status, steps: job.steps };
-
-  const dirRel = `media_samples/${job.id}`;
-  const absDir = path.join(DATA_DIR, dirRel);
-  let segs = null;
-  let rawText = '';
-  if (job.outputs?.transcriptJson) {
-    const p = path.join(absDir, job.outputs.transcriptJson);
-    if (fs.existsSync(p)) {
-      segs = parseWhisperJson(fs.readFileSync(p, 'utf8'));
-      if (segs) rawText = segs.map(s => s.text).join('\n');
-    }
-  }
-  const txtPath = job.outputs?.transcriptTxt ? path.join(absDir, job.outputs.transcriptTxt) : null;
-  if (!segs && txtPath && fs.existsSync(txtPath)) {
-    rawText = fs.readFileSync(txtPath, 'utf8').trim();
-  }
-  if (!rawText) {
-    db.prepare("UPDATE samples SET status = 'error', error = '桥任务完成但转写产物缺失', updated_at = ? WHERE id = ?")
-      .run(nowStamp(), sample.id);
-    return { status: 'error', error: '转写产物缺失' };
-  }
-
-  const tx = transaction(() => {
-    db.prepare(`UPDATE samples SET title = ?, uploader = ?, duration_sec = ?, media_dir = ?, audio_path = ?,
-                status = 'ready', error = NULL, updated_at = ? WHERE id = ?`)
-      .run(job.meta?.title || '', job.meta?.uploader || '', job.duration || null,
-           dirRel, job.outputs?.audio ? `${dirRel}/${job.outputs.audio}` : null, nowStamp(), sample.id);
-    db.prepare('DELETE FROM transcripts WHERE sample_id = ?').run(sample.id);
-    db.prepare(`INSERT INTO transcripts (sample_id, engine, segments_json, raw_text) VALUES (?, ?, ?, ?)`)
-      .run(sample.id, 'whisper-small-q5_1', segs ? JSON.stringify(segs) : null, rawText);
-    db.prepare('DELETE FROM media_assets WHERE sample_id = ?').run(sample.id);
-    const ins = db.prepare('INSERT INTO media_assets (sample_id, kind, rel_path, bytes, source) VALUES (?, ?, ?, ?, ?)');
-    for (const [kind, file] of [
-      ['audio', job.outputs?.audio], ['wav', job.outputs?.wav],
-      ['transcript', job.outputs?.transcriptTxt], ['transcript_srt', job.outputs?.transcriptSrt]
-    ]) {
-      if (!file) continue;
-      const p = path.join(absDir, file);
-      ins.run(sample.id, kind, `${dirRel}/${file}`, fs.existsSync(p) ? fs.statSync(p).size : null, 'bridge');
-    }
-  });
-  tx();
-  log.info('sample finalized', { sampleId: sample.id, bvid: job.bvid, title: job.meta?.title });
-  return { status: 'ready' };
-}
 
 app.get('/api/samples/:id/status', wrap(async (req, res) => {
   const sample = getSample(req.params.id);
   if (!sample) return res.status(404).json({ error: '样本不存在' });
-  if (sample.status !== 'importing' || !sample.bridge_job_id) {
-    return res.json({ status: sample.status, error: sample.error, steps: null });
-  }
-  let job;
-  try { job = (await mediaJob(sample.bridge_job_id)).job; }
-  catch (err) { return res.json({ status: 'importing', steps: null, pollError: err.message }); }
-  const out = finalizeSampleFromBridge(sample, job);
-  const fresh = getSample(req.params.id);
-  res.json({ ...out, steps: job.steps || [], meta: job.meta || null,
-    status: fresh.status, error: fresh.error, title: fresh.title, uploader: fresh.uploader });
+  res.json(await pollSampleStatus(sample));
 }));
 
 app.get('/api/samples/:id', (req, res) => {
-  const sample = getSample(req.params.id);
-  if (!sample) return res.status(404).json({ error: '样本不存在' });
-  const t = db.prepare('SELECT * FROM transcripts WHERE sample_id = ?').get(sample.id);
-  const c = db.prepare('SELECT * FROM teardown_cards WHERE sample_id = ?').get(sample.id);
-  res.json({
-    sample,
-    transcript: t ? {
-      engine: t.engine, raw_text: t.raw_text, clean_text: t.clean_text,
-      cleaned_at: t.cleaned_at, edited_by: t.edited_by,
-      segments: t.segments_json ? JSON.parse(t.segments_json) : null
-    } : null,
-    card: c ? { status: c.status, card: JSON.parse(c.card_json), model: c.model, confirmed_at: c.confirmed_at } : null
-  });
+  const detail = sampleDetail(req.params.id);
+  if (!detail) return res.status(404).json({ error: '样本不存在' });
+  res.json(detail);
 });
 
 app.post('/api/samples/:id/clean', wrap(async (req, res) => {
   const sample = getSample(req.params.id);
   if (!sample) return res.status(404).json({ error: '样本不存在' });
-  const t = db.prepare('SELECT * FROM transcripts WHERE sample_id = ?').get(sample.id);
-  if (!t?.raw_text) return res.status(400).json({ error: '还没有转写稿，先等代下任务完成' });
-  if (t.cleaned_at && !(req.body || {}).force) {
-    return res.status(409).json({ error: '已有纠错稿，重跑请带 force:true' });
-  }
-  const clean = await cleanTranscript(t.raw_text);
-  db.prepare('UPDATE transcripts SET clean_text = ?, cleaned_at = ?, edited_by = 0 WHERE sample_id = ?')
-    .run(clean, nowStamp(), sample.id);
-  res.json({ ok: true, chars: clean.length });
+  const out = await cleanSampleTranscript(sample, (req.body || {}).force === true);
+  res.json(out);
 }));
 
 app.post('/api/samples/:id/teardown', wrap(async (req, res) => {
   const sample = getSample(req.params.id);
   if (!sample) return res.status(404).json({ error: '样本不存在' });
-  const t = db.prepare('SELECT * FROM transcripts WHERE sample_id = ?').get(sample.id);
-  const text = t?.clean_text || t?.raw_text;
-  if (!text) return res.status(400).json({ error: '还没有转写稿，先等代下任务完成' });
-  const { card, usage } = await generateTeardownCard({
-    title: sample.title, uploader: sample.uploader, durationSec: sample.duration_sec, transcript: text
-  });
-  db.prepare(`INSERT INTO teardown_cards (sample_id, status, card_json, model)
-              VALUES (?, 'draft', ?, ?)
-              ON CONFLICT(sample_id) DO UPDATE SET status = 'draft', card_json = excluded.card_json,
-                model = excluded.model, confirmed_at = NULL`)
-    .run(sample.id, JSON.stringify(card), 'glm');
-  log.info('teardown card saved', { sampleId: sample.id, usage });
-  res.json({ ok: true, card });
+  const out = await generateSampleCard(sample);
+  res.json({ ok: true, card: out.card });
 }));
 
 app.post('/api/samples/:id/card', (req, res) => {
   const sample = getSample(req.params.id);
   if (!sample) return res.status(404).json({ error: '样本不存在' });
-  const action = String((req.body || {}).action || '');
-  if (action === 'confirm') {
-    const out = db.prepare(`UPDATE teardown_cards SET status = 'confirmed', confirmed_at = ? WHERE sample_id = ? AND status = 'draft'`)
-      .run(nowStamp(), sample.id);
-    if (!out.changes) return res.status(400).json({ error: '没有待确认的拆解卡（可能已确认过）' });
-    return res.json({ ok: true, status: 'confirmed' });
-  }
-  if (action === 'dismiss') {
-    db.prepare(`UPDATE teardown_cards SET status = 'dismissed' WHERE sample_id = ?`).run(sample.id);
-    return res.json({ ok: true, status: 'dismissed' });
-  }
-  res.status(400).json({ error: 'action 只支持 confirm / dismiss' });
+  res.json(setCardStatus(sample.id, String((req.body || {}).action || '')));
 });
 
 app.delete('/api/samples/:id', (req, res) => {
   const sample = getSample(req.params.id);
   if (!sample) return res.status(404).json({ error: '样本不存在' });
-  const tx = transaction(() => {
-    db.prepare('DELETE FROM transcripts WHERE sample_id = ?').run(sample.id);
-    db.prepare('DELETE FROM teardown_cards WHERE sample_id = ?').run(sample.id);
-    db.prepare('DELETE FROM media_assets WHERE sample_id = ?').run(sample.id);
-    db.prepare('DELETE FROM samples WHERE id = ?').run(sample.id);
-  });
-  tx();
+  deleteSample(sample.id);
   res.json({ ok: true, deleted: sample.title || sample.bvid || sample.id });
 });
+
+/* ---------- 对话大脑与任务账（C1-③ 0.4.30）---------- */
+
+app.get('/api/brain/messages', (req, res) => {
+  const conversationId = ensureConversation();
+  res.json({ items: listMessages(conversationId, 20), budget: budgetInfo() });
+});
+
+app.post('/api/brain/chat', wrap(async (req, res) => {
+  const text = String((req.body || {}).text || '').trim();
+  if (!text) return res.status(400).json({ error: '说点什么吧' });
+  res.json(await brainTurn(text.slice(0, 2000)));
+}));
+
+app.get('/api/brain/state', (req, res) => {
+  res.json(brainState());
+});
+
+app.get('/api/tasks', (req, res) => {
+  res.json({ items: listTasks(20) });
+});
+
+app.get('/api/tasks/:id', (req, res) => {
+  const t = getTask(req.params.id);
+  if (!t) return res.status(404).json({ error: '任务不存在' });
+  res.json(t);
+});
+
+app.post('/api/tasks/:id/cancel', (req, res) => {
+  res.json(cancelTask(req.params.id));
+});
+
+/* 启动钩子：重启后把 queued/running 的任务标为 interrupted（§3.4） */
+markInterruptedTasks();
 
 /** 删除稿件（物理移除）：已发布稿件不可删（保数据完整），仅限草稿/未命名测试稿。 */
 app.delete('/api/articles/:id', (req, res) => {

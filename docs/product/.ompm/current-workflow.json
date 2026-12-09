@@ -3,9 +3,9 @@
   "project": "ContentStudio",
   "project_root": "D:/AI/ContentStudio",
   "scenario": "由 v1 拆分的独立自营产品 · 完整运营工作台 · 首版自用内部工具 · v1.1 流程全量对齐现有一手自媒体运营 SOP · v1.2 多账号隔离与账号画像立项 · v1.5 视频动效创作能力立项（视频号 / 抖音 / 小红书，skill 已装，三项待拍板） · v1.6 方向收窄为 AI 博主、文章视频一体、对标驱动（排期建议待拍板） · v1.6 续（2026-12-09）：赛道确认为 AI 博主、视频一次制作四平台手工分发；爆款视频渠道已调研，数据来源待拍板 · v1.7（2026-12-09）：用户提出统一入口为对话大脑、内嵌 agent 分发任务、拆脚本嵌进平台（功能模块规划待拍板） · v1.7 拍板（同日）：按规划开发先做 C1，GEO 联动挂起（很可能不再联动）",
-  "current_stage": "v1.7_c1_step2_platform_wiring_done",
+  "current_stage": "v1.7_c1_step3_brain_chat_done",
   "status": "running",
-  "version": "0.4.29",
+  "version": "0.4.30",
   "updated_at": "2026-12-09",
   "routing_trace": [
     "omc → 自营产品工作 → ompm",
@@ -33,7 +33,8 @@
     "v1.7 拍板与 C1 开工（2026-12-09）：用户批「先按照这个来开发」，并拍板 GEO 那块全部挂起（原话「geo那块的东西都先不管挂起；很可能不会跟geo联动了」）→ 落盘两项决定（roadmap 排期建议节转「已拍板」、M2 与节奏对齐两节标注挂起、positioning / prioritization / 状态文件同步）→ 开工 C1 第一步「媒体执行器跑通」：在 D:/AI/cs-tools 装 yt-dlp 与 whisper.cpp、下中文转写模型，跑通「B 站链接 → 音频 → 转写稿」；工具安装视为随「先按照这个来开发」获批，装了什么如实记录；未提交代码",
     "v1.7 C1 第一步（2026-12-09 下午）：装 yt-dlp 2026.12.06、whisper.cpp v1.9.2 预编译包与 base-q5_1 / small-q5_1 模型到 D:/AI/cs-tools（不进仓库；模型走 hf-mirror ggerganov 路径直连）→ 实测 B 站代下三坑并跑通「链接 → 音频 → 中文转写」（60 秒音频 base 3.4s / small 8–10s，small 明显优于 base，仍有错字与繁体输出；测试对象为《流浪地球3》片段对白，正式抽检待真口播样本）→ 结果落盘当日日志与记忆；未写产品代码",
     "v1.7 C1 第一步收尾（2026-12-09 17 点）：知识区排行挑纯口播（罗翔说刑法 BV1WVfcYFEiX）→ 固化代下配方（每段落盘验大小再拼接）→ small-q5_1 两段转写 + base 对照 → 结论：口播可用、错字集中同音字、拆脚本不受影响、干净文稿走平台内 GLM 纠错 → C1 第一步完成；按用户新约定「做完一轮提交一轮」提交并推送远程（gitee）",
-    "v1.7 C1：①媒体执行器跑通（yt-dlp+whisper.cpp+代下配方+口播抽检）→ 媒体桥 v1（237afc3）→ ②平台接线（0.4.29：四表+API+素材页爆款样本+桥守护脚本，lenovo 机隔离冒烟 ALL PASS）→ ③接上对话（大脑/任务卡/确认卡，下一步）"
+    "v1.7 C1：①媒体执行器跑通（yt-dlp+whisper.cpp+代下配方+口播抽检）→ 媒体桥 v1（237afc3）→ ②平台接线（0.4.29：四表+API+素材页爆款样本+桥守护脚本，lenovo 机隔离冒烟 ALL PASS）→ ③接上对话（大脑/任务卡/确认卡，下一步）",
+    "C1 第③步「接上对话」（0.4.30）：大脑五工具/任务账/确认卡/对话导航首项；C1 三步全部落地，剩余验收=桥在位机器真实 E2E"
   ],
   "completed_skills": [
     "omc",
@@ -151,7 +152,8 @@
     "module_plan_v17": "docs/product/module-plan.md（v1.7 功能模块规划建议稿：大脑 + 内嵌 agent + 账本与面板 + 拆解流水线 + 媒体执行器 + 红线 + 分期，待拍板）",
     "geo_suspension_2026_12_09": "docs/product/roadmap.md「Next（M2 · 已挂起）」与「与 GEO-Scope 的节奏对齐（已挂起）」（2026-12-09 用户拍板：很可能不再联动；交接单能力冻结不删）",
     "media_bridge": "app/scripts/media-bridge.mjs + scripts/start-media-bridge.cmd（宿主机，端口 19827）",
-    "samples_module": "app/lib/media.js + app/lib/teardown.js + server.js 爆款样本段 + assets.js 爆款样本页签（0.4.29）"
+    "samples_module": "app/lib/media.js + app/lib/teardown.js + server.js 爆款样本段 + assets.js 爆款样本页签（0.4.29）",
+    "brain_module": "app/lib/brain.js（大脑五工具+日 token 预算）+ app/lib/tasks.js（任务账与拆任务链）+ app/lib/samples.js（样本收敛共享）+ views/chat.js（对话视图，导航首项）"
   },
   "prototype_validation": {
     "views": 11,
@@ -219,7 +221,7 @@
     "v1.7 面板怎么收：已按规划建议采纳（2026-12-09）——对话 + 五个结果面板（对标·爆款 / 选题 / 创作 / 素材 / 运营），原总览并入首屏简报；版式细节归 prototype-design",
     "v1.7 「做」agent 的视频工程由谁写：平台内 agent，还是沿用 12-08 的「ZCode 出工程」拓扑【待确认，M-B3 之前定】"
   ],
-  "next_recommended_step": "C1 第③步「接上对话」：conversations/messages/tasks 表、大脑五工具（delegate/check_tasks/read_ledger/request_decision/open_panel）、任务卡与确认卡 UI；E2E 待桥工具在位的机器人工验收（素材页贴 B 站链接 → 代下转写 → 纠错 → 拆解卡确认）",
+  "next_recommended_step": "C1 收尾：桥工具在位机器上 docker compose up -d --build 后人工 E2E（贴 B 站链接说「拆这条」→ 任务卡 → 确认卡）。之后按排期进 C2「接入现有能力」（定/写/发接大脑、按钮改预设话术、状态条简报、开发日志进素材库、任务取消完善、对话摘要压缩）",
   "not_in_scope": [
     "feature-launch",
     "retrospective",

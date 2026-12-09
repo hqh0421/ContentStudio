@@ -230,5 +230,32 @@ check('样本状态未知 404', ghostSample.status === 404, ghostSample.data?.er
 const ghostTeardown = await post('/api/samples/999999/teardown', {});
 check('样本拆解未知 404', ghostTeardown.status === 404, ghostTeardown.data?.error || '');
 
+/* 对话大脑与任务账（C1-③ 0.4.30）：结构断言；真实大脑对话依赖模型配置，
+   未配置时断言 400 门控，已配置时打一声招呼（1 次小调用，不派活） */
+const brainMsgs = await get('/api/brain/messages');
+check('对话消息接口', brainMsgs.status === 200 && Array.isArray(brainMsgs.data.items),
+  `${brainMsgs.data?.items?.length ?? 0} 条 · 预算 ${brainMsgs.data?.budget?.used ?? '?'}/${brainMsgs.data?.budget?.budget ?? '?'}`);
+const brainState2 = await get('/api/brain/state');
+check('大脑状态接口', brainState2.status === 200 && Array.isArray(brainState2.data.tasks) && Array.isArray(brainState2.data.decisions),
+  `任务 ${brainState2.data?.tasks?.length ?? 0} · 待拍板 ${brainState2.data?.decisions?.length ?? 0}`);
+const cfgReady = (await get('/api/agent/config')).data?.config?.ready;
+if (cfgReady) {
+  const brainHello = await post('/api/brain/chat', { text: '你好。只报一下样本库现状，不要派活。' });
+  check('大脑对话接口（已配模型）', brainHello.status === 200 && typeof brainHello.data.reply === 'string'
+    && Array.isArray(brainHello.data.taskIds),
+    `reply ${String(brainHello.data?.reply || '').length} 字 · 派活 ${brainHello.data?.taskIds?.length ?? 0} 件`);
+} else {
+  const brainGated = await post('/api/brain/chat', { text: '你好' });
+  check('大脑未配模型 400 门控', brainGated.status === 400,
+    String(brainGated.data?.error || '').slice(0, 40));
+}
+const taskList = await get('/api/tasks');
+check('任务账接口', taskList.status === 200 && Array.isArray(taskList.data.items),
+  `${taskList.data?.items?.length ?? 0} 条`);
+const ghostTask = await get('/api/tasks/999999');
+check('任务详情未知 404', ghostTask.status === 404, ghostTask.data?.error || '');
+const ghostCancel = await post('/api/tasks/999999/cancel', {});
+check('任务取消未知 404', ghostCancel.status === 404, ghostCancel.data?.error || '');
+
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

@@ -1,0 +1,196 @@
+/**
+ * 爆款样本：导入、轮询收敛、纠错、拆解卡（C1-② 0.4.29 建，C1-③ 0.4.30 从 server.js 抽出）。
+ * 任务链（lib/tasks.js）与路由共用同一份实现——改口径只改这里。
+ *
+ * 状态靠轮询驱动不靠进程内任务表：samples.status='importing' 的行由 pollSampleStatus
+ * 向媒体桥查询并就地收敛，平台重启后轮询自然续上。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, DATA_DIR, transaction } from './db.js';
+import { nowStamp } from './time.js';
+import { log } from './logger.js';
+import { mediaStatus, mediaExtract, mediaJob } from './media.js';
+import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './teardown.js';
+
+const SAMPLE_VIEW = `
+  SELECT s.*, t.clean_text IS NOT NULL AS cleaned, t.raw_text IS NOT NULL AS has_transcript,
+         c.status AS card_status
+  FROM samples s
+  LEFT JOIN transcripts t ON t.sample_id = s.id
+  LEFT JOIN teardown_cards c ON c.sample_id = s.id`;
+
+export function listSamples() {
+  return db.prepare(`${SAMPLE_VIEW} ORDER BY s.created_at DESC`).all();
+}
+
+export function getSample(id) {
+  return db.prepare(`${SAMPLE_VIEW} WHERE s.id = ?`).get(Number(id));
+}
+
+export function sampleDetail(id) {
+  const sample = getSample(id);
+  if (!sample) return null;
+  const t = db.prepare('SELECT * FROM transcripts WHERE sample_id = ?').get(sample.id);
+  const c = db.prepare('SELECT * FROM teardown_cards WHERE sample_id = ?').get(sample.id);
+  return {
+    sample,
+    transcript: t ? {
+      engine: t.engine, raw_text: t.raw_text, clean_text: t.clean_text,
+      cleaned_at: t.cleaned_at, edited_by: t.edited_by,
+      segments: t.segments_json ? JSON.parse(t.segments_json) : null
+    } : null,
+    card: c ? { status: c.status, card: JSON.parse(c.card_json), model: c.model, confirmed_at: c.confirmed_at } : null
+  };
+}
+
+/** 提交代下：BV 校验 → URL 幂等（error 态复用重跑）→ 桥探测（在线 + 空闲 + 工具齐）→ 202。 */
+export async function startSampleImport({ url, transcribe }) {
+  url = String(url || '').trim();
+  const bvid = (url.match(/BV[0-9A-Za-z]{8,12}/) || [])[0];
+  if (!bvid) { const e = new Error('只支持 B 站链接（未能识别 BV 号）'); e.status = 400; throw e; }
+  const dup = db.prepare('SELECT id, status, title FROM samples WHERE url = ?').get(url);
+  if (dup && dup.status !== 'error') {
+    const e = new Error(`该链接已在样本库（#${dup.id} ${dup.status === 'importing' ? '导入中' : dup.title || ''}）`);
+    e.status = 409; e.sampleId = dup.id; throw e;
+  }
+  const health = await mediaStatus();
+  if (!health.available) { const e = new Error(health.error); e.status = 502; throw e; }
+  if (health.running) { const e = new Error('媒体桥已有任务在跑（一次只跑一个），稍后再试'); e.status = 409; throw e; }
+  if (health.tools && Object.values(health.tools).some(v => !v)) {
+    const e = new Error('媒体桥工具不齐（yt-dlp / whisper / ffmpeg / ffprobe），先在宿主机补齐再导入'); e.status = 502; throw e;
+  }
+  const r = await mediaExtract(url, transcribe !== false);
+  if (dup) {
+    db.prepare(`UPDATE samples SET bridge_job_id = ?, status = 'importing', error = NULL, updated_at = ? WHERE id = ?`)
+      .run(r.jobId, nowStamp(), dup.id);
+    return { sampleId: dup.id, bridgeJobId: r.jobId, reused: true };
+  }
+  const info = db.prepare(`
+    INSERT INTO samples (account_id, platform, bvid, url, source_mode, bridge_job_id, status)
+    VALUES ('main', 'bilibili', ?, ?, 'bridge', ?, 'importing')`).run(bvid, url, r.jobId);
+  return { sampleId: Number(info.lastInsertRowid), bridgeJobId: r.jobId, reused: false };
+}
+
+/** 桥 done → 解析转写并入库；error → 落错误。幂等，可反复调用。 */
+function finalizeSampleFromBridge(sample, job) {
+  if (job.status === 'error') {
+    db.prepare("UPDATE samples SET status = 'error', error = ?, updated_at = ? WHERE id = ?")
+      .run(String(job.error || '桥任务失败').slice(0, 400), nowStamp(), sample.id);
+    return { status: 'error', error: job.error };
+  }
+  if (job.status !== 'done') return { status: job.status, steps: job.steps };
+
+  const dirRel = `media_samples/${job.id}`;
+  const absDir = path.join(DATA_DIR, dirRel);
+  let segs = null;
+  let rawText = '';
+  if (job.outputs?.transcriptJson) {
+    const p = path.join(absDir, job.outputs.transcriptJson);
+    if (fs.existsSync(p)) {
+      segs = parseWhisperJson(fs.readFileSync(p, 'utf8'));
+      if (segs) rawText = segs.map(s => s.text).join('\n');
+    }
+  }
+  const txtPath = job.outputs?.transcriptTxt ? path.join(absDir, job.outputs.transcriptTxt) : null;
+  if (!segs && txtPath && fs.existsSync(txtPath)) {
+    rawText = fs.readFileSync(txtPath, 'utf8').trim();
+  }
+  if (!rawText) {
+    db.prepare("UPDATE samples SET status = 'error', error = '桥任务完成但转写产物缺失', updated_at = ? WHERE id = ?")
+      .run(nowStamp(), sample.id);
+    return { status: 'error', error: '转写产物缺失' };
+  }
+
+  const tx = transaction(() => {
+    db.prepare(`UPDATE samples SET title = ?, uploader = ?, duration_sec = ?, media_dir = ?, audio_path = ?,
+                status = 'ready', error = NULL, updated_at = ? WHERE id = ?`)
+      .run(job.meta?.title || '', job.meta?.uploader || '', job.duration || null,
+           dirRel, job.outputs?.audio ? `${dirRel}/${job.outputs.audio}` : null, nowStamp(), sample.id);
+    db.prepare('DELETE FROM transcripts WHERE sample_id = ?').run(sample.id);
+    db.prepare('INSERT INTO transcripts (sample_id, engine, segments_json, raw_text) VALUES (?, ?, ?, ?)')
+      .run(sample.id, 'whisper-small-q5_1', segs ? JSON.stringify(segs) : null, rawText);
+    db.prepare('DELETE FROM media_assets WHERE sample_id = ?').run(sample.id);
+    const ins = db.prepare('INSERT INTO media_assets (sample_id, kind, rel_path, bytes, source) VALUES (?, ?, ?, ?, ?)');
+    for (const [kind, file] of [
+      ['audio', job.outputs?.audio], ['wav', job.outputs?.wav],
+      ['transcript', job.outputs?.transcriptTxt], ['transcript_srt', job.outputs?.transcriptSrt]
+    ]) {
+      if (!file) continue;
+      const p = path.join(absDir, file);
+      ins.run(sample.id, kind, `${dirRel}/${file}`, fs.existsSync(p) ? fs.statSync(p).size : null, 'bridge');
+    }
+  });
+  tx();
+  log.info('sample finalized', { sampleId: sample.id, bvid: job.bvid, title: job.meta?.title });
+  return { status: 'ready' };
+}
+
+/** 轮询一次：importing 才去向桥查询；其余状态直接返回现状。桥不可达时如实带 pollError。 */
+export async function pollSampleStatus(sample) {
+  if (sample.status !== 'importing' || !sample.bridge_job_id) {
+    return { status: sample.status, error: sample.error, steps: null };
+  }
+  let job;
+  try { job = (await mediaJob(sample.bridge_job_id)).job; }
+  catch (err) { return { status: 'importing', steps: null, pollError: err.message }; }
+  const out = finalizeSampleFromBridge(sample, job);
+  const fresh = getSample(sample.id);
+  return { ...out, steps: job.steps || [], meta: job.meta || null,
+    status: fresh.status, error: fresh.error, title: fresh.title, uploader: fresh.uploader };
+}
+
+export async function cleanSampleTranscript(sample, force = false) {
+  const t = db.prepare('SELECT * FROM transcripts WHERE sample_id = ?').get(sample.id);
+  if (!t?.raw_text) { const e = new Error('还没有转写稿，先等代下任务完成'); e.status = 400; throw e; }
+  if (t.cleaned_at && !force) { const e = new Error('已有纠错稿，重跑请带 force:true'); e.status = 409; throw e; }
+  const clean = await cleanTranscript(t.raw_text);
+  db.prepare('UPDATE transcripts SET clean_text = ?, cleaned_at = ?, edited_by = 0 WHERE sample_id = ?')
+    .run(clean, nowStamp(), sample.id);
+  return { ok: true, chars: clean.length };
+}
+
+export async function generateSampleCard(sample) {
+  const t = db.prepare('SELECT * FROM transcripts WHERE sample_id = ?').get(sample.id);
+  const text = t?.clean_text || t?.raw_text;
+  if (!text) { const e = new Error('还没有转写稿，先等代下任务完成'); e.status = 400; throw e; }
+  const { card, usage } = await generateTeardownCard({
+    title: sample.title, uploader: sample.uploader, durationSec: sample.duration_sec, transcript: text
+  });
+  saveTeardownCard(sample.id, card, usage);
+  return { card, usage };
+}
+
+export function saveTeardownCard(sampleId, card, usage = {}) {
+  db.prepare(`INSERT INTO teardown_cards (sample_id, status, card_json, model)
+              VALUES (?, 'draft', ?, ?)
+              ON CONFLICT(sample_id) DO UPDATE SET status = 'draft', card_json = excluded.card_json,
+                model = excluded.model, confirmed_at = NULL`)
+    .run(sampleId, JSON.stringify(card), 'glm');
+  log.info('teardown card saved', { sampleId, usage });
+  return card;
+}
+
+export function setCardStatus(sampleId, action) {
+  if (action === 'confirm') {
+    const out = db.prepare(`UPDATE teardown_cards SET status = 'confirmed', confirmed_at = ? WHERE sample_id = ? AND status = 'draft'`)
+      .run(nowStamp(), sampleId);
+    if (!out.changes) { const e = new Error('没有待确认的拆解卡（可能已确认过）'); e.status = 400; throw e; }
+    return { ok: true, status: 'confirmed' };
+  }
+  if (action === 'dismiss') {
+    db.prepare(`UPDATE teardown_cards SET status = 'dismissed' WHERE sample_id = ?`).run(sampleId);
+    return { ok: true, status: 'dismissed' };
+  }
+  const e = new Error('action 只支持 confirm / dismiss'); e.status = 400; throw e;
+}
+
+export function deleteSample(id) {
+  const tx = transaction(() => {
+    db.prepare('DELETE FROM transcripts WHERE sample_id = ?').run(id);
+    db.prepare('DELETE FROM teardown_cards WHERE sample_id = ?').run(id);
+    db.prepare('DELETE FROM media_assets WHERE sample_id = ?').run(id);
+    db.prepare('DELETE FROM samples WHERE id = ?').run(id);
+  });
+  tx();
+}

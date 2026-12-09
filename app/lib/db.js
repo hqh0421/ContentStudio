@@ -351,6 +351,47 @@ CREATE TABLE IF NOT EXISTS teardown_cards (
 );
 
 /* 媒体文件台账：路径、字节数、来源、保留期限（视频按需取，建议 30 天可配） */
+/* 任务账（C1-③ 0.4.30）：大脑派活的唯一台账。大脑只能通过它派活，没有直接写业务数据的工具。
+   状态：queued | running | done | error | interrupted（重启时由启动钩子标记） | cancelled */
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL DEFAULT 'main',
+  agent TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT,
+  input_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  steps_json TEXT NOT NULL DEFAULT '[]',
+  progress TEXT,
+  artifact_json TEXT,
+  tokens_json TEXT,
+  conversation_id INTEGER,
+  error TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+
+/* 对话与消息（C1-③）：大脑的记忆。C1 只开一条主线会话；读取端裁剪最近 20 条（module-plan §3.5）。
+   kind：text | task（任务卡） | decision（确认卡）；payload_json 存卡片数据（task_id / sample_id）。 */
+CREATE TABLE IF NOT EXISTS conversations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL DEFAULT 'main',
+  title TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'text',
+  content TEXT NOT NULL,
+  payload_json TEXT,
+  tokens_json TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
+
 CREATE TABLE IF NOT EXISTS media_assets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   sample_id INTEGER,
@@ -377,6 +418,8 @@ ensureColumn('agent_runs', 'trace_id', 'trace_id TEXT');
 ensureColumn('pipeline_runs', 'trace_id', 'trace_id TEXT');
 /* 微信同步文章清单（0.4.6）需要存公开页链接，供正文按需拉取与「看原文」 */
 ensureColumn('articles', 'url', "url TEXT DEFAULT ''");
+/* 大脑任务账：agent_runs 能追到产生它的那次任务（0.4.30） */
+ensureColumn('agent_runs', 'task_id', 'task_id TEXT');
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
