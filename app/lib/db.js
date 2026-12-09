@@ -301,6 +301,66 @@ CREATE TABLE IF NOT EXISTS benchmark_articles (
 );
 CREATE INDEX IF NOT EXISTS idx_bm_articles_pub ON benchmark_articles(published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bm_articles_account ON benchmark_articles(account_id);
+
+/* 爆款样本（C1-② 0.4.29）：B 站链接平台代下（默认只取音频）或用户上传文件，
+   经媒体桥（宿主机 media-bridge.mjs，端口 19827）落 app/data/media_samples/<jobId>/。
+   account_id 按评审拍板从一开始就带（当前单账号恒 'main'，M-A1 数据层隔离时沿用）。 */
+CREATE TABLE IF NOT EXISTS samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL DEFAULT 'main',
+  platform TEXT NOT NULL DEFAULT 'bilibili',
+  bvid TEXT,
+  url TEXT NOT NULL,
+  title TEXT,
+  uploader TEXT,
+  duration_sec REAL,
+  source_mode TEXT NOT NULL DEFAULT 'bridge',
+  bridge_job_id TEXT,
+  media_dir TEXT,
+  audio_path TEXT,
+  status TEXT NOT NULL DEFAULT 'importing',
+  error TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_samples_url ON samples(url);
+CREATE INDEX IF NOT EXISTS idx_samples_status ON samples(status);
+
+/* 转写稿：whisper 分段带时间戳；raw_text=原始输出，clean_text=平台内 GLM 纠错+繁转简后的可用稿 */
+CREATE TABLE IF NOT EXISTS transcripts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sample_id INTEGER NOT NULL UNIQUE,
+  engine TEXT NOT NULL DEFAULT 'whisper-small-q5_1',
+  segments_json TEXT,
+  raw_text TEXT,
+  clean_text TEXT,
+  cleaned_at TEXT,
+  edited_by INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+/* 脚本拆解卡：钩子/结构骨架/金句句式/标题公式/借鉴与换壳；draft 确认后才能被「定」「写」引用 */
+CREATE TABLE IF NOT EXISTS teardown_cards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sample_id INTEGER NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'draft',
+  card_json TEXT NOT NULL,
+  model TEXT,
+  confirmed_at TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+/* 媒体文件台账：路径、字节数、来源、保留期限（视频按需取，建议 30 天可配） */
+CREATE TABLE IF NOT EXISTS media_assets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sample_id INTEGER,
+  kind TEXT NOT NULL,
+  rel_path TEXT NOT NULL,
+  bytes INTEGER,
+  source TEXT NOT NULL DEFAULT 'bridge',
+  retention_until TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
 `);
 
 /** 幂等补列：老库升级时不用重建表 */

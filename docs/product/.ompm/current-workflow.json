@@ -3,9 +3,9 @@
   "project": "ContentStudio",
   "project_root": "D:/AI/ContentStudio",
   "scenario": "由 v1 拆分的独立自营产品 · 完整运营工作台 · 首版自用内部工具 · v1.1 流程全量对齐现有一手自媒体运营 SOP · v1.2 多账号隔离与账号画像立项 · v1.5 视频动效创作能力立项（视频号 / 抖音 / 小红书，skill 已装，三项待拍板） · v1.6 方向收窄为 AI 博主、文章视频一体、对标驱动（排期建议待拍板） · v1.6 续（2026-12-09）：赛道确认为 AI 博主、视频一次制作四平台手工分发；爆款视频渠道已调研，数据来源待拍板 · v1.7（2026-12-09）：用户提出统一入口为对话大脑、内嵌 agent 分发任务、拆脚本嵌进平台（功能模块规划待拍板） · v1.7 拍板（同日）：按规划开发先做 C1，GEO 联动挂起（很可能不再联动）",
-  "current_stage": "prd_v1.2_amended_awaiting_implementation + v1.5_video_prd_draft_awaiting_user_decisions + v1.5_ffprobe_installed_doctor_ok_render_unverified + v1.5_merge_topology_suggested_awaiting_user_decision + v1.5_product_design_review_awaiting_user_answers + v1.6_direction_narrowed_schedule_proposed_awaiting_user_decisions + v1.6_track_confirmed_video_four_platforms_channels_researched + v1.7_brain_module_plan_proposed_awaiting_user_decisions + v1.7_approved_c1_started + geo_linkage_suspended",
+  "current_stage": "v1.7_c1_step2_platform_wiring_done",
   "status": "running",
-  "version": "0.4.1",
+  "version": "0.4.29",
   "updated_at": "2026-12-09",
   "routing_trace": [
     "omc → 自营产品工作 → ompm",
@@ -32,7 +32,8 @@
     "v1.7 平台功能模块规划（2026-12-09）：用户称要把拆脚本直接嵌进平台、要求规划平台功能模块、统一入口是一个大模型对话作为大脑、内嵌 agent 分发任务（带 $omc）→ omc → builder → ompm 续接 → product-strategy 分段：只读探查运行版结构（server.js 单文件、agent 执行器 8 轮 / 并发 2、llm.js 无流式无会话、20 张表无版本号、前端 hash 路由五视图、镜像无 ffmpeg 与 python、无上传接口）→ 落盘 docs/product/module-plan.md（大脑 + 七个内嵌 agent + 账本与面板 + 拆解流水线 + 媒体执行器 + 红线 + 六批排期）→ roadmap 排期建议改排为 C1–C3 + M-B2~B4、positioning v1.7 增补、prioritization v17_proposed；只改文档，未拍板、未写产品代码、未装工具、未下载视频",
     "v1.7 拍板与 C1 开工（2026-12-09）：用户批「先按照这个来开发」，并拍板 GEO 那块全部挂起（原话「geo那块的东西都先不管挂起；很可能不会跟geo联动了」）→ 落盘两项决定（roadmap 排期建议节转「已拍板」、M2 与节奏对齐两节标注挂起、positioning / prioritization / 状态文件同步）→ 开工 C1 第一步「媒体执行器跑通」：在 D:/AI/cs-tools 装 yt-dlp 与 whisper.cpp、下中文转写模型，跑通「B 站链接 → 音频 → 转写稿」；工具安装视为随「先按照这个来开发」获批，装了什么如实记录；未提交代码",
     "v1.7 C1 第一步（2026-12-09 下午）：装 yt-dlp 2026.12.06、whisper.cpp v1.9.2 预编译包与 base-q5_1 / small-q5_1 模型到 D:/AI/cs-tools（不进仓库；模型走 hf-mirror ggerganov 路径直连）→ 实测 B 站代下三坑并跑通「链接 → 音频 → 中文转写」（60 秒音频 base 3.4s / small 8–10s，small 明显优于 base，仍有错字与繁体输出；测试对象为《流浪地球3》片段对白，正式抽检待真口播样本）→ 结果落盘当日日志与记忆；未写产品代码",
-    "v1.7 C1 第一步收尾（2026-12-09 17 点）：知识区排行挑纯口播（罗翔说刑法 BV1WVfcYFEiX）→ 固化代下配方（每段落盘验大小再拼接）→ small-q5_1 两段转写 + base 对照 → 结论：口播可用、错字集中同音字、拆脚本不受影响、干净文稿走平台内 GLM 纠错 → C1 第一步完成；按用户新约定「做完一轮提交一轮」提交并推送远程（gitee）"
+    "v1.7 C1 第一步收尾（2026-12-09 17 点）：知识区排行挑纯口播（罗翔说刑法 BV1WVfcYFEiX）→ 固化代下配方（每段落盘验大小再拼接）→ small-q5_1 两段转写 + base 对照 → 结论：口播可用、错字集中同音字、拆脚本不受影响、干净文稿走平台内 GLM 纠错 → C1 第一步完成；按用户新约定「做完一轮提交一轮」提交并推送远程（gitee）",
+    "v1.7 C1：①媒体执行器跑通（yt-dlp+whisper.cpp+代下配方+口播抽检）→ 媒体桥 v1（237afc3）→ ②平台接线（0.4.29：四表+API+素材页爆款样本+桥守护脚本，lenovo 机隔离冒烟 ALL PASS）→ ③接上对话（大脑/任务卡/确认卡，下一步）"
   ],
   "completed_skills": [
     "omc",
@@ -148,7 +149,9 @@
     "prioritization_v16_proposed": "docs/product/.ompm/prioritization.json v16_proposed（候选事项，未打分，待确认）",
     "research_viral_video_channels": "docs/research/爆款视频数据渠道-调研-2026-12-09.md（四平台发现爆款 / 数据 / 视频文件 / 脚本的渠道对照、风险登记、分档建议与未验证清单）",
     "module_plan_v17": "docs/product/module-plan.md（v1.7 功能模块规划建议稿：大脑 + 内嵌 agent + 账本与面板 + 拆解流水线 + 媒体执行器 + 红线 + 分期，待拍板）",
-    "geo_suspension_2026_12_09": "docs/product/roadmap.md「Next（M2 · 已挂起）」与「与 GEO-Scope 的节奏对齐（已挂起）」（2026-12-09 用户拍板：很可能不再联动；交接单能力冻结不删）"
+    "geo_suspension_2026_12_09": "docs/product/roadmap.md「Next（M2 · 已挂起）」与「与 GEO-Scope 的节奏对齐（已挂起）」（2026-12-09 用户拍板：很可能不再联动；交接单能力冻结不删）",
+    "media_bridge": "app/scripts/media-bridge.mjs + scripts/start-media-bridge.cmd（宿主机，端口 19827）",
+    "samples_module": "app/lib/media.js + app/lib/teardown.js + server.js 爆款样本段 + assets.js 爆款样本页签（0.4.29）"
   },
   "prototype_validation": {
     "views": 11,
@@ -216,7 +219,7 @@
     "v1.7 面板怎么收：已按规划建议采纳（2026-12-09）——对话 + 五个结果面板（对标·爆款 / 选题 / 创作 / 素材 / 运营），原总览并入首屏简报；版式细节归 prototype-design",
     "v1.7 「做」agent 的视频工程由谁写：平台内 agent，还是沿用 12-08 的「ZCode 出工程」拓扑【待确认，M-B3 之前定】"
   ],
-  "next_recommended_step": "【2026-12-09 拍板，C1 开工】用户批按 v1.7 开发（先做 C1），GEO 联动挂起（很可能不再联动：M2 不排期、交接单能力冻结不删）。正在做 C1 第一步「媒体执行器跑通」：在 D:/AI/cs-tools 装 yt-dlp 与 whisper.cpp、下中文转写模型，跑通「B 站链接 → 音频 → 转写稿」并报耗时与准确率；随后按 C1 三步推进（按钮版拆解 → 接上对话），再 C2 接入现有能力、C3 找对标·找爆款。v1.6 剩余待拍板：找爆款的数据来源、首批对标账号、每周投入与节奏、多账号是否后置。以下为此前的说明：【2026-12-09 v1.7】用户提出统一入口为对话大脑、内嵌 agent 分发任务、拆脚本嵌进平台；功能模块规划建议稿已落盘 docs/product/module-plan.md，排期改排为 C1 对话大脑 + 拆解首切片 → C2 接入现有能力 → C3 找对标·找爆款 → M-B2 → M-B3 → M-B4。等用户回 v1.7 的拍板（是否按修订稿走并先做 C1 / 大脑权限边界 / 取视频范围 / 转写通道 / 面板怎么收），以及 v1.6 剩下的（找爆款数据来源 / 首批对标账号 / 每周投入与节奏 / 多账号与 GEO 线先后）；拍板后依次 prd-gen（主 PRD v1.7 增补）→ tech-architecture（大脑、任务账、媒体执行器）→ prototype-design（新信息架构），再从 C1 第一步「媒体执行器跑通」开工。以下为此前的说明：【2026-12-09 续】用户已确认赛道（AI 博主）与视频四平台手工分发；爆款视频渠道调研已落盘（docs/research/爆款视频数据渠道-调研-2026-12-09.md），结论是没有合规渠道能自动采下四个平台上别人的爆款视频，M-B1 入库第一档建议做「粘贴链接 + 手填可见数据」。待拍板 5 项里「主攻平台」已定，还剩 4 项：找爆款的数据从哪来与视频样本的文件 / 脚本怎么来、首批对标账号、每周投入与节奏、多账号与 GEO 线先后；因四平台分发补的两处排期改动（M-B3 一稿多端、M-B4 四平台回流）同样等确认。以下为当日早些时候的说明：【2026-12-09 排期建议】用户给了下一轮方向（AI 博主、文章视频一体、找对标 → 模仿对标、找爆款），排期建议已写入 roadmap.md：M-B1 找对标与爆款 → M-B2 模仿产出·文章 → M-B3 模仿产出·视频 → M-B4 回流对照，最先动手建议做「开发日志进素材库」。待拍板 5 项里「主攻平台」已于当日确认（赛道 AI 博主；视频四平台手工分发），其余 4 项等用户回（找爆款的数据从哪来与视频样本的文件 / 脚本怎么来 / 首批对标账号 / 每周投入与节奏 / 多账号与 GEO 线先后）；拍板后先做 PRD v1.6 增补，再从 M-B1 开工。以下为在此之前两条线各自的说明：两条线等用户拍板：① v1.2 下一步由用户排期——先做 M-A1 数据层隔离专项发版，或先跑 M2 GEO 联合闭环；AI 解读层生效需先在 .env 配置 GLM_API_KEY。② v1.5 视频动效——先回三项拍板（内容形态 / 首期范围 / PRD 章节）；skill 已装好（视频模块 PRD 附录 D），ffprobe 已于 2026-12-09 装好（用户同意代装），M-V0 起步前还要用户定两件事：关不关遥测与渲染后反馈上报、登不登 HeyGen；标准 render 尚未实测（Chrome 渲染内核未下载，首次渲染会自动下载，需用户同意）；建议从 M-V0 起：用真选题做 3 条成片验证，再决定是否投入 M-V1；M-V1 开工前先走 tech-architecture 定渲染运行形态。合并拓扑已给出建议（ZCode 出工程、工作台管账 + 预览 + 渲染 + 闸门，平台只调确定性 CLI），等用户拍板后再落 PRD 与架构。2026-12-09 评审结论：骨架合理但不建议直接开工，先回答「稿子平时在哪里写」并拍板内容形态 / 首个平台 / 拓扑，再改视频 PRD；M-V0 先解决可商用配音与竖屏模板并做 3 条真选题成片（ffprobe 已装）。③ v1.5 动效拆解资产（研究侧已完成，见 docs/research/motion-teardown）——回三项决定：入库形态、先复刻哪些手法、是否做「拆用户自己提供的视频」；未定之前不写素材库代码",
+  "next_recommended_step": "C1 第③步「接上对话」：conversations/messages/tasks 表、大脑五工具（delegate/check_tasks/read_ledger/request_decision/open_panel）、任务卡与确认卡 UI；E2E 待桥工具在位的机器人工验收（素材页贴 B 站链接 → 代下转写 → 纠错 → 拆解卡确认）",
   "not_in_scope": [
     "feature-launch",
     "retrospective",

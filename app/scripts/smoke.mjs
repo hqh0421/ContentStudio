@@ -213,5 +213,22 @@ check('RSS/Atom 解析器', parsedFeed.length === 1
   && parsedFeed[0].summary.includes('摘要'),
   `解析 ${parsedFeed.length} 条 · 清单 ${intelSourceList().length} 源`);
 
+/* 爆款样本与拆解卡（C1-② 0.4.29）：接口结构断言；真实代下/转写依赖宿主机媒体桥与
+   B 站网络，属人工验收（素材页贴链接实测），冒烟不触发真实下载 */
+const sampleList = await get('/api/samples');
+check('样本列表接口', sampleList.status === 200 && Array.isArray(sampleList.data.items)
+  && typeof sampleList.data.total === 'number',
+  `${sampleList.data?.total ?? 0} 条`);
+const mediaStatus = await get('/api/media/status');
+check('媒体桥状态接口（不在线不算失败）', mediaStatus.status === 200 && 'available' in mediaStatus.data,
+  `available=${mediaStatus.data?.available}${mediaStatus.data?.available ? ' · 工具 ' + JSON.stringify(mediaStatus.data.tools || {}) : ''}`);
+const badSampleUrl = await post('/api/samples/import', { url: 'https://example.com/watch?v=x' });
+check('样本导入校验 BV 号', badSampleUrl.status === 400,
+  String(badSampleUrl.data?.error || '').slice(0, 40));
+const ghostSample = await get('/api/samples/999999/status');
+check('样本状态未知 404', ghostSample.status === 404, ghostSample.data?.error || '');
+const ghostTeardown = await post('/api/samples/999999/teardown', {});
+check('样本拆解未知 404', ghostTeardown.status === 404, ghostTeardown.data?.error || '');
+
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

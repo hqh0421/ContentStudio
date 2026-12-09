@@ -2,8 +2,194 @@ import { api } from '../api.js';
 import { esc, fmt, shortDate } from '../format.js';
 import { card, badge, srcTile, empty, openModal, toast } from '../ui.js';
 
-const state = { tab: 'assets', limit: 24, bm: { accountId: 0 } };
+const state = { tab: 'samples', limit: 24, bm: { accountId: 0 } };
 const COVER_BATCH = 24;
+let samplesPollTimer = null;
+
+function stopSamplePoll() {
+  if (samplesPollTimer) { clearTimeout(samplesPollTimer); samplesPollTimer = null; }
+}
+
+/* ---------- 爆款样本板块（C1-② 0.4.29）---------- */
+
+function durText(sec) {
+  if (!sec && sec !== 0) return '—';
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m ? `${m}分${s ? s + '秒' : ''}` : `${s}秒`;
+}
+
+function cardStatusBadge(cs) {
+  if (cs === 'confirmed') return badge('拆解卡已确认', 'b-green');
+  if (cs === 'draft') return badge('拆解卡待确认', 'b-amber');
+  if (cs === 'dismissed') return badge('已忽略', 'b-neutral');
+  return badge('未写卡', 'b-neutral');
+}
+
+function sampleStatusBadge(s) {
+  if (s.status === 'importing') return badge('代下/转写中', 'b-primary');
+  if (s.status === 'error') return badge('失败', 'b-rose');
+  if (s.status === 'ready') return badge('就绪', 'b-green');
+  return badge(s.status, 'b-neutral');
+}
+
+function samplesBody(items, bridge) {
+  const bridgeOk = bridge.available && bridge.tools && Object.values(bridge.tools).every(Boolean);
+  const rows = items.map(s => `
+    <tr>
+      <td class="title-cell"><span>${esc(s.title || s.bvid || ('#' + s.id))}</span>
+        <div class="muted" style="font-size:11px">${esc(s.error || s.url)}</div></td>
+      <td>${esc(s.uploader || '—')}</td>
+      <td class="mono">${durText(s.duration_sec)}</td>
+      <td>${s.has_transcript ? badge(s.cleaned ? '已纠错' : '原始稿', s.cleaned ? 'b-green' : 'b-neutral') : badge('无', 'b-neutral')}</td>
+      <td>${cardStatusBadge(s.card_status)}</td>
+      <td>${sampleStatusBadge(s)}</td>
+      <td class="btn-row">
+        <button class="btn btn-sm" data-s-view="${s.id}">详情</button>
+        ${s.status === 'ready' && s.has_transcript && !s.cleaned ? `<button class="btn btn-sm" data-s-clean="${s.id}">纠错</button>` : ''}
+        ${s.has_transcript ? `<button class="btn btn-sm" data-s-card="${s.id}">${s.card_status === 'draft' ? '重写卡' : '写拆解卡'}</button>` : ''}
+        ${s.card_status === 'draft' ? `<button class="btn btn-primary btn-sm" data-s-confirm="${s.id}">确认</button>` : ''}
+        <a class="btn btn-sm" href="${esc(s.url)}" target="_blank" rel="noopener">原文</a>
+        <button class="btn btn-sm" data-s-del="${s.id}">删除</button>
+      </td>
+    </tr>`).join('');
+  return card('爆款样本 · 脚本拆解', `共 ${items.length} 条 · 仅 B 站链接平台代下（默认只取音频）· 本地 whisper 转写`, `
+    <div class="toolbar" style="margin-bottom:10px">
+      <div class="toolbar-left">
+        <input type="url" id="s-url" placeholder="粘贴 B 站视频链接 https://www.bilibili.com/video/BV…" style="width:420px">
+      </div>
+      <div class="toolbar-right">
+        <span class="muted" style="margin-right:10px">媒体桥：${bridgeOk ? '在线' : bridge.available ? '工具不齐' : '未启动'}</span>
+        <button class="btn btn-primary btn-sm" id="s-import" ${bridgeOk ? '' : 'disabled'}>代下并转写</button>
+      </div>
+    </div>
+    <div class="view-note" style="margin-bottom:10px">
+      代下走宿主机媒体桥（yt-dlp + whisper small-q5_1 本地转写，音频不出本机）；
+      一次只跑一个任务。转写稿先纠错（修同音字 + 繁转简）再写拆解卡更准；确认后的卡才能被选题与初稿引用。
+    </div>
+    <div class="scroll-x"><table class="ops-table">
+      <thead><tr><th>标题</th><th>UP 主</th><th>时长</th><th>转写稿</th><th>拆解卡</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="7">${empty('还没有样本。粘贴一条 B 站链接点「代下并转写」，几分钟拆出脚本卡。')}</td></tr>`}</tbody>
+    </table></div>`);
+}
+
+function renderCardBody(card) {
+  const structRows = (card.structure || []).map(r => `
+    <tr><td>${esc(r.role || '')}</td><td class="mono">${esc(r.seconds || '')}</td><td>${esc(r.task || '')}</td></tr>`).join('');
+  const list = (arr) => (arr || []).map(x => `<li>${esc(x)}</li>`).join('');
+  return `
+    <div class="field"><label>一句话概括</label><div>${esc(card.summary || '')}</div></div>
+    <div class="field"><label>钩子</label><div>${esc(card.hook?.type || '')}（前 ${esc(String(card.hook?.seconds ?? '?'))} 秒）·「${esc(card.hook?.quote || '')}」</div></div>
+    <div class="field"><label>结构骨架</label>
+      <div class="scroll-x"><table class="ops-table"><thead><tr><th>段落</th><th>区间</th><th>任务</th></tr></thead>
+      <tbody>${structRows || '<tr><td colspan="3">—</td></tr>'}</tbody></table></div></div>
+    <div class="field"><label>金句与句式</label><ul style="margin-left:18px">${list(card.signature_phrases) || '<li>—</li>'}</ul></div>
+    <div class="field"><label>标题公式</label><div>${esc(card.title_formula || '')}</div></div>
+    <div class="field"><label>结尾引导</label><div>${esc(card.ending || '')}</div></div>
+    <div class="field"><label>可借鉴（3 点）</label><ol style="margin-left:18px">${list(card.borrow)}</ol></div>
+    <div class="field"><label>必须换壳（3 点）</label><ol style="margin-left:18px">${list(card.re_shell)}</ol></div>`;
+}
+
+async function openSampleDetail(id, refresh) {
+  const d = await api.get(`/samples/${id}`);
+  const s = d.sample;
+  const t = d.transcript;
+  const meta = `${esc(s.uploader || '—')} · ${durText(s.duration_sec)} · ${esc(s.platform)} · ${s.source_mode === 'bridge' ? '平台代下' : '上传'}`;
+  const c = d.card;
+  const body = `
+    <div class="bm-meta">${meta} · ${sampleStatusBadge(s)} ${c ? cardStatusBadge(c.status) : ''}</div>
+    ${s.error ? `<div class="notice">${esc(s.error)}</div>` : ''}
+    ${c ? `<div class="field"><label>拆解卡（${c.status === 'confirmed' ? '已确认 ' + esc(c.confirmed_at || '') : '待确认'}）</label>
+      <div style="max-height:330px;overflow:auto;border:1px solid var(--line,#e5e5e5);border-radius:8px;padding:10px">${renderCardBody(c.card)}</div></div>`
+      : '<div class="notice">还没有拆解卡。左侧点「写拆解卡」由模型按转写稿生成，确认后才能被选题与初稿引用。</div>'}
+    ${t ? `<div class="field"><label>转写稿（${t.cleaned ? '已纠错' : '原始'} · ${t.engine} · ${(t.raw_text || '').length} 字）</label>
+      <textarea readonly id="s-transcript" style="width:100%;height:220px;font-size:12px">${esc(t.cleaned || t.raw_text || '')}</textarea></div>`
+      : '<div class="notice">还没有转写稿。</div>'}
+    <div style="text-align:right">
+      ${t && !t.cleaned ? '<button class="btn btn-sm" id="s-clean">GLM 纠错 + 繁转简</button>' : ''}
+      ${c && c.status === 'draft' ? '<button class="btn btn-primary btn-sm" id="s-confirm">确认这张卡</button>' : ''}
+      <button class="btn btn-sm" data-ok>关闭</button>
+    </div>`;
+  const modal = openModal({ title: s.title || s.bvid || ('样本 #' + s.id), sub: '爆款样本', body, okText: '关闭', cancelText: '关闭', width: 720 });
+  modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
+  modal.wrap.querySelector('#s-clean')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true; btn.textContent = '纠错中…（约半分钟）';
+    try {
+      const r = await api.post(`/samples/${id}/clean`, {});
+      toast(`纠错完成（${r.chars} 字）`); modal.close(); refresh();
+    } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = 'GLM 纠错 + 繁转简'; }
+  });
+  modal.wrap.querySelector('#s-confirm')?.addEventListener('click', async (e) => {
+    try {
+      await api.post(`/samples/${id}/card`, { action: 'confirm' });
+      toast('拆解卡已确认，可被选题与初稿引用'); modal.close(); refresh();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+function bindSamples(root, refresh) {
+  root.querySelector('#s-import')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const url = root.querySelector('#s-url')?.value.trim();
+    if (!url) { toast('先粘贴 B 站链接', 'err'); return; }
+    btn.disabled = true; btn.textContent = '提交中…';
+    try {
+      const r = await api.post('/samples/import', { url });
+      toast(`已提交媒体桥（${r.reused ? '复用失败样本重跑' : '任务 ' + r.bridgeJobId}），代下+转写约 2~5 分钟`);
+      refresh();
+    } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = '代下并转写'; }
+  });
+
+  root.querySelectorAll('[data-s-view]').forEach(el => el.addEventListener('click', () => openSampleDetail(el.dataset.sView, refresh)));
+
+  root.querySelectorAll('[data-s-clean]').forEach(el => el.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true; btn.textContent = '纠错中…';
+    try {
+      const r = await api.post(`/samples/${el.dataset.sClean}/clean`, {});
+      toast(`纠错完成（${r.chars} 字）`); refresh();
+    } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = '纠错'; }
+  }));
+
+  root.querySelectorAll('[data-s-card]').forEach(el => el.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true; btn.textContent = '写卡中…（约半分钟）';
+    try {
+      await api.post(`/samples/${el.dataset.sCard}/teardown`, {});
+      toast('拆解卡已生成（待确认）');
+      openSampleDetail(el.dataset.sCard, refresh);
+    } catch (err) { toast(err.message, 'err'); }
+    btn.disabled = false; btn.textContent = '写拆解卡';
+  }));
+
+  root.querySelectorAll('[data-s-confirm]').forEach(el => el.addEventListener('click', async () => {
+    try {
+      await api.post(`/samples/${el.dataset.sConfirm}/card`, { action: 'confirm' });
+      toast('已确认，可被选题与初稿引用'); refresh();
+    } catch (err) { toast(err.message, 'err'); }
+  }));
+
+  root.querySelectorAll('[data-s-del]').forEach(el => el.addEventListener('click', async () => {
+    try {
+      await api.del(`/samples/${el.dataset.sDel}`);
+      toast('样本已删除（媒体文件保留在数据卷，按保留期清理）'); refresh();
+    } catch (err) { toast(err.message, 'err'); }
+  }));
+}
+
+/** 导入中的样本每 3 秒向桥轮询一次；全部收敛后停止。 */
+function scheduleSamplePoll(root, params, ctx) {
+  stopSamplePoll();
+  samplesPollTimer = setTimeout(async () => {
+    try {
+      const { items } = await api.get('/samples');
+      const importing = items.filter(s => s.status === 'importing');
+      if (!importing.length || state.tab !== 'samples') return;
+      for (const s of importing) await api.get(`/samples/${s.id}/status`);
+      render(root, params, ctx);
+    } catch { /* 轮询失败静默，下轮再试 */ }
+  }, 3000);
+}
 
 function sourceTone(s) {
   if (s === '已导入') return 'b-green';
@@ -158,11 +344,24 @@ export async function render(root, params, ctx) {
   ctx.setContext(`${cfg.imported.covers} 张封面 · ${cfg.imported.articles} 篇内容资产`);
 
   const tabs = `<div class="tabs">
-    ${[['assets', '内容资产'], ['sources', '站外信源'], ['benchmark', '对标账号']].map(([k, v]) =>
+    ${[['samples', '爆款样本'], ['assets', '内容资产'], ['sources', '站外信源'], ['benchmark', '对标账号']].map(([k, v]) =>
       `<button class="tab ${state.tab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}
   </div>`;
 
   let body = '';
+  if (state.tab === 'samples') {
+    stopSamplePoll();
+    const [samples, bridge] = await Promise.all([api.get('/samples'), api.get('/media/status')]);
+    body = samplesBody(samples.items, bridge.data);
+    root.innerHTML = `${tabs}${body}`;
+    const refresh = () => render(root, params, ctx);
+    root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => {
+      state.tab = el.dataset.tab; render(root, params, ctx);
+    }));
+    bindSamples(root, refresh);
+    if (samples.items.some(s => s.status === 'importing')) scheduleSamplePoll(root, params, ctx);
+    return;
+  }
   if (state.tab === 'assets') {
     const shown = assets.items.slice(0, state.limit);
     const remaining = assets.items.length - shown.length;

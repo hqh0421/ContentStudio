@@ -376,3 +376,17 @@ curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/heal
 - `get_article_list` 窗口约 30 天且正在退役，历史明细靠 CSV 按键累积；「哪天发了什么」以 `发表记录.csv` 为准。
 - `投流记录.csv` 仍是手工台账；`加热订单.csv` 需当前页打开「加热工具」才会自动拉。
 - 单篇详情后台只对近期文章有数据，取不到的篇目保留旧 CSV 值，不伪造。
+
+### 13.6 媒体桥（宿主机 media-bridge，0.4.29）
+
+`app/scripts/media-bridge.mjs`（端口 19827，`X-Bridge-Token`，默认 `local-media-bridge-token`）：
+B 站链接 → yt-dlp 代下音频（内置 akamaized 直链轮换 + Range 分段验大小配方）→ whisper.cpp small-q5_1 `-l zh`
+转写（txt/srt/json 带时间戳），产物落 `app/data/media_samples/<jobId>/`（容器内 /data 可见），一次只跑一个任务。
+平台侧经 `lib/media.js` 调用：素材页「爆款样本」页签贴链接 → 202 → 前端 3 秒轮询 `/api/samples/:id/status` 就地入库 →
+GLM 纠错+繁转简 → 拆解卡（draft）→ 确认。
+
+- 工具在宿主机 `D:/AI/cs-tools`（yt-dlp、whisper.cpp v1.9.2 + small-q5_1 模型）与 `D:/AI/ffmpeg/bin`，不进仓库不进镜像；
+  环境变量 `MEDIA_TOOLS_DIR` / `MEDIA_FFMPEG_DIR` / `MEDIA_BRIDGE_*` / `MEDIA_DATA_DIR` 可覆盖。
+- 守护：`scripts/start-media-bridge.cmd`（崩溃 5 秒重启 + 端口防重入，日志 `%APPDATA%\ContentStudio\media-bridge.log`）；
+  自启 = 把它的快捷方式放进 `shell:startup`，与 mp-bridge 同套路。
+- 红线：仅 B 站链接、低频单任务、默认只取音频；其余平台收用户上传文件（上传接口属 C1 后续块）。
