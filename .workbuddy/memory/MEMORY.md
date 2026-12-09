@@ -59,7 +59,7 @@
 - 运行版事实（只读探查）：`server.js` 1337 行承载全部路由与进程内任务；`llm.js` 不支持流式、无跨请求会话；agent 上限 8 轮、并发 2；镜像 `node:22-alpine` 无 ffmpeg / python；无文件上传接口；`topics.run_id` 与 `agent_runs` 已能追到运行。
 - 排期改排为 C1 对话大脑 + 拆解首切片 → C2 接入现有能力 → C3 找对标·找爆款 → M-B2 → M-B3 → M-B4；估量均【估算，未验证】。
 - **已拍板（2026-12-09）**：「先按照这个来开发」——按 v1.7 开发，先做 C1；大脑权限、取视频范围（仅 B 站代下、默认只取音频）、转写通道（本地 whisper.cpp，工具与模型安装视为已获批）、面板收法均按建议值，要偏离先问。**GEO 联动整块挂起**（原话「geo那块的东西都先不管挂起；很可能不会跟geo联动了」）：M2 与交接单 up / reflex 不再排期，已有代码保留不删；共享契约不动；多账号是否后置仍待定。
-- **C1 第一步工具链已跑通（2026-12-09）**：yt-dlp 2026.12.06 + whisper.cpp **v1.9.2**（v1.9.3+ 无 Windows 预编译包，钉死；CLI 是 `whisper-cli.exe`）+ base-q5_1 / small-q5_1 模型，全在 D:/AI/cs-tools/ 不进仓库。模型从 hf-mirror.com 的 ggerganov/whisper.cpp 路径直连下（ggml-org 路径 404，huggingface.co 对代理出口 401，429 退避 20s 重试即过）。**B 站代下三坑**：国内 upos 镜像 DNS 层被拦且代理 567，必须循环 -g 重取直链直到 akamaized；akamaized 拒全量 GET，必须 UA+Referer+Range 分段；API 直连可用、-g 要挂代理。转写初评：CPU 上 60s 音频 base 3.4s / small 8–10s，small 明显优于 base 但有错字、繁体输出、英文混音会漂；准确率抽检待真口播样本。详见当日日志。
+- **C1 第一步工具链已跑通（2026-12-09）**：yt-dlp 2026.12.06 + whisper.cpp **v1.9.2**（v1.9.3+ 无 Windows 预编译包，钉死；CLI 是 `whisper-cli.exe`）+ base-q5_1 / small-q5_1 模型，全在 D:/AI/cs-tools/ 不进仓库。模型从 hf-mirror.com 的 ggerganov/whisper.cpp 路径直连下（ggml-org 路径 404，huggingface.co 对代理出口 401，429 退避 20s 重试即过）。**B 站代下三坑**：国内 upos 镜像 DNS 层被拦且代理 567，必须循环 -g 重取直链直到 akamaized；akamaized 拒全量 GET，必须 UA+Referer+Range 分段；API 直连可用、-g 要挂代理。口播抽检已完成（罗翔说刑法视频）：small-q5_1 拆脚本够用（骨架 / 句序可读），错字集中在同音字（尸骨→诗骨、罪刑法定→罪行法定），平台内加一步 GLM 纠错 + 繁转简即可，不上 medium。下载配方固化为「每段落盘验大小再拼接」（命令替换接二进制会丢 null 字节）。C1 第一步完成，第 ② 步「按钮版拆解」进平台。详见当日日志。
 - 仍待拍板：找爆款的数据来源（订不订第三方 / 要不要低频读 B 站公开榜单接口）、首批对标账号（四个平台 5–10 个）、每周投入与节奏、多账号 M-A2~A5 是否后置。
 
 ## CSV 数据通道（0.3.2 九类）
