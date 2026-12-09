@@ -9,6 +9,8 @@
 > **v1.3 变更**：11 段视图收敛为**总览 / 选题 / 创作 / 运营**四个大模块；新增 10 个数据源与 5 类对标账号、选题 Agent 的多源参考依据、公众号数据分析 + 分析 Agent 结论回流、8 个 Agent 接力创作流水线；视觉密度再降一档。对标依据见 `docs/product/competitive-analysis/自媒体创作运营产品对标-2026-11-14.md`，落地决策见 `docs/product/.ompm/competitive-analysis.json`。
 >
 > **v1.4 变更**：① 界面不再展示 Agent 数量与分工，只呈现稿件、素材、指标、结论与闸门结果；② 新增**成稿预览**（公众号手机框 / 小红书 3:4）与**素材模块**（站外内容流、拆解、收藏、转选题）；③ 数据源扩到 20 个，接入 X、Reddit、Discord、YouTube、Hacker News、Product Hunt、Threads、Bluesky、Substack、Google Trends，按官方限制标注「已接入 / 需审批 / 待接入」；④ 视觉换成暖色编辑部创作台。信源依据见 `docs/product/competitive-analysis/海外内容源接入可行性-2026-11-14.md`。
+>
+> **v1.5 变更（2026-12-08 立项，待拍板）**：视频动效创作能力——完成 Vibe Motion 开源选型调研（`docs/research/`），产出独立模块 PRD（`docs/product/prd/content-studio-video-2026-12-08-v1.0.md`），拟把内容类型从图文扩展到视频号 / 抖音 / 小红书视频。内容形态、首期范围、PRD 章节三项已提问待答复；「是否安装 skill」已确认——HyperFrames 核心 6 个 skill 与讲解导演 skill 已装到用户级 skills 目录并验证到抽帧截图；ffprobe 已于 2026-12-09 补装，标准 render 仍未验证（记录见模块 PRD 附录 D）。PRD 附录 B 另列公司规模与对外交付、配音供应商等待确认项；本轮只做调研、PRD 与 skill 安装，不写产品代码。同日完成 16 条头部 UP 主视频的动效拆解，产出可进素材库的**文字配方库**（`docs/research/motion-teardown/`，不含任何画面素材）。
 
 ## 已落地：0.2.0 运行版（2026-11-15）
 
@@ -70,6 +72,9 @@ GEO-Scope ──down 缺席问题句──▶ ContentStudio ──up 已发布�
 | **信源研究** | **`docs/product/competitive-analysis/海外内容源接入可行性-2026-11-14.md`** | 12 个站外 / 平台内来源的官方路径、关键限制、三条接入路线与风险 |
 | 原型说明 | `docs/product/prototypes/README.md` | 范围确认单、假设声明、演示路径、质量自评 |
 | 工作流状态 | `docs/product/.ompm/current-workflow.json` | 阶段、产物、待办 |
+| **选型调研（v1.5）** | **`docs/research/vibe-motion-开源调研-2026-12-08.md`**、`vibe-motion-harvest.json` | Vibe Motion 品类定义、16 个候选的事实核验（star / 许可证 / 活跃度 / 安装量）、能力矩阵、组合策略、中文链路缺口、风险与未验证清单 |
+| **视频模块 PRD（v1.5）** | **`docs/product/prd/content-studio-video-2026-12-08-v1.0.md`** | 15 项功能需求、8 个用户故事、视频版闸门建议清单、四档分期与待确认清单（Draft，顶部有假设声明） |
+| **动效拆解与配方库（v1.5）** | **`docs/research/motion-teardown/`**（从 `README.md` 或汇总报告读起） | 16 条头部 UP 主视频的拆解卡（带时间戳）、71 个动效手法与 243 处实例、11 种开头钩子、8 种结构骨架、节奏基准、两份调研（制作方法与工具链 / 动效市场与平台规则）、拆解流水线；只含文字，不含画面 |
 
 ## 怎么打开原型
 
