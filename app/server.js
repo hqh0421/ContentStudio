@@ -25,6 +25,7 @@ import {
   cleanSampleTranscript, generateSampleCard, setCardStatus, deleteSample
 } from './lib/samples.js';
 import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
+import { discoverSources as discoverSourceList, refreshDiscover, listDiscover, importRankItems } from './lib/discover.js';
 import { brainTurn, wakeForTask, brainState, ensureConversation, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './lib/teardown.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
@@ -1231,6 +1232,40 @@ app.delete('/api/samples/:id', (req, res) => {
   res.json({ ok: true, deleted: sample.title || sample.bvid || sample.id });
 });
 
+/* ---------- 发现爆款（C3 0.4.32）---------- */
+
+app.get('/api/discover/sources', (req, res) => {
+  res.json({ sources: discoverSourceList() });
+});
+
+app.get('/api/discover/items', (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100);
+  const source = String(req.query.source || '');
+  const sort = req.query.sort === 'recent' ? 'recent' : 'score';
+  res.json({ items: listDiscover({ limit, source, sort }) });
+});
+
+app.post('/api/discover/refresh', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(await refreshDiscover(Array.isArray(b.sources) ? b.sources : null));
+}));
+
+app.post('/api/discover/import', (req, res) => {
+  const rows = Array.isArray((req.body || {}).items) ? (req.body || {}).items : [];
+  if (!rows.length) return res.status(400).json({ error: 'items 不能为空（数组，title/url 必填）' });
+  if (rows.length > 500) return res.status(400).json({ error: '单次最多 500 行' });
+  res.json(importRankItems(rows));
+});
+
+/* 对标账号分组：改组名 */
+app.patch('/api/benchmark/accounts/:id', wrap(async (req, res) => {
+  const row = db.prepare('SELECT id FROM benchmark_accounts WHERE id = ?').get(Number(req.params.id));
+  if (!row) return res.status(404).json({ error: '对标账号不存在' });
+  const group = String((req.body || {}).group_name || '').trim().slice(0, 40);
+  db.prepare('UPDATE benchmark_accounts SET group_name = ? WHERE id = ?').run(group, row.id);
+  res.json({ ok: true, group_name: group });
+}));
+
 /* ---------- 对话大脑与任务账（C1-③ 0.4.30）---------- */
 
 app.get('/api/brain/messages', (req, res) => {
@@ -1338,6 +1373,8 @@ app.post('/api/benchmark/accounts/:id/pull', wrap(async (req, res) => {
     throw new Error(why);
   }
   let added = 0;
+  // 新内容追踪（C3）：先把该账号旧标记清零，本次新入库的行标 is_new=1
+  db.prepare('UPDATE benchmark_articles SET is_new = 0 WHERE account_id = ?').run(acct.id);
   for (const a of out.list || []) {
     const r = upsertBenchmarkArticle({
       account_id: acct.id, account_name: acct.name,
@@ -1345,7 +1382,10 @@ app.post('/api/benchmark/accounts/:id/pull', wrap(async (req, res) => {
       published_at: epochStamp(a.publish_time),
       digest: a.digest || '', cover: a.cover || '', fetched_via: 'bridge'
     });
-    if (r.created) added += 1;
+    if (r.created) {
+      added += 1;
+      db.prepare('UPDATE benchmark_articles SET is_new = 1, first_seen_at = datetime(\'now\',\'localtime\') WHERE id = ?').run(r.id);
+    }
   }
   db.prepare('UPDATE benchmark_accounts SET last_pull_at = datetime(\'now\',\'localtime\'), fakeid = ? WHERE id = ?').run(fakeid, acct.id);
   res.json({

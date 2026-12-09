@@ -14,6 +14,7 @@ import { generateTeardownCard } from './teardown.js';
 import { appendMessage, wakeForTask, addTokens, budgetInfo, ensureConversation } from './brain.js';
 import { runSync, getRun } from './agent.js';
 import { startPipeline, getPipeline } from './pipeline.js';
+import { refreshDiscover } from './discover.js';
 import { normTitle as normTitleFn } from './content.js';
 
 const POLL_INTERVAL_MS = 10_000;
@@ -168,6 +169,11 @@ export function startTask({ agent, kind, title, input, conversation_id }) {
   if (agent === '拆' || kind === 'teardown') {
     const out = startTeardownTask({ url: input?.url, conversation_id: conv, title });
     return { taskId: out.taskId ?? out.id, awaiting: false };
+  }
+  if (agent === '找' || kind === 'discover') {
+    const taskId = createTask({ agent: '找', kind: 'discover', title, input: input || {}, conversation_id: conv });
+    runDiscoverTask(taskId).catch(err => log.error('discover task crashed', { taskId, error: err.message }));
+    return { taskId, awaiting: false };
   }
   if (agent === '定' || kind === 'topics') {
     const taskId = createTask({ agent: '定', kind: 'topics', title, input: input || {}, conversation_id: conv });
@@ -328,6 +334,33 @@ export async function runPublishTask(taskId) {
       status: 'done',
       artifact_json: JSON.stringify({ article_id: articleId, pipeline_id: pipe.id }),
       progress: '完成 · 已写入公众号草稿箱（未群发）'
+    });
+    await wakeForTask(taskRow(taskId));
+  } catch (err) {
+    patchTask(taskId, { status: 'error', error: String(err.message || err).slice(0, 400) });
+    addStep(taskId, 'error', 'error', err.message);
+    try { await wakeForTask(taskRow(taskId)); } catch { /* 不掩盖任务错误 */ }
+  }
+}
+
+/** 「找」：多源热点流聚合（B 站公开榜单 + 订阅流），确定性代码为主，产物 = 候选快照 + 同现标记。 */
+export async function runDiscoverTask(taskId) {
+  patchTask(taskId, { status: 'running', progress: '多源热点流聚合中' });
+  try {
+    const t = taskRow(taskId);
+    const input = JSON.parse(t.input_json || '{}');
+    addStep(taskId, 'refresh', 'running', '拉取榜单与订阅流');
+    const out = await refreshDiscover(input.sources || null);
+    addStep(taskId, 'refresh', out.errors.length ? 'done' : 'done',
+      `入库 ${out.imported} 条 · 失败源 ${out.errors.length} 个${out.errors.length ? '：' + out.errors.map(e => e.source).join('、') : ''}`);
+    const top = out.items.slice(0, 5).map(x => ({
+      title: x.title, url: x.url, source: x.source, score: x.score,
+      cross: x.cross_source || null
+    }));
+    patchTask(taskId, {
+      status: 'done',
+      artifact_json: JSON.stringify({ imported: out.imported, errors: out.errors, top }),
+      progress: `完成 · 看板前 5：${top.slice(0, 2).map(x => x.title.slice(0, 18)).join(' / ') || '—'}`
     });
     await wakeForTask(taskRow(taskId));
   } catch (err) {

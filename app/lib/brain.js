@@ -28,6 +28,11 @@ const BRAIN_AGENTS = {
     desc: '贴 B 站链接：平台代下音频（默认只取音频）→ 本地 whisper 转写 → 生成脚本拆解卡（draft，待确认）',
     input: ['url']
   },
+  '找': {
+    kind: 'discover',
+    desc: '聚合多源热点流（B 站公开榜单 + AI 订阅流），产出爆款候选看板与同现标记',
+    input: ['sources?(可选，默认全源)']
+  },
   '定': {
     kind: 'topics',
     desc: '按 wx-topic-scout 方法论产出选题卡写入选题库（可带 brief 侧重）',

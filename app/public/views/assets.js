@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { esc, fmt, shortDate } from '../format.js';
 import { card, badge, srcTile, empty, openModal, toast } from '../ui.js';
 
-const state = { tab: 'samples', limit: 24, bm: { accountId: 0 } };
+const state = { tab: 'discover', limit: 24, bm: { accountId: 0, group: '' }, dv: { source: '', sort: 'score' } };
 const COVER_BATCH = 24;
 let samplesPollTimer = null;
 
@@ -197,12 +197,116 @@ function sourceTone(s) {
   return 'b-neutral';
 }
 
+/* ---------- 发现爆款板块（C3 0.4.32）---------- */
+
+function fmtCount(n) {
+  if (n == null) return '—';
+  if (n >= 100000000) return (n / 100000000).toFixed(1) + '亿';
+  if (n >= 10000) return (n / 10000).toFixed(1) + '万';
+  return String(n);
+}
+
+function discoverBoard(items, errors) {
+  const errNote = errors.length ? `<div class="notice" style="margin-bottom:10px">部分源失败（如实标注）：${esc(errors.map(e => e.source).join('、'))} · 单源失败不影响其它源</div>` : '';
+  const rows = items.map(x => {
+    const m = x.metrics || {};
+    const cross = x.cross_source ? badge(`同现×${1 + x.cross_source.length}`, 'b-amber') : '';
+    return `
+    <tr>
+      <td class="title-cell"><span>${esc(x.title)}</span>
+        <div class="muted" style="font-size:11px">${esc(x.author || '—')} · ${esc(x.source)} · 见榜 ${x.times_seen} 次</div></td>
+      <td>${cross}</td>
+      <td class="mono">${fmtCount(m.plays)}</td>
+      <td class="mono">${fmtCount(m.likes)} / ${fmtCount(m.comments)}</td>
+      <td><span class="mono" style="font-weight:700">${x.score}</span></td>
+      <td class="btn-row">
+        ${x.platform === 'bilibili' ? `<button class="btn btn-primary btn-sm" data-dv-tear="${esc(x.url)}">拆这条</button>` : ''}
+        <button class="btn btn-sm" data-dv-topic="${esc(x.title)}">转选题</button>
+        <a class="btn btn-sm" href="${esc(x.url)}" target="_blank" rel="noopener">原文</a>
+      </td>
+    </tr>`;
+  }).join('');
+  return card('发现爆款 · 多源热点流', `看板 ${items.length} 条 · 信号分 = 互动率(60 封顶) + 新近度(40) · 纯规则统计可复算`, `
+    <div class="toolbar" style="margin-bottom:10px">
+      <div class="toolbar-left">
+        <div class="chips">
+          <button class="chip ${state.dv.source === '' ? 'active' : ''}" data-dv-src="">全部</button>
+          ${[['bilibili-popular', 'B 站热门'], ['bilibili-rank', 'B 站全站榜'], ['bilibili-rank-knowledge', 'B 站知识区'], ['rss-sspai', '少数派'], ['rss-openai', 'OpenAI'], ['rss-google-ai', 'Google AI']].map(([k, v]) =>
+            `<button class="chip ${state.dv.source === k ? 'active' : ''}" data-dv-src="${k}">${v}</button>`).join('')}
+        </div>
+      </div>
+      <div class="toolbar-right">
+        <button class="btn btn-sm" id="dv-import">导入榜单文件（JSON 行）</button>
+        <button class="btn btn-primary btn-sm" id="dv-refresh">刷新热点流（多源同现）</button>
+      </div>
+    </div>
+    <div class="view-note" style="margin-bottom:10px">
+      数据 = 公开榜单与订阅流的可见计数快照（B 站三榜 + AI 订阅流），不含第三方采购数据；「同现」= 相近标题跨源出现，越交叉越值得关注。
+      实测单 IP 可读性每天可能波动，失败源如实标红不伪造。
+    </div>
+    ${errNote}
+    <div class="scroll-x"><table class="ops-table">
+      <thead><tr><th>标题</th><th>同现</th><th>播放</th><th>赞/评</th><th>信号分</th><th>操作</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="6">${empty('看板还是空的。点「刷新热点流」拉一次多源榜单，或导入第三方榜单文件。')}</td></tr>`}</tbody>
+    </table></div>`);
+}
+
+function bindDiscover(root, refresh) {
+  root.querySelectorAll('[data-dv-src]').forEach(el => el.addEventListener('click', () => {
+    state.dv.source = el.dataset.dvSrc; refresh();
+  }));
+
+  root.querySelector('#dv-refresh')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true; btn.textContent = '拉取中…';
+    try {
+      const r = await api.post('/discover/refresh', {});
+      toast(`入库 ${r.imported} 条${r.errors.length ? ` · ${r.errors.length} 个源失败` : ''}`);
+    } catch (err) { toast(err.message, 'err'); }
+    btn.disabled = false; btn.textContent = '刷新热点流（多源同现）';
+    refresh();
+  });
+
+  root.querySelector('#dv-import')?.addEventListener('click', () => {
+    const modal = openModal({
+      title: '导入第三方榜单',
+      sub: '粘贴 JSON 数组（title/url 必填，可选 author/platform/metrics），按 URL 幂等入库。没订第三方也能用，先记下手工看到的爆款。',
+      okText: '导入',
+      width: 620,
+      body: `<div class="field"><label>JSON 行数组</label>
+        <textarea id="dv-json" rows="10" style="width:100%;font-size:12px" placeholder='[{"title":"…","url":"https://…","author":"…","metrics":{"plays":12345,"likes":234}}]'></textarea></div>`,
+      onOk: async (wrap) => {
+        let rows;
+        try { rows = JSON.parse(wrap.querySelector('#dv-json').value); }
+        catch { toast('不是合法 JSON', 'err'); return false; }
+        try {
+          const r = await api.post('/discover/import', { items: rows });
+          toast(`新增 ${r.added} · 更新 ${r.updated} · 跳过 ${r.skipped}`);
+          refresh();
+        } catch (err) { toast(err.message, 'err'); return false; }
+      }
+    });
+    setTimeout(() => modal.wrap.querySelector('#dv-json')?.focus(), 50);
+  });
+
+  root.querySelectorAll('[data-dv-tear]').forEach(el => el.addEventListener('click', async () => {
+    const handed = await askBrain(`拆这条 ${el.dataset.dvTear}`);
+    if (handed) toast('已在对话页派出「拆」，任务卡可见');
+  }));
+
+  root.querySelectorAll('[data-dv-topic]').forEach(el => el.addEventListener('click', async () => {
+    const handed = await askBrain(`从这条爆款出 3 张选题卡（借鉴钩子与结构，换壳成我们账号的题材）：${el.dataset.dvTopic}`);
+    if (handed) toast('已在对话页派出「定」');
+  }));
+}
+
 /* ---------- 对标账号板块 ---------- */
 
 function bmBody(accounts, articles) {
+  const groups = [...new Set(accounts.items.map(a => a.group_name).filter(Boolean))];
   const acctChips = accounts.items.map(a => `
     <button class="chip ${state.bm.accountId === a.id ? 'active' : ''}" data-bm-acct="${a.id}">
-      ${esc(a.name)}<span class="n">${a.articles}</span>
+      ${esc(a.name)}${a.group_name ? `<span class="muted" style="font-size:10px"> · ${esc(a.group_name)}</span>` : ''}<span class="n">${a.articles}</span>
     </button>`).join('');
   const rows = articles.items.length ? articles.items.map(a => `
     <tr>
@@ -210,7 +314,7 @@ function bmBody(accounts, articles) {
       <td>${esc(a.account_name || '未登记')}</td>
       <td class="title-cell"><span>${esc(a.title)}</span></td>
       <td class="muted" style="max-width:220px"><span style="display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden">${esc(a.digest || '')}</span></td>
-      <td>${badge(a.fetched_via === 'manual' ? '手动导入' : '后台拉取', a.fetched_via === 'manual' ? 'b-green' : 'b-neutral')}${a.has_content ? '' : ' <span class="muted" style="font-size:10px">无正文</span>'}</td>
+      <td>${a.is_new ? badge('新', 'b-amber') : ''}${badge(a.fetched_via === 'manual' ? '手动导入' : '后台拉取', a.fetched_via === 'manual' ? 'b-green' : 'b-neutral')}${a.has_content ? '' : ' <span class="muted" style="font-size:10px">无正文</span>'}</td>
       <td class="btn-row">
         <button class="btn btn-sm" data-bm-view="${a.id}">查看</button>
         <a class="btn btn-sm" href="${esc(a.url)}" target="_blank" rel="noopener">原文</a>
@@ -252,11 +356,14 @@ function bindBenchmark(root, refresh) {
       title: '新增对标账号',
       sub: '登记对方公众号名称。桥在线时会顺带解析 fakeid；不在线也可以先登记，拉取时自动解析。',
       okText: '添加',
-      body: '<div class="field"><label>公众号名称</label><input type="text" id="bm-name" placeholder="对方显示的账号名"></div>',
+      body: `<div class="field"><label>公众号名称</label><input type="text" id="bm-name" placeholder="对方显示的账号名"></div>
+        <div class="field"><label>分组（可选，如：AI 赛道 / 财税 / 供应链）</label><input type="text" id="bm-group" placeholder="分组标签"></div>`,
       onOk: async (wrap) => {
         const name = wrap.querySelector('#bm-name').value.trim();
         if (!name) { toast('名称不能为空', 'err'); return false; }
         const r = await api.post('/benchmark/accounts', { name });
+        const group = wrap.querySelector('#bm-group')?.value.trim();
+        if (group && r.id) await api.patch(`/benchmark/accounts/${r.id}`, { group_name: group });
         toast(r.fakeidResolved ? `已添加并解析到账号（${r.resolvedVia}）` : '已添加（桥不在线，未解析 fakeid，拉取时会自动补）');
         refresh();
       }
@@ -344,11 +451,27 @@ export async function render(root, params, ctx) {
   ctx.setContext(`${cfg.imported.covers} 张封面 · ${cfg.imported.articles} 篇内容资产`);
 
   const tabs = `<div class="tabs">
-    ${[['samples', '爆款样本'], ['assets', '内容资产'], ['sources', '站外信源'], ['benchmark', '对标账号']].map(([k, v]) =>
+    ${[['discover', '发现爆款'], ['samples', '爆款样本'], ['assets', '内容资产'], ['sources', '站外信源'], ['benchmark', '对标账号']].map(([k, v]) =>
       `<button class="tab ${state.tab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}
   </div>`;
 
   let body = '';
+  if (state.tab === 'discover') {
+    stopSamplePoll();
+    const [items, srcCfg] = await Promise.all([
+      api.get('/discover/items?limit=40' + (state.dv.source ? `&source=${encodeURIComponent(state.dv.source)}` : '')),
+      api.get('/discover/sources')
+    ]);
+    body = discoverBoard(items.items, []);
+    root.innerHTML = `${tabs}${body}`;
+    const refresh = () => render(root, params, ctx);
+    root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => {
+      state.tab = el.dataset.tab; render(root, params, ctx);
+    }));
+    bindDiscover(root, refresh);
+    ctx.setContext(`${items.items.length} 条候选 · ${items.items.filter(x => x.cross_source).length} 条跨源同现`);
+    return;
+  }
   if (state.tab === 'samples') {
     stopSamplePoll();
     const [samples, bridge] = await Promise.all([api.get('/samples'), api.get('/media/status')]);

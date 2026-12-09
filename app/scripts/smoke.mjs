@@ -13,6 +13,15 @@ async function get(path) {
   const data = await res.json().catch(() => null);
   return { status: res.status, data };
 }
+async function patch(path, body) {
+  const res = await fetch(BASE + path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data };
+}
 async function post(path, body) {
   const res = await fetch(BASE + path, {
     method: 'POST',
@@ -264,6 +273,27 @@ const brainState3 = await get('/api/brain/state');
 check('大脑状态含决策与预算', brainState3.status === 200
   && typeof brainState3.data.budget?.budget === 'number',
   `预算 ${brainState3.data?.budget?.used ?? 0}/${brainState3.data?.budget?.budget} · 待拍板 ${brainState3.data?.decisions?.length ?? 0}`);
+
+/* 发现爆款（C3 0.4.32）：接口结构断言；B 站榜单与 RSS 属实时外部数据，
+   刷新接口对网络失败容错（200 + errors 明细），不断言具体条数 */
+const dvSources = await get('/api/discover/sources');
+check('发现源清单接口', dvSources.status === 200 && dvSources.data.sources.length >= 5,
+  `${dvSources.data?.sources?.length ?? 0} 个源`);
+const dvItems = await get('/api/discover/items?limit=10');
+check('发现看板接口', dvItems.status === 200 && Array.isArray(dvItems.data.items),
+  `${dvItems.data?.items?.length ?? 0} 条`);
+const dvRefresh = await post('/api/discover/refresh', {});
+check('多源刷新接口（容错返回）', dvRefresh.status === 200
+  && Array.isArray(dvRefresh.data.items) && Array.isArray(dvRefresh.data.errors)
+  && typeof dvRefresh.data.imported === 'number',
+  `入库 ${dvRefresh.data?.imported ?? '?'} 条 · 失败源 ${dvRefresh.data?.errors?.length ?? '?'} 个`);
+const dvImport = await post('/api/discover/import', { items: [{ title: '冒烟测试榜单条目', url: 'https://example.com/rank/smoke', metrics: { plays: 5000, likes: 250 } }] });
+check('榜单导入接口', dvImport.status === 200 && (dvImport.data.added + dvImport.data.updated) >= 1,
+  `新增 ${dvImport.data?.added} · 更新 ${dvImport.data?.updated} · 跳过 ${dvImport.data?.skipped}`);
+const dvImportBad = await post('/api/discover/import', { items: [] });
+check('榜单导入空参 400', dvImportBad.status === 400, dvImportBad.data?.error || '');
+const bmGroup = await patch('/api/benchmark/accounts/999999', { group_name: 'x' });
+check('对标分组未知 404', bmGroup.status === 404, bmGroup.data?.error || '');
 
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

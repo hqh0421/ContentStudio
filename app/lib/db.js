@@ -402,6 +402,23 @@ CREATE TABLE IF NOT EXISTS media_assets (
   retention_until TEXT,
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
+
+/* 发现爆款（C3 0.4.32）：公开榜单与订阅流的计数快照，按 URL 幂等，
+   times_seen=持续在榜信号；score 为规则统计（互动率+新近度，透明公式在 discover.js） */
+CREATE TABLE IF NOT EXISTS discover_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform TEXT NOT NULL,
+  source TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL UNIQUE,
+  author TEXT,
+  metrics_json TEXT,
+  score REAL,
+  times_seen INTEGER NOT NULL DEFAULT 1,
+  first_seen_at TEXT DEFAULT (datetime('now','localtime')),
+  last_seen_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_discover_score ON discover_items(score DESC);
 `);
 
 /** 幂等补列：老库升级时不用重建表 */
@@ -422,6 +439,13 @@ ensureColumn('articles', 'url', "url TEXT DEFAULT ''");
 ensureColumn('agent_runs', 'task_id', 'task_id TEXT');
 /* 对话摘要压缩（C2-⑥ 0.4.31）：滚动纪要存会话行，消息行不删 */
 ensureColumn('conversations', 'summary', 'summary TEXT');
+/* 对标分组（C3 0.4.32）：赛道/优先级自定义标签，看板按组筛 */
+ensureColumn('benchmark_accounts', 'group_name', "group_name TEXT DEFAULT ''");
+/* 新内容追踪：每次拉取先把该账号旧标记清零，本次新入库的行标 is_new=1 */
+ensureColumn('benchmark_articles', 'is_new', 'is_new INTEGER NOT NULL DEFAULT 0');
+ensureColumn('benchmark_articles', 'first_seen_at', 'first_seen_at TEXT');
+
+/* 发现爆款表（C3 0.4.32）建在上方建表段内 */
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
