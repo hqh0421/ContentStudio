@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contentstudio/video-teardown-card/v1",
+  "title": "ContentStudio 视频动效拆解卡",
+  "description": "对一条参考视频的结构、节奏与动效手法的文字化拆解。只存文字配方，不存任何画面素材。deconstruct 段与素材库原型的拆解卡（钩子 / 结构 / 可核对依据 / 可借壳点 / 风险）同形，可直接喂给原型的拆解卡渲染；video 段是视频专有的扩展。",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schema", "card_id", "item", "deconstruct", "video", "analysis"],
+  "properties": {
+    "schema": { "const": "contentstudio.video-teardown/v1" },
+    "card_id": { "type": "string", "pattern": "^vt-[a-z]+-[A-Za-z0-9_-]+$", "description": "固定格式：vt-<来源>-<外部ID>" },
+    "item": {
+      "type": "object",
+      "description": "对标条目，字段对齐运行库 benchmark_articles 与原型 external_items",
+      "required": ["source", "url", "external_id", "title", "author", "published_at", "duration_sec", "aspect"],
+      "properties": {
+        "source": { "type": "string", "enum": ["bilibili", "youtube", "douyin", "shipinhao", "xiaohongshu", "other"] },
+        "url": { "type": "string", "format": "uri", "description": "幂等键：同一 URL 只允许一张卡" },
+        "external_id": { "type": "string" },
+        "title": { "type": "string" },
+        "author": { "type": "string" },
+        "author_id": { "type": "string" },
+        "published_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "digest": { "type": "string", "description": "一句话概括" },
+        "duration_sec": { "type": "integer", "minimum": 1 },
+        "aspect": { "type": "string", "description": "如 16:9 / 9:16 / 2:1" },
+        "original_resolution": { "type": "string" },
+        "stats": { "type": "object", "additionalProperties": { "type": "number" }, "description": "播放、点赞等公开计数，采集日期见 stats_collected_at" },
+        "stats_collected_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+      }
+    },
+    "deconstruct": {
+      "type": "object",
+      "description": "与素材库原型拆解卡同形的五段",
+      "required": ["item_id", "hook", "structure", "evidence", "borrow", "risk"],
+      "properties": {
+        "item_id": { "type": "string", "description": "<source>:<external_id>" },
+        "hook": { "type": "string", "minLength": 20, "description": "钩子：开场怎么抓住人" },
+        "structure": { "type": "array", "minItems": 3, "items": { "type": "string" }, "description": "结构：按时间顺序的分段，每段形如「0:00–0:03 冷开场：……」" },
+        "evidence": { "type": "array", "minItems": 3, "items": { "type": "string" }, "description": "可核对依据：带时间戳的观察与统计口径" },
+        "borrow": { "type": "array", "minItems": 2, "items": { "type": "string" }, "description": "可借壳点：能直接复用的结构与手法" },
+        "risk": { "type": "string", "minLength": 10, "description": "风险：复刻相关的版权、合规、事实核查风险" }
+      }
+    },
+    "video": {
+      "type": "object",
+      "required": ["format", "shot_mix_percent", "pacing", "motion_recipes", "text_system", "adapt"],
+      "properties": {
+        "format": { "type": "string", "description": "形态，如 口播评测 / 纯动效科普 / 财经口播" },
+        "domain": { "type": "string" },
+        "native_platform": { "type": "string" },
+        "sponsor": { "type": "string" },
+        "shot_mix_percent": {
+          "type": "object",
+          "description": "画面构成：各类占比，数值合计 100；basis 必须写明统计方法",
+          "required": ["basis"],
+          "additionalProperties": { "type": ["number", "string"] }
+        },
+        "pacing": {
+          "type": "object",
+          "required": ["duration_sec", "hard_cuts", "cuts_per_min", "avg_shot_sec"],
+          "properties": {
+            "duration_sec": { "type": "number" },
+            "hard_cuts": { "type": "integer" },
+            "cuts_per_min": { "type": "number" },
+            "avg_shot_sec": { "type": "number" },
+            "rhythm_curve_per_15s": { "type": "array", "items": { "type": "integer" } },
+            "rhythm_notes": { "type": "string" }
+          }
+        },
+        "motion_recipes": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["t_sec", "recipe_key", "name", "what", "rebuild"],
+            "properties": {
+              "t_sec": {
+                "oneOf": [
+                  { "type": "number", "minimum": 0 },
+                  { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0 } }
+                ],
+                "description": "出现时刻（秒），或 [起, 止]"
+              },
+              "recipe_key": { "type": "string", "pattern": "^[a-z0-9_]+$", "description": "跨片统一的手法键，对应 motion-recipes.json" },
+              "name": { "type": "string" },
+              "trigger": { "type": "string", "description": "什么情况下用" },
+              "what": { "type": "string", "description": "画面里是什么；没直接看到的过程要标「（过程为推断）」" },
+              "rebuild": { "type": "string", "description": "怎么用 HTML/CSS/SVG 复刻" }
+            }
+          }
+        },
+        "text_system": { "type": "object" },
+        "visual_identity": { "type": "object" },
+        "sound": { "type": "object", "description": "未做音频分析时如实写明" },
+        "adapt": { "type": "object", "description": "搬到 视频号 / 抖音 / 小红书 的改造要点" }
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "required": ["method", "analyzed_at", "confidence"],
+      "properties": {
+        "method": { "type": "string" },
+        "analyzed_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "confidence": { "type": "string" },
+        "limits": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,1814 @@
+{
+ "schema": "contentstudio.motion-recipes/v1",
+ "generated_at": "2026-12-08",
+ "note": "动效配方库。定义部分人工编写，实例部分由脚本从 cards/ 下的拆解卡自动归并（每条实例带片名与时间戳，可回查原卡）。只沉淀文字配方，不含任何画面素材。",
+ "param_sources": {
+  "实测": "本批 16 条片的采样帧或切点检测量到的值，括号里注明出自哪条片",
+  "惯例": "公开的设计规范或行业通行做法（如界面动效 200–300 ms 的惯例），不是本批实测",
+  "判断": "我们的取舍建议，未经 A/B 验证，可改"
+ },
+ "hyperframes_note": "HyperFrames 块目录约 450 个块，本轮未逐项核对；只有标「已核实」的示例来自其 README，其余配方是否有现成块【待确认】。",
+ "categories": [
+  {
+   "id": "A",
+   "key": "text",
+   "name": "文字层",
+   "intro": "字幕、花字、标题卡、角标、标注。口播视频里最便宜也最见效的一层，纯 HTML/CSS 即可完成。"
+  },
+  {
+   "id": "B",
+   "key": "data",
+   "name": "数据与图示",
+   "intro": "把口头结论变成一眼可比的图。数字卡、图表、对比、示意图、证据插屏。"
+  },
+  {
+   "id": "C",
+   "key": "insert",
+   "name": "插屏与布局",
+   "intro": "主画面之外再开一层：画中画、样机套屏、梗图、资料画面、截图、三维概念。"
+  },
+  {
+   "id": "D",
+   "key": "motion",
+   "name": "运动与转场",
+   "intro": "镜头怎么切、怎么连。决定片子的呼吸感。"
+  },
+  {
+   "id": "E",
+   "key": "live",
+   "name": "实拍手法",
+   "intro": "需要拍摄才有的手法。纯动效片只能找替代，列在这里是为了拆解时能认出来、复刻时知道哪些做不了。"
+  },
+  {
+   "id": "F",
+   "key": "sponsor",
+   "name": "广告与合规包装",
+   "intro": "口播视频的变现段怎么拍才不跳戏，以及必须带的标识。两种手法都直接来自本批片的观察。"
+  },
+  {
+   "id": "G",
+   "key": "short_form",
+   "name": "短剪叙事技法",
+   "intro": "来自竖屏实拍解说片的三个剪辑叙事技法，适合 1 分钟以内的短视频。"
+  }
+ ],
+ "recipes": [
+  {
+   "key": "subtitle_burned_in",
+   "name": "常驻字幕",
+   "category": "A",
+   "definition": "画面底部居中、逐句跟随口播的烧录字幕。国内横屏口播片的标配，常做中英双语（中文大、英文小一行）。",
+   "trigger": "所有带口播的片。竖屏平台上字幕本身就是内容，必须更大更粗。",
+   "params": {
+    "位置": "底部居中，下缘留白约为画面高的 5–8%（判断）",
+    "字号": "横屏字高约为画面高的 1/22（实测：小Lin说、影视飓风卡片目测估计）；竖屏再放大 1.5–2 倍（判断）",
+    "样式": "白字、细描边或轻阴影、无底框；重点词加色块（实测：小Lin说、半佛）",
+    "行宽": "单行 8–16 字（实测：影视飓风、小Lin说）",
+    "双语": "中文一行 + 下方小号灰色英文（实测：小Lin说、星球研究所）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "底部绝对定位字幕层，按脚本或语音识别给出每句起止时间；CSS text-shadow 做描边；关键词用行内元素加色块；竖屏用 clamp() 限制字号。",
+   "portability": "纯动效片完全可做",
+   "caution": "引用他人台词要短；字幕里的数字、单位必须与口播一致。",
+   "evidence": "没有单列为动效条目，但各卡的 video.text_system 都有记录：14 条国内片全部烧录字幕，两条 YouTube 片没有字幕。"
+  },
+  {
+   "key": "keyword_pop",
+   "name": "关键词花字",
+   "category": "A",
+   "definition": "口播讲到关键词时弹出放大的花字，常为立体字或带颜色；可以连发形成递进（流量→IP→资本→现金流）。",
+   "trigger": "概念递进、下结论、报名词。每 5–15 秒最多一次，避免疲劳（判断）。",
+   "params": {
+    "入场": "scale 0.8→1 + 上移约 20px，200–300 ms 减速曲线（惯例）",
+    "停留": "800–1200 ms 或到该词说完（实测：小Lin说 0:34–0:37 四个词约 3 秒）",
+    "出场": "150–200 ms 加速 + 淡出（惯例）",
+    "连发间隔": "约 1000 ms（实测：小Lin说）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "关键词表 + 时间码驱动；CSS keyframes 或 Web Animations API；立体感用两三层错位 2–4px 的 text-shadow 叠出明暗面。",
+   "portability": "纯动效片完全可做，是最基础的花字组件",
+   "caution": "花字里的价格、排名、「最」字类表述受广告法约束。"
+  },
+  {
+   "key": "question_text_card",
+   "name": "提问文字卡",
+   "category": "A",
+   "definition": "把全片的核心问题用一句大字占屏抛出，常叠在定格去色的画面或黑底上。",
+   "trigger": "冷开场抛问题、章节转折、结尾把问题抛回观众。",
+   "params": {
+    "入场": "缩放 1.1→1 + 淡入约 250 ms（判断）",
+    "停留": "1500–3300 ms（实测：半佛 0:04.5–0:07.8）",
+    "版式": "两行居中，占画面高约 1/4–1/3，半透明深色圆角底（实测：半佛）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "居中 flex 容器 + 两行大字；底色用半透明黑或 backdrop-filter；可叠在定格帧上。",
+   "portability": "纯动效片完全可做",
+   "caution": "问题不要写成断言；医疗、财经、法律题材尤其要留余地。"
+  },
+  {
+   "key": "section_title_card",
+   "name": "章节标题卡",
+   "category": "A",
+   "definition": "进入新章节时全屏或大面积出现章节名大字（如「影像」），可做立体字压在实拍上。",
+   "trigger": "长视频分章（每 3–6 分钟一章）。竖屏短视频一般不用。",
+   "params": {
+    "时长": "800–1500 ms（判断）",
+    "入场": "整体淡入 + 轻微缩放；背景可用上一章末帧的虚化",
+    "位置": "居中或左对齐大字（实测：影视飓风 iPhone 18 的「影像」立体字）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏文本层，字重 700–900；与章节角标共用同一份章节表。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "neon_title_card",
+   "name": "霓虹标题卡",
+   "category": "A",
+   "definition": "深色底 + 霓虹发光描边字的标题卡，用于品牌片头或新产品线引入。",
+   "trigger": "片头 2–5 秒的品牌卡；引入一个新品、新系列。",
+   "params": {
+    "入场": "描边生长 600–1000 ms 再泛出辉光（判断，过程为推断）",
+    "停留": "1500–3000 ms（实测：何同学 0:03 品牌卡）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 文字 + stroke-dasharray 动画；辉光用多层 drop-shadow 或 feGaussianBlur。",
+   "portability": "纯动效片完全可做",
+   "caution": "品牌名与字标是识别符号，只借风格不借字。"
+  },
+  {
+   "key": "progress_chip",
+   "name": "章节角标与进度提示",
+   "category": "A",
+   "definition": "画面一角常驻的章节名或进度条，让观众知道「讲到哪了」。",
+   "trigger": "8 分钟以上的长视频，且章节数不少于 3。",
+   "params": {
+    "位置": "左下或右下角，避开字幕区与平台按钮（实测：小Lin说 左下角标贯穿全片）",
+    "内容": "章节名 + 可选小标签（人名、年份）（实测：小Lin说「商业拓展」带双方姓名小标签）",
+    "入场": "章节切换时滑入约 300 ms（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "固定定位的小胶囊：半透明黑底 + 白字；章节表驱动；进度条用 SVG 线段的 dashoffset。",
+   "portability": "纯动效片完全可做",
+   "caution": "竖屏右下角和底部被平台按钮遮挡，要按安全区挪位。"
+  },
+  {
+   "key": "in_frame_annotation",
+   "name": "画面内标注",
+   "category": "A",
+   "definition": "直接在实拍或截图上画线、框、箭头、圆圈并配短标注，告诉观众该看哪里（划痕、尺寸、价格、对比方向）。",
+   "trigger": "展示证据、做对比、指出细节，讲「看这里」的时候。",
+   "params": {
+    "线宽": "2–4 px（1080p 口径，判断）",
+    "入场": "线从起点画到终点 300–500 ms，文字随后淡入（判断）",
+    "颜色": "与画面高对比的黄、红、青（实测：影视飓风黄线、毕导红绿箭头、老石谈芯青色高亮）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 覆盖层，坐标按百分比定位以适配横竖屏；线条用 stroke-dashoffset；文字用 HTML 绝对定位。",
+   "portability": "纯动效片完全可做",
+   "caution": "标注内容要与事实一致；不要遮脸。",
+   "variants": [
+    "印章砸下：图章带弹性盖住画面并配宣言标签（混知「厉王专用」）",
+    "斜置标签带图标逐个弹出（混知 共王分家产：汽车/手机/电视）"
+   ]
+  },
+  {
+   "key": "source_attribution_badge",
+   "name": "素材来源角标",
+   "category": "A",
+   "definition": "使用第三方画面（资料影像、他人视频、官方素材）时，在画面一角持续挂来源角标。",
+   "trigger": "任何非自制画面。",
+   "params": {
+    "位置": "左上角（实测：影视飓风光盘片、老石谈芯）",
+    "样式": "半透明黑底或红黑底白字，小号",
+    "持续": "该段素材全程显示"
+   },
+   "cost": "纯动效可复刻",
+   "build": "与章节角标同一个组件换文案；素材清单给每段素材登记 source 字段，渲染时自动挂角标。",
+   "portability": "纯动效片完全可做",
+   "caution": "挂角标不等于拿到授权，署名和授权要分开处理。"
+  },
+  {
+   "key": "vertical_text_banner",
+   "name": "竖排强调大字条",
+   "category": "A",
+   "definition": "画面一侧的竖排大字条（如「地表最强」），给前面一串信息定调。",
+   "trigger": "单句强调，与另一侧的图或数据卡同帧。",
+   "params": {
+    "宽度": "约画面宽 1/5（实测：老石谈芯 0:12）",
+    "入场": "从边缘滑入约 300 ms（判断）",
+    "样式": "白字 + 彩色描边，黑底网格（实测）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "writing-mode: vertical-rl 的黑底条；描边用 text-stroke。",
+   "portability": "纯动效片完全可做",
+   "caution": "「地表最强」属极限表述，商业内容要避开。"
+  },
+  {
+   "key": "statement_text_card",
+   "name": "观点与警示大字",
+   "category": "A",
+   "definition": "一句观点、吐槽或警示以通栏大字压在空镜上，或黑场只留顶部一行小字，做情绪落点或气口。",
+   "trigger": "吐槽后接情绪落点；章节之间换气。",
+   "params": {
+    "停留": "1000–2000 ms（判断）",
+    "版式": "通栏粗体大字居中；黑场版只在顶部留一行小字（实测：半佛 0:15、毕导 3:25）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏文本层；黑场版纯黑底 + 小字。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "variants": [
+    "单字高光卡：黑底金光只放一个汉字（混知「治」）"
+   ]
+  },
+  {
+   "key": "end_card",
+   "name": "片尾卡",
+   "category": "A",
+   "definition": "收尾的互动卡或收工卡：求三连、评论钩子、极简「收工」、形象道别、彩蛋画框、仿新闻播报。",
+   "trigger": "正片讲完后的最后 3–15 秒。",
+   "params": {
+    "时长": "3–10 s（实测：小Lin说 19:00–19:08 合成波画框；影视飓风 iPhone 18 27:08 起「收工」卡）",
+    "引导": "先用一句口播或字幕抛问题，再出卡（实测：何同学片尾评论钩子）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏卡片；评论钩子版 = 大字问题 + 预留评论区截图位；不要仿画平台真实按钮。",
+   "portability": "纯动效片完全可做",
+   "caution": "「求三连」是 B 站文化，视频号、抖音要换成对应话术；诱导互动的话术要克制。"
+  },
+  {
+   "key": "lyric_subtitle_over_montage",
+   "name": "歌词字幕电影化蒙太奇",
+   "category": "A",
+   "definition": "收尾的情绪蒙太奇：暖光空镜或档案画面 + 顶部手写体英文歌词 + 中文翻译。",
+   "trigger": "全片情绪收束，怀旧或致敬段落。",
+   "params": {
+    "字幕位置": "画面顶部两行（实测：影视飓风折叠屏片 24:10）",
+    "镜头": "慢推拉的空镜，每镜 2–4 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "空镜序列 + 顶部字幕层；音乐与歌词必须有授权。",
+   "portability": "字幕层可做，空镜与音乐要自有",
+   "caution": "歌词与音乐版权风险高，复刻必须换自制或已授权的音乐。"
+  },
+  {
+   "key": "hand_drawn_writeon",
+   "name": "手写描边显形",
+   "category": "A",
+   "definition": "手写体文字或线条沿笔迹逐渐写出来，常带发光；用于揭晓答案或给段落起名。",
+   "trigger": "揭晓答案、章节名、手绘科普片的标题。",
+   "params": {
+    "书写速度": "每字 150–300 ms（判断）",
+    "辉光": "两层外发光",
+    "实例时长": "约 2 s（实测：毕导 7:07–7:09「Fluorescence 荧光」）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG path 按 stroke-dasharray 与 dashoffset 写出；手写字用轮廓路径或从左到右的遮罩揭开。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "brand_intro_sting",
+   "name": "品牌片头与转场卡",
+   "category": "A",
+   "definition": "片头的品牌包装：故障感 Loading 卡加 logo 动画、四色快闪卡、彩条故障 logo 转场、吉祥物转场卡。",
+   "trigger": "片头前 0–3 秒；段落结束转入正题；报节目名。",
+   "params": {
+    "总长": "1–3 s，不占口播（实测：MKBHD 0:00–0:02 logo 三段；老石谈芯 1:14 转场卡）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "纯 CSS/SVG：故障效果用 RGB 通道错位与横向切片位移（mix-blend-mode 加 clip-path 动画）；logo 用路径描边或形变；吉祥物卡用形象图加底色切换。",
+   "portability": "纯动效片完全可做",
+   "caution": "只做自己的品牌卡，不仿他人 logo。"
+  },
+  {
+   "key": "big_number_emphasis",
+   "name": "大数字强调",
+   "category": "B",
+   "definition": "把一个关键数字放大成画面主体（价格、计数、里程、温度），可配图标与单位换算副行，可叠在实拍或资料画面上。",
+   "trigger": "报价、报成绩、报规模，每出现一个值得记住的数字。",
+   "params": {
+    "字高": "约画面高的 15–25%（实测：Cleo Abram 的 5,500°C、小Lin说的绿色大数字）",
+    "入场": "数字滚动或缩放 1.3→1，400–800 ms（判断）",
+    "停留": "1500–3000 ms（判断）",
+    "副行": "小一号的单位换算（实测：Cleo Abram 的 10,000 °F）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "等宽数字字体；滚动用 requestAnimationFrame 插值 + 千分位格式化；可锚定在画面元素旁。",
+   "portability": "纯动效片完全可做",
+   "caution": "数字要标来源与时点；价格有时效。"
+  },
+  {
+   "key": "counter_overlay",
+   "name": "实时计数叠层",
+   "category": "B",
+   "definition": "跟随动作或时间跳动的计数器：折一次加一、订阅数逐年跳涨、年份大字滚动。",
+   "trigger": "重复动作的累计；时间推移与增长。",
+   "params": {
+    "位置": "透视贴在画面地面或角落卡片（实测：影视飓风折叠屏片 0:12.5–0:15.5 地面大字）",
+    "步进": "每个事件 +1，过渡约 150 ms（判断）",
+    "里程碑卡": "左侧数字跳涨 + 右侧年份大字（实测：小Lin说 5:47–5:52）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "状态驱动的数字组件；地面透视用 CSS perspective + rotateX。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "dark_stat_card",
+   "name": "深色数据卡",
+   "category": "B",
+   "definition": "深底卡片上列 2–3 行数据（主数字 + 说明 + 来源或时间），钉住一个事实。",
+   "trigger": "资料混剪收尾，需要一句话数据时。",
+   "params": {
+    "停留": "1500–2500 ms（实测：小Lin说 0:15.5–0:16.5）",
+    "层级": "主数字大、说明中、来源小（实测）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "卡片组件，字段结构化；入场用逐行上移淡入。",
+   "portability": "纯动效片完全可做",
+   "caution": "注明数据来源与日期。"
+  },
+  {
+   "key": "chart_grow",
+   "name": "图表生长",
+   "category": "B",
+   "definition": "折线、柱状、散点、环形图随讲解逐步长出：坐标系先出、数据点弹入、曲线延伸、扇区逐块生长、标签跟随。",
+   "trigger": "用数据支撑结论：对比、趋势、占比。",
+   "params": {
+    "坐标系": "300–500 ms 入场（判断）",
+    "数据点": "每个 120–200 ms 弹入，间隔 150–300 ms（判断）",
+    "曲线延伸": "600–1200 ms（判断）",
+    "环形扇区": "每块 400–600 ms（判断）",
+    "停留": "讲完为止，不少于 5 s（判断）",
+    "标题": "写结论而不是写指标名（实测：影视飓风 iPhone 18「0%—100%充电耗时对比」）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG path + stroke-dashoffset 画线；柱状用 scaleY；环形图用圆环的 stroke-dasharray；标签用 HTML 叠层；一张图只讲一个结论。",
+   "hyperframes": "README 的目录示例里有 data-chart（已核实存在，能力未试用）。",
+   "portability": "纯动效片完全可做，是科普与评测片的核心组件",
+   "caution": "标出坐标轴、单位、样本量；不要截断纵轴夸大差异。"
+  },
+  {
+   "key": "compare_split",
+   "name": "分屏与并排对比",
+   "category": "B",
+   "definition": "左右分屏或并排卡片对比两个以上对象：新机对旧机、两种编码、三机热成像、显微三联、表格高亮行、竞品比价。",
+   "trigger": "对照实验、前后对比、竞品比价。",
+   "params": {
+    "布局": "2–3 栏等宽，间隙约为画面宽 2–4%（判断）",
+    "标签": "每栏一枚 chip（实测：影视飓风折叠屏片「0次折叠」「500次折叠」荧光绿底卡）",
+    "停留": "不少于 4 s（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "CSS grid；每栏一个媒体位 + 标签 chip；差异处再叠 in_frame_annotation。",
+   "portability": "纯动效片完全可做",
+   "caution": "对比条件要一致并写明。"
+  },
+  {
+   "key": "schematic_diagram",
+   "name": "示意图与结构图",
+   "category": "B",
+   "definition": "把看不见的原理画出来：剖面、分层、光路、能级、架构积木、流程框，可叠在实拍上。",
+   "trigger": "解释原理、结构、流程，回答「它是怎么工作的」。",
+   "params": {
+    "元素入场": "每个 200–400 ms，间隔 200–400 ms（判断）",
+    "线条": "圆角、2–3 px",
+    "配色": "深底加 1–2 个强调色（实测：老石谈芯深底图解、柴知道青紫线条）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 为主，每个零件一个分组，用透明度与位移过渡；文字走 HTML 层；做参数化以便换数值重绘。",
+   "portability": "纯动效片完全可做，是纯动效科普的主体",
+   "caution": "示意图要标「示意」，比例失真要说明。"
+  },
+  {
+   "key": "process_list_card",
+   "name": "清单与步骤卡",
+   "category": "B",
+   "definition": "把并列要点或步骤做成编号列表卡（01/02/03、对勾叉号清单、关键词标签卡、图标清单）。",
+   "trigger": "口播在列举：「三个原因」「四步流程」「两个指标」。",
+   "params": {
+    "逐行入场": "150–250 ms 一行（判断）",
+    "编号": "等宽数字 + 强调色",
+    "对错": "对勾绿、叉号红（实测：小Lin说 10:54 量化分析三连）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "列表组件，数据驱动：标题 + 可选图标 + 可选对错标记。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "variants": [
+    "格子空位逐个填充：先摆出一排虚线空格，再随讲解一个个填上（混知「西周历任CEO榜」12 格）",
+    "要点逐条砸下：每条一句，带轻量冲击（混知 穆王两大特点）"
+   ]
+  },
+  {
+   "key": "timeline_animation",
+   "name": "时间轴与年表动画",
+   "category": "B",
+   "definition": "沿时间轴逐代推进的字卡序列（2017→2022），每代一张年份大字 + 名称 + 参数。",
+   "trigger": "讲发展史、产品迭代、历史事件。",
+   "params": {
+    "每代": "1500–2500 ms（实测：老石谈芯 2:10–3:24 四代共约 74 秒，含讲解）",
+    "年份": "大字约占屏 1/3",
+    "轴线": "全程可见，当前节点放大、过去节点变暗"
+   },
+   "cost": "纯动效可复刻",
+   "build": "横向时间轴 SVG + 当前节点卡片；节点数据表驱动。",
+   "portability": "纯动效片完全可做",
+   "caution": "年份与事实要核对。"
+  },
+  {
+   "key": "spec_badge_overlay",
+   "name": "规格贴片卡",
+   "category": "B",
+   "definition": "在产品或实拍画面旁贴出规格小卡（型号、参数、价格标签），随讲解切换。",
+   "trigger": "讲到具体型号参数，需要补充画面之外的信息。",
+   "params": {
+    "位置": "画面左缘或人物身侧（实测：老石谈芯左缘贴片、影视飓风折叠屏片 10:37 价格标签）",
+    "入场": "滑入约 200 ms（判断）",
+    "版式": "小标签 + 大数值"
+   },
+   "cost": "纯动效可复刻",
+   "build": "与 chip 共用组件；参数表驱动。",
+   "portability": "纯动效片完全可做",
+   "caution": "参数与价格有时效，要标日期。"
+  },
+  {
+   "key": "quantity_visualization",
+   "name": "数量具象化",
+   "category": "B",
+   "definition": "把抽象数量变成看得见的画面：3800 吨海藻变成从楼里涌出的球体洪流，玻璃盒复制成阵列。",
+   "trigger": "数字太大或太抽象、观众没概念的时候。",
+   "params": {
+    "过程": "2–6 s 的三维动画（实测：星球研究所 0:01–0:04.5）",
+    "落点": "切回全景给尺度，叠大数字（实测：星球研究所航拍 + 双语字幕）"
+   },
+   "cost": "需实拍素材或三维合成",
+   "build": "需要三维渲染或实拍合成；纯 HTML 只能用粒子数量加文字对照做示意版。",
+   "portability": "纯动效片只能做示意版",
+   "caution": "具象化要标「示意」，换算口径要给出来。"
+  },
+  {
+   "key": "evidence_document_insert",
+   "name": "证据文件插屏",
+   "category": "B",
+   "definition": "把截图、证书、报告、聊天记录、购买页等证据满屏或大面积展示，配圈注。",
+   "trigger": "证明一个说法：价格、销量、认证、官方政策。",
+   "params": {
+    "停留": "3–8 s（实测：半佛 3:04–4:38 证据链）",
+    "入场": "推近到 1.05 倍（判断）",
+    "标注": "关键区域用 in_frame_annotation"
+   },
+   "cost": "纯动效可复刻",
+   "build": "图片层 + 标注层；第三方页面要打码（头像、昵称、商标）。",
+   "portability": "纯动效片完全可做",
+   "caution": "第三方截图的版权与隐私；聊天记录要当事人同意。",
+   "variants": [
+    "表格红笔划改：在仿真表格上划掉一行、旁边补写新值（混知「周幽王户口本」）"
+   ]
+  },
+  {
+   "key": "chat_bubble_pop",
+   "name": "聊天气泡",
+   "category": "B",
+   "definition": "用聊天气泡复述对话（买家提问、家庭群里的谣言），气泡逐条弹入堆叠。",
+   "trigger": "复述一段对话，讲「有人问我」。",
+   "params": {
+    "每条入场": "上移淡入 180–250 ms，间隔 300–600 ms（判断）",
+    "同屏上限": "3–5 条，超出后最早的淡出（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "左右对齐的气泡列表；头像可省略或用占位图。",
+   "portability": "纯动效片完全可做",
+   "caution": "聊天记录涉及隐私。"
+  },
+  {
+   "key": "mindmap_branch_pop",
+   "name": "思维导图展开",
+   "category": "B",
+   "definition": "中心词向四周逐支长出分支（如「压缩方案」到各编码器），可配字符串雨等装饰。",
+   "trigger": "把一个概念拆成多个子项；展示方案全貌。",
+   "params": {
+    "每支生长": "300–500 ms，间隔 150–300 ms（判断）",
+    "连线": "曲线",
+    "实例": "柴知道「压缩方案」导图"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 贝塞尔曲线加 stroke-dashoffset；节点用 HTML 绝对定位；布局用预设极坐标。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "concept_metaphor_animation",
+   "name": "概念比喻动画",
+   "category": "B",
+   "definition": "把抽象概念画成一个具体场景：探测器扎进太阳剖面讲温度，码率画成一秒的帧堆，帧率画成三维牌堆。",
+   "trigger": "概念抽象、定义枯燥（码率、帧率、温度、距离）时，先给比喻再给定义。",
+   "params": {
+    "时长": "2–6 s（判断）",
+    "衔接": "比喻画面后紧跟定义卡或大数字（实测：Cleo Abram 0:04–0:07 探针下钻后接 5,500°C）"
+   },
+   "cost": "需三维渲染或精绘素材",
+   "build": "纯 HTML 可做简化版：CSS 3D 层叠矩形模拟牌堆，SVG 剖面加运动路径。",
+   "portability": "纯动效片可做简化版",
+   "caution": "比喻要标「示意」，避免比例误导。"
+  },
+  {
+   "key": "formula_stepwise",
+   "name": "公式分步生长",
+   "category": "B",
+   "definition": "一条公式或算式逐项出现并代入数字，当前项被框住或高亮，底部常带免责小字。",
+   "trigger": "算一笔账：容量、码率、成本。",
+   "params": {
+    "每步": "400–800 ms（判断）",
+    "高亮": "当前项用强调色",
+    "实例": "柴知道 蓝光容量算账段"
+   },
+   "cost": "纯动效可复刻",
+   "build": "HTML 分段渲染公式，逐项透明度与位移入场；数字用滚动或替换。",
+   "portability": "纯动效片完全可做",
+   "caution": "口径与免责小字要保留。"
+  },
+  {
+   "key": "map_animation",
+   "name": "地图动画",
+   "category": "B",
+   "definition": "深色底图上的航线、河网、路网逐点点亮并延伸，或在夜色地球上画出放射弧线，一次讲清空间关系与尺度。",
+   "trigger": "讲地理、航线、运河、路网；收尾升华到区域意义。",
+   "params": {
+    "点亮顺序": "按叙事顺序逐点逐线，每段 500–1000 ms（判断）",
+    "底图": "深色、低饱和",
+    "实例": "星球研究所的黑底航道网与夜球放射弧线"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 路径加 stroke-dashoffset 画线；节点用脉冲圆点；标签用 HTML 层。",
+   "portability": "纯动效片完全可做",
+   "caution": "涉及中国国界线的地图必须使用自然资源部标准地图或送审底图，适用范围【待确认】。"
+  },
+  {
+   "key": "rank_countdown",
+   "name": "排行倒计时卡",
+   "category": "B",
+   "definition": "按名次逐张翻出卡片，金色数字卡与条目卡交替，形成排行快剪；可以做两轮。",
+   "trigger": "清单型内容：榜单、原因盘点、Top N。",
+   "params": {
+    "交替节奏": "0.6–0.8 s 一张（实测：NOV姐姐 2:09–2:18、2:45–2:53）",
+    "顺序": "先数字卡后条目卡，名次从 N 倒数到 1"
+   },
+   "cost": "纯动效可复刻",
+   "build": "卡片组件加序号表驱动；数字用强调色与立体阴影。",
+   "portability": "纯动效片完全可做",
+   "caution": "排名要有依据与出处，页首标明参考来源。"
+  },
+  {
+   "key": "wide_pan_infographic",
+   "name": "宽幅信息图横移",
+   "category": "B",
+   "definition": "一张远宽于画幅的信息图（时间轴、榜单、长图），镜头沿一个方向匀速横移，画内元素（人物举牌、标签）依次入画，横移本身就是讲解；移到终点用一个冲击强调把关键数字钉住。",
+   "trigger": "开头要一次交代大量同构信息（历朝年数、品类全貌、榜单），又不想逐条念。",
+   "params": {
+    "横移时长": "约 9 s 覆盖 7–8 个条目（实测：混知 0:03.5–0:12）",
+    "方向": "可以倒序（由近及远），制造倒带感",
+    "收尾": "放射线爆闪后定格到关键数字"
+   },
+   "cost": "纯动效可复刻",
+   "build": "宽画布容器加 translateX 关键帧；元素按入画时间错峰入场；终点接冲击缩放。",
+   "portability": "纯动效片完全可做；竖屏横屏都适用",
+   "caution": "图里的每个数字都要有出处，画面角落常驻来源小字。"
+  },
+  {
+   "key": "pip_insert",
+   "name": "画中画",
+   "category": "C",
+   "definition": "主画面之外再开一个小窗：圆形头像解说位、出镜小窗、采访小窗。",
+   "trigger": "纯资料段落保持人的存在感；需要反应镜头。",
+   "params": {
+    "位置": "左下或右下，直径约为画面宽 10–15%（实测：小Lin说圆形头像解说位）",
+    "入场": "缩放 0.6→1 约 200 ms 弹入（判断）",
+    "边框": "2–3 px 强调色"
+   },
+   "cost": "纯动效可复刻",
+   "build": "圆形裁切容器（border-radius 50% + overflow hidden）内嵌视频或头像；或圆角矩形小窗。",
+   "portability": "纯动效片完全可做（放头像或动画小窗）",
+   "caution": "竖屏小窗不要压到平台按钮区。"
+  },
+  {
+   "key": "device_mockup_screen",
+   "name": "设备样机套屏",
+   "category": "C",
+   "definition": "把视频或画面嵌进手机、平板、笔记本的样机屏幕里；进一步做成屏中屏：出镜者先在屏里，镜头拉开才揭示那是样机。",
+   "trigger": "介绍屏幕或设备；展示 App、网页、相册；做嵌套揭示的开场。",
+   "params": {
+    "透视": "轻微 rotateX 或 rotateY，不超过 10°（判断）",
+    "拉开": "缩放 1.15→1，1500–3000 ms（判断，实测仅见状态帧：影视飓风 iPhone 18 约 0:03、MKBHD 约 0:04）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "CSS perspective + 设备边框 SVG；内部嵌 video 或 iframe；嵌套时框内再放一个圆角小窗。",
+   "portability": "纯动效片完全可做",
+   "caution": "设备外观是厂商工业设计，样机图要自制或用授权素材。"
+  },
+  {
+   "key": "meme_flash",
+   "name": "梗图快闪",
+   "category": "C",
+   "definition": "表情包、沙雕动物视频、梗图按口播节奏每 1–2 秒换一张；字幕管逻辑，梗图管情绪。",
+   "trigger": "观点片、吐槽段；没有实拍素材时的低成本填充。",
+   "params": {
+    "切换": "每 1–2 句换一张（实测：半佛全片约 84% 的帧是梗图，全片平均镜头 4.2 s）",
+    "顶部大字": "给梗图加一行说明字（实测：半佛「留给我的时间不多了」）"
+   },
+   "cost": "需实拍素材",
+   "build": "素材序列 + 时间码。必须有自有或已授权的梗图素材库，这是要自建的部分。",
+   "portability": "纯动效片可用自绘表情或图标替代",
+   "caution": "网络梗图的版权与肖像权风险高，不能直接搬。"
+  },
+  {
+   "key": "archive_footage",
+   "name": "资料画面",
+   "category": "C",
+   "definition": "历史影像、家庭录像、发布会、官方样片、影视片段等现成画面，常带来源角标或摄像机时间码。",
+   "trigger": "讲过去、讲他人、讲官方怎么说。",
+   "params": {
+    "画幅": "4:3 素材加黑边或模糊填充",
+    "质感": "可保留时间码与噪点增强真实感（实测：影视飓风光盘片 2002 年家庭录像）"
+   },
+   "cost": "需实拍素材",
+   "build": "素材位 + 来源角标组件；素材本身必须有授权。",
+   "portability": "纯动效片只能用做旧滤镜模拟质感，素材无法替代",
+   "caution": "版权、肖像权、未成年人影像。"
+  },
+  {
+   "key": "screenshot_insert",
+   "name": "截图引用",
+   "category": "C",
+   "definition": "手机界面、网页、评论区、购买页的截图作为叙事线索，常加红圈红字标注。",
+   "trigger": "「我刷到这条视频」「官网是这么写的」。",
+   "params": {
+    "入场": "推近或滑入（判断）",
+    "标注": "标签 chip + 红圈红字（实测：毕导「青红」标签与红圈「红」字）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "图片层 + 标注层；套手机边框更真实。",
+   "portability": "纯动效片完全可做",
+   "caution": "第三方页面要打码。"
+  },
+  {
+   "key": "stylized_3d_concept",
+   "name": "三维概念动效",
+   "category": "C",
+   "definition": "悬浮产品渲染、玻璃盒阵列、发光芯片、粒子等三维画面。",
+   "trigger": "讲抽象概念（流量、芯片、结构）；需要高级感的转场。",
+   "params": {
+    "镜头": "缓慢环绕或推近，2–5 s（判断）"
+   },
+   "cost": "需三维渲染或素材",
+   "build": "需要三维渲染；纯 HTML 只能用 CSS 3D 做简版（层叠卡片、透视网格）。",
+   "portability": "纯动效片可做简版",
+   "caution": "产品渲染图是厂商资产。"
+  },
+  {
+   "key": "sketch_wall_collage",
+   "name": "拼贴墙",
+   "category": "C",
+   "definition": "草图、照片、文件拼贴成一面墙，逐张落下。",
+   "trigger": "讲历史、讲幕后、讲一堆素材。",
+   "params": {
+    "每张落下": "200–300 ms，带轻微旋转（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "绝对定位的图片层，预设随机旋转角度。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "card_fan",
+   "name": "扇形展开多卡",
+   "category": "C",
+   "definition": "三张卡片像扑克牌一样扇形展开（三台手机、三条谣言章节卡），一次给出并列的多个对象。",
+   "trigger": "列举 3 个并列对象；章节预告。",
+   "params": {
+    "展开": "300–500 ms，旋转约 −12°、0°、+12° 并错开位移（判断）",
+    "实例": "差评君 2:32、5:04 章节卡"
+   },
+   "cost": "纯动效可复刻",
+   "build": "绝对定位卡片加 transform 过渡，transform-origin 设在卡片底部中心。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "ui_mockup_card",
+   "name": "仿真界面卡",
+   "category": "C",
+   "definition": "复刻一个真实界面（清晰度菜单、设置页、聊天软件）作为道具，让讲解在界面里指出问题。",
+   "trigger": "话题发生在某个 App、网页或设备界面里（蓝光选项、谣言新闻）。",
+   "params": {
+    "卡片": "深灰圆角卡居中，约占画面宽 30–50%（实测：柴知道开场）",
+    "高亮项": "强调色底加白字",
+    "出现": "第 0 秒（实测：柴知道）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "用 HTML 还原界面结构（列表加选中态），比截图更清晰且可换文案；配手机或电脑边框。",
+   "portability": "纯动效片完全可做",
+   "caution": "不要照搬第三方 App 的商标与完整界面，做仿界面。"
+  },
+  {
+   "key": "avatar_host_card",
+   "name": "虚拟形象主持卡",
+   "category": "C",
+   "definition": "不出镜账号用卡通形象当脸：片头打招呼、片尾道别，配固定口头禅。",
+   "trigger": "不出镜的账号；人设片头片尾。",
+   "params": {
+    "停留": "3–4 s（实测：半佛 0:08–0:12、7:58）",
+    "背景": "白底或品牌色"
+   },
+   "cost": "纯动效可复刻",
+   "build": "自有形象图加字幕；可加眨眼、摆手的帧动画。",
+   "portability": "纯动效片完全可做",
+   "caution": "形象必须自有或已授权。"
+  },
+  {
+   "key": "cutout_sticker_overlay",
+   "name": "抠图贴纸叠层",
+   "category": "C",
+   "definition": "把产品、道具、角色或线稿的抠图贴在口播画面上（常固定在胸前一个锚点），贴纸可以原地变色、逐渐老化、逐个替换，用现场变化代替口头观点。",
+   "trigger": "竖屏口播；讲物体的状态变化（白鞋变黄、苹果氧化）；讲比喻时换成黑白线稿贴图。",
+   "params": {
+    "锚点": "胸前中央固定位置（实测：NOV姐姐 0:00.5–0:06.5）",
+    "状态变化": "两态贴纸原地交叉淡入淡出 0.5–1 s（判断）",
+    "入场": "轻微缩放弹入（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "带透明通道的抠图加绝对定位；两态贴纸叠放做透明度过渡；用 drop-shadow 加描边。",
+   "portability": "纯动效片完全可做，是竖屏口播最常用的叠层",
+   "caution": "抠图素材须自有或已授权；不要遮脸和字幕。"
+  },
+  {
+   "key": "gag_prop_insert",
+   "name": "乱入道具梗",
+   "category": "C",
+   "definition": "把与年代或语境完全不符的现代物件（取款机、电视、家电）突然放进画面里制造笑点，不需要台词解释。",
+   "trigger": "讲历史、讲抽象概念时需要一个记忆点；列表连载里给每个条目配一个梗。",
+   "params": {
+    "出场": "0.2–0.3 s 弹入（判断）",
+    "频率": "一个条目一个，不要叠加（判断）"
+   },
+   "cost": "纯动效可复刻（需要道具抠图或线稿素材）",
+   "build": "道具抠图加弹入动画和一次抖动；可以叠漫画汗滴、感叹号等符号。",
+   "portability": "纯动效片完全可做",
+   "caution": "梗要帮助理解；原片里出现过的枪械类道具属于其自身表达，我们复刻时换成无争议的物件。"
+  },
+  {
+   "key": "jump_cut",
+   "name": "跳剪",
+   "category": "D",
+   "definition": "同机位出镜段落把停顿和废话剪掉，画面硬跳但构图不变；棚拍或居室口播的标准推进方式。",
+   "trigger": "所有口播段落的默认剪法。",
+   "params": {
+    "平均镜头": "口播评测类 3–4 s，财经访谈混剪 2.4 s，硬核科普 5–7 s（实测：本批切点检测）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑阶段完成；口播脚本里预留可剪的气口。",
+   "portability": "纯动效片不适用",
+   "caution": "无。"
+  },
+  {
+   "key": "single_take_opener",
+   "name": "一镜到底开场",
+   "category": "D",
+   "definition": "开场不切镜头，靠台词、道具和画面内动作推进 15–30 秒。",
+   "trigger": "开场有一个足够强的视觉创意（屏中屏、边折边数）时；否则不要用。",
+   "params": {
+    "时长": "15–32 s（实测：影视飓风折叠屏片首刀在 32.4 s、iPhone 18 片首刀在 18.1 s）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍一镜到底或用连续动画模拟；纯动效片可用一镜到底的镜头运动（连续缩放平移）替代。",
+   "portability": "纯动效片可用连续镜头运动模拟",
+   "caution": "一镜到底要求台词与动作排练到位，失败成本高。"
+  },
+  {
+   "key": "subsecond_montage",
+   "name": "亚秒连切蒙太奇",
+   "category": "D",
+   "definition": "0.3–1 秒一个镜头的密集快剪，用来展示生活场景的广度或情绪爆点。",
+   "trigger": "章节转场的玩梗缓冲；样片连放；实验过程压缩。",
+   "params": {
+    "单镜": "0.3–1 s（实测：影视飓风折叠屏片 1:05–1:08）",
+    "峰值": "每 15 秒 9–11 刀（实测：折叠屏片 18:30–19:45、何同学开场）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑完成；需要大量短素材。",
+   "portability": "纯动效片可用快速切换的卡片动画模拟",
+   "caution": "每秒 3 次以上的闪切可能引起不适，控制时长。"
+  },
+  {
+   "key": "flash_transition",
+   "name": "闪白闪黑转场",
+   "category": "D",
+   "definition": "用一帧到几帧的闪白或闪黑隔开两个场景。",
+   "trigger": "时空跳转（实验室到卧室）；章节切换。",
+   "params": {
+    "时长": "2–6 帧，约 70–200 ms（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏白色或黑色图层做透明度脉冲。",
+   "hyperframes": "README 的目录示例里有 flash-through-white（已核实存在，能力未试用）。",
+   "portability": "纯动效片完全可做",
+   "caution": "密集闪光有光敏性癫痫风险。"
+  },
+  {
+   "key": "whip_pan_transition",
+   "name": "甩镜转场",
+   "category": "D",
+   "definition": "镜头快速横甩带出运动模糊，接下一个场景。",
+   "trigger": "资料混剪内部两个画面之间；快节奏段落。",
+   "params": {
+    "时长": "150–300 ms（判断）"
+   },
+   "cost": "实拍或纯动效均可",
+   "build": "纯动效用横向位移 + 方向性模糊（CSS filter blur 或 SVG feGaussianBlur 的方向模糊）模拟。",
+   "portability": "纯动效片可模拟",
+   "caution": "无。"
+  },
+  {
+   "key": "foreground_wipe",
+   "name": "前景遮挡揭示",
+   "category": "D",
+   "definition": "人或物从镜头前划过，遮满画面的瞬间切换场景。",
+   "trigger": "同空间内换机位、换道具；口播段的丝滑过渡。",
+   "params": {
+    "遮挡满画面的瞬间": "1–3 帧（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍完成；纯动效片可用一块与前景同色的滑入色块遮挡替代。",
+   "portability": "纯动效片可用色块遮挡模拟",
+   "caution": "无。"
+  },
+  {
+   "key": "freeze_frame_desaturate",
+   "name": "定格去色",
+   "category": "D",
+   "definition": "画面突然定格并变黑白，叠上标题或提问卡；常由一段与主题无关的满屏实拍引入，在转折点瞬间定格。",
+   "trigger": "冷开场的转折点；段落的收束句。",
+   "params": {
+    "引入": "先给 3–4 s 满屏实拍，不给信息（实测：半佛 0:00–0:04）",
+    "停留": "定格后 3000 ms 以上（实测：半佛 0:04.5–0:07.8）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "视频暂停帧 + filter: grayscale(1) + 轻微对比度提升；再叠文字卡。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "dissolve_montage",
+   "name": "溶接静物长段",
+   "category": "D",
+   "definition": "一组静物或空镜之间用叠化衔接，长时间没有硬切，形成呼吸感。",
+   "trigger": "怀旧、抒情段落；快剪前后的缓冲。",
+   "params": {
+    "长度": "约 115 s 无硬切（实测：影视飓风光盘片 9:30–11:25）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑叠化；纯动效片用交叉淡入淡出的图片序列。",
+   "portability": "纯动效片可用交叉淡入淡出模拟",
+   "caution": "无。"
+  },
+  {
+   "key": "slowmo_macro_insert",
+   "name": "慢动作微距插入",
+   "category": "D",
+   "definition": "手部操作、产品细节的微距慢镜，作为口播之间的实证画面。",
+   "trigger": "讲到关键动作或细节；需要质感时。",
+   "params": {
+    "单镜": "1–3 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片用矢量微距图加缓动替代。",
+   "portability": "纯动效片只能近似",
+   "caution": "无。"
+  },
+  {
+   "key": "chapter_transition_break",
+   "name": "章节报幕转场",
+   "category": "D",
+   "definition": "口播报出下一章名称，换一套造型或场景，再接 1 秒级玩梗蒙太奇做缓冲。",
+   "trigger": "长视频换章，且不想做传统片头。",
+   "params": {
+    "总长": "约 15–25 s（实测：影视飓风折叠屏片 7:27–7:52）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用「章节标题卡 + 换配色主题 + 快切图标蒙太奇」替代。",
+   "portability": "纯动效片可做替代版",
+   "caution": "无。"
+  },
+  {
+   "key": "impact_zoom",
+   "name": "冲击缩放定格",
+   "category": "D",
+   "definition": "主体急速放大并短促定格，背后铺放射线或速度线，用来把一个数字或一句结论砸出来；漫画感强。",
+   "trigger": "横移、列举、铺垫的终点；抛出关键数字或问题句之前。",
+   "params": {
+    "缩放": "约 1.0→1.3 倍、200–300 ms（判断）",
+    "定格": "0.3–0.5 s 后接下一句（判断）",
+    "速度线": "从中心向外的放射线，低透明度"
+   },
+   "cost": "纯动效可复刻",
+   "build": "scale 关键帧加 ease-out；放射线用 SVG 或锥形渐变闪现；可以叠一帧白闪。",
+   "portability": "纯动效片完全可做",
+   "caution": "一条片子用 2–3 次即可，滥用会显吵。"
+  },
+  {
+   "key": "page_roll_transition",
+   "name": "卷页/翻页转场",
+   "category": "D",
+   "definition": "在固定容器（卷轴、本子、卡片）内部做卷页或翻页，从一个条目翻到下一个；因为容器不变，全片可以几乎不用硬切。",
+   "trigger": "连载型内容：一条目一屏（历任列表、清单、分章的小故事）。",
+   "params": {
+    "翻页时长": "0.5–0.8 s（判断）",
+    "容器": "全片固定一套边框与底纹"
+   },
+   "cost": "纯动效可复刻",
+   "build": "旧页 rotateX 或 translateY 退出、新页进入，边缘加阴影与纸纹；也可以用 clip-path 做卷角。",
+   "portability": "纯动效片完全可做",
+   "caution": "翻页前后保持同一锚点（标题位、人像位），观众才跟得上。"
+  },
+  {
+   "key": "cover_reveal",
+   "name": "主题遮罩揭示",
+   "category": "D",
+   "definition": "用与叙事同题的满屏效果（火、水、墨、烟）盖住旧画面，效果退去时露出新画面，完成一次高潮转场。",
+   "trigger": "章节高潮或结局：灭亡、更替、重生、揭开谜底。",
+   "params": {
+    "盖住": "0.5–1 s（判断）",
+    "退去": "1–2 s，从中心向四周或自下而上（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "粒子或噪声纹理做遮罩层，配合 mask 或 clip-path 动画；底层新画面提前约 0.2 s 淡入。",
+   "portability": "纯动效片可做简化版（用色块加纹理代替真实火焰）",
+   "caution": "效果要服务叙事，不要只图好看。"
+  },
+  {
+   "key": "silhouette_tone_shift",
+   "name": "剪影转调段落",
+   "category": "D",
+   "definition": "整段切换成黑底剪影：人物和建筑只剩轮廓，用来表现夜袭、战乱、灾难等沉重段落，与前后明亮段落形成强烈反差。",
+   "trigger": "叙事突然变沉重或危险时；需要不靠台词就换情绪。",
+   "params": {
+    "时长": "3–8 s 一个段落（实测：混知 1:17–1:23）",
+    "颜色": "黑、深灰加一两点暖色"
+   },
+   "cost": "纯动效可复刻",
+   "build": "同一套角色和场景素材去掉内部细节只留轮廓；背景压暗；动作幅度加大。",
+   "portability": "纯动效片完全可做",
+   "caution": "不表现血腥细节；剪影里的动作要让人一眼认出。"
+  },
+  {
+   "key": "talking_head_two_shot",
+   "name": "同框与外景开场",
+   "category": "E",
+   "definition": "两人同框（主持人加嘉宾或名人）在事件现场开场，或主持人在实景前用动作引出主题。",
+   "trigger": "有名人、有现场、有强反差的时候。",
+   "params": {
+    "首刀": "约 4.7 s（实测：小Lin说）、72.9 s（实测：星球研究所）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍。纯动效片无法替代，只能改为「结果前置」的画面。",
+   "portability": "纯动效片不适用",
+   "caution": "出镜人肖像是识别符号。"
+  },
+  {
+   "key": "product_beauty_macro",
+   "name": "产品美图与微距",
+   "category": "E",
+   "definition": "产品特写、盘面彩虹、芯片安装、设备铭牌等微距实拍，信息量大、质感强。",
+   "trigger": "引入产品；讲到材质与工艺。",
+   "params": {
+    "单镜": "1–3 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片用矢量图与光影渐变近似。",
+   "portability": "纯动效片只能近似",
+   "caution": "无。"
+  },
+  {
+   "key": "staged_demo",
+   "name": "置景演示",
+   "category": "E",
+   "definition": "为验证一个结论搭场景做实验：折叠耐久试验机、修复工序连拍、关灯巡游、暗房旋转演示。",
+   "trigger": "需要「眼见为实」的实证；视频的核心卖点。",
+   "params": {
+    "长度": "按实验节奏，通常 10–40 s 一段（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用动画演示替代但要标「示意」。",
+   "portability": "纯动效片只能做示意版",
+   "caution": "实验条件要交代清楚，避免误导。"
+  },
+  {
+   "key": "prop_gag",
+   "name": "道具喜剧",
+   "category": "E",
+   "definition": "用道具做笑点：拟人化的垃圾桶、纸板笑脸、酒渍字母、复古电视壳。",
+   "trigger": "科普或评测片里的情绪调节；转场。",
+   "params": {
+    "时长": "1–3 s 一个梗（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用自绘角色或图标动画替代。",
+   "portability": "纯动效片可做替代版",
+   "caution": "无。"
+  },
+  {
+   "key": "cv_detection_overlay",
+   "name": "检测框与轨迹线",
+   "category": "E",
+   "definition": "在实拍上叠机器视觉风格的检测框、关键点与轨迹线，暗示「被识别」「被测量」。",
+   "trigger": "讲识别、测量、追踪类技术。",
+   "params": {
+    "线宽": "2 px，角标式方框（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 覆盖层：四角框 + 十字标记 + 时间码；坐标按时间码插值。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  },
+  {
+   "key": "deadpan_reaction_cut",
+   "name": "面无表情反应特写",
+   "category": "E",
+   "definition": "紧接一个荒诞或失败的结果，切出镜者面无表情的特写。",
+   "trigger": "实验翻车、结论反直觉时；每 1–2 分钟最多一次（判断）。",
+   "params": {
+    "时长": "0.8–1.5 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用自绘表情或定格插画替代。",
+   "portability": "纯动效片可做替代版",
+   "caution": "无。"
+  },
+  {
+   "key": "light_line_set",
+   "name": "灯线与立体字置景",
+   "category": "E",
+   "definition": "用发光灯线搭几何网格、光圈墙、白色立体大字做拍摄背景，空间感强、辨识度高。",
+   "trigger": "评测棚拍；产品亮相与功能演示；福利抽奖段。",
+   "params": {
+    "实例": "影视飓风白棚绿色灯线网格与光圈墙、何同学灯线几何置景"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍置景；纯动效片可用透视网格线加发光描边模拟背景。",
+   "portability": "纯动效片可做背景模拟版",
+   "caution": "置景风格是团队的识别符号，只借手法不搬外观。"
+  },
+  {
+   "key": "broll_insert",
+   "name": "实拍空镜插入",
+   "category": "E",
+   "definition": "口播之间插入实拍空镜（工厂压片机、设备空镜、环境），提供呼吸与语境。",
+   "trigger": "讲到地点、流程、环境；口播段太长需要换画面。",
+   "params": {
+    "单镜": "2–4 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片用插画或图标动画替代。",
+   "portability": "纯动效片只能替代",
+   "caution": "无。"
+  },
+  {
+   "key": "sponsor_block_parity",
+   "name": "广告段视觉同构",
+   "category": "F",
+   "definition": "广告段沿用正片的字体、角标、配色与剪辑节奏，把产品特性卡、实测拼版、界面微距做成和正片一样的内容，降低跳出。",
+   "trigger": "口播视频的中段植入。",
+   "params": {
+    "位置": "全片 40–60% 处（实测：小Lin说 8:48、影视飓风光盘片 7:54 与 12:03）",
+    "时长": "20–45 s（实测：小Lin说约 42 s；光盘片两段各约 24–27 s）"
+   },
+   "cost": "需实拍素材",
+   "build": "广告段与正片共用同一套卡片组件，只换内容；入口用一句口播转场。",
+   "portability": "纯动效片可用同一套组件做植入卡",
+   "caution": "必须按平台与法规标明广告；保健、医疗、金融类有额外资质要求；功效表述不得超范围。"
+  },
+  {
+   "key": "sponsor_disclosure",
+   "name": "广告标识与合规条",
+   "category": "F",
+   "definition": "广告段常驻的 AD 角标，底部带广告进度条；出现 AI 数字人时顶部挂说明小字。",
+   "trigger": "任何商业合作段；使用 AI 生成形象或声音时。",
+   "params": {
+    "AD 角标": "右上角，贯穿广告段（实测：MKBHD 14:16–14:54）",
+    "进度条": "底部细条（实测：MKBHD）",
+    "AI 说明": "顶部一行小字（实测：影视飓风光盘片 8:05）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "固定角标组件加 SVG 进度条；合规小字由模板自动带出，不提供关闭开关。",
+   "portability": "纯动效片完全可做",
+   "caution": "广告须可识别；AI 生成内容须按《人工智能生成合成内容标识办法》标识。"
+  },
+  {
+   "key": "misdirect_then_reveal",
+   "name": "误导再反转",
+   "category": "G",
+   "definition": "先让观众按常识误读画面，再用一句解说反转（在溢洪道上拽绳子像在钓大鱼，其实是在清理水葫芦）。",
+   "trigger": "短视频开头 3–6 秒；画面本身有歧义时。",
+   "params": {
+    "误导时长": "约 5–6 s，然后一句「但其实」反转（实测：好奇万花筒 5.8 s）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑与文案配合；纯动效片可用歧义画面加反转字幕模拟。",
+   "portability": "纯动效片可做替代版",
+   "caution": "反转不能变成标题党，反转后必须给出真实信息。"
+  },
+  {
+   "key": "consequence_chain_cuts",
+   "name": "连锁因果快剪",
+   "category": "G",
+   "definition": "按因果链一镜一个结果地快剪（堆积、污染、资源化），每镜配一句字幕，几十秒内讲完一条论证链。",
+   "trigger": "短视频收尾的论证段；需要压缩讲因果时。",
+   "params": {
+    "单镜": "1–2 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑完成；字幕逐句跟随。",
+   "portability": "纯动效片可用图标动画序列替代",
+   "caution": "因果关系的表述要有依据。"
+  },
+  {
+   "key": "hard_out_on_action",
+   "name": "动作帧硬收",
+   "category": "G",
+   "definition": "在一个动作进行到一半时直接切黑收尾，不淡出，留利落感。",
+   "trigger": "短视频最后一镜。",
+   "params": {
+    "切点": "动作高峰帧（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "最后一帧后直接切黑，不加淡出。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。"
+  }
+ ],
+ "aliases": {
+  "subtitle_burned_in": [
+   "kinetic_subtitle"
+  ],
+  "keyword_pop": [
+   "anime_title_card",
+   "cause_tag_pop"
+  ],
+  "question_text_card": [],
+  "section_title_card": [
+   "glow_section_title",
+   "title_card_en_zh",
+   "chapter_brush_card"
+  ],
+  "neon_title_card": [],
+  "progress_chip": [],
+  "in_frame_annotation": [
+   "photo_frame_overlay",
+   "in_frame_data_annotation",
+   "team_arrow_annotate",
+   "photo_callout_overlay",
+   "protection_label_pins",
+   "thermal_readout_overlay",
+   "filename_segment_tint",
+   "arrow_travel_animation",
+   "on_screen_drawing_demo",
+   "dual_lock_plan_annotate",
+   "salinity_arrow_annotate",
+   "date_stamp_callout",
+   "aerial_tag_annotate",
+   "yellow_arrow_callout",
+   "top_note_annotation",
+   "tilted_label_icon_pop",
+   "stamp_claim_overlay"
+  ],
+  "source_attribution_badge": [
+   "archive_footage_label",
+   "source_watermark_chip",
+   "foreign_caption_kept"
+  ],
+  "vertical_text_banner": [
+   "vertical_char_rise"
+  ],
+  "statement_text_card": [
+   "black_screen_caption",
+   "dark_spotlight_bigchar"
+  ],
+  "end_card": [
+   "endcard_comment_bait",
+   "minimal_endcard",
+   "avatar_endcard",
+   "news_parody_endcard",
+   "synthwave_framed_outro",
+   "credits_over_footage",
+   "crt_ending_card",
+   "credits_bts_window",
+   "reference_card_then_endcard"
+  ],
+  "lyric_subtitle_over_montage": [
+   "lyric_subtitle_cinema"
+  ],
+  "big_number_emphasis": [],
+  "counter_overlay": [
+   "counting_number_card",
+   "milestone_counter_card",
+   "floor_counter_overlay"
+  ],
+  "dark_stat_card": [
+   "black_circle_stat_card"
+  ],
+  "chart_grow": [
+   "donut_chart_grow",
+   "cc_cv_curve_chart",
+   "ac_waveform_overlay",
+   "waveform_overlay",
+   "standby_power_measure_bar"
+  ],
+  "compare_split": [
+   "split_screen",
+   "before_after_compare",
+   "card_row_compare",
+   "table_highlight_compare",
+   "thermal_compare_card",
+   "micro_texture_triptych",
+   "disc_capacity_compare",
+   "zoom_panel_compare",
+   "aspect_ratio_demo",
+   "labeled_compare_chips",
+   "evidence_table_insert"
+  ],
+  "schematic_diagram": [
+   "schematic_callouts",
+   "cutaway_3d_compare",
+   "block_diagram_build",
+   "flat_concept_diagram",
+   "energy_level_diagram",
+   "whiteboard_icons",
+   "pit_texture_diagram",
+   "layered_disc_lineart",
+   "step_flow_diagram",
+   "chip_flow_diagram",
+   "dark_xray_green_nodes",
+   "pixel_grid_click",
+   "random_walk_polyline",
+   "dashed_bubble_diagram",
+   "particle_fusion_chain",
+   "terrain_peel_reveal",
+   "lock_staircase_3d",
+   "chamber_section_3d",
+   "white_diagram_card_sticker",
+   "whiteboard_doodle_card"
+  ],
+  "process_list_card": [
+   "icon_list_overlay",
+   "feature_checklist_card",
+   "keyword_tag_card",
+   "spec_list_reveal",
+   "ceo_grid_seat_fill",
+   "bullet_list_pop_in"
+  ],
+  "timeline_animation": [
+   "timeline_generation_cards"
+  ],
+  "spec_badge_overlay": [
+   "spec_chip_card"
+  ],
+  "quantity_visualization": [
+   "size_compare_label",
+   "you_are_here_label",
+   "host_to_cg_handoff",
+   "label_transfer_compare",
+   "herd_rush_in"
+  ],
+  "evidence_document_insert": [
+   "chat_screenshot_evidence",
+   "price_compare_screenshot",
+   "certificate_insert",
+   "paper_scan_highlight",
+   "warning_label_closeup",
+   "form_scribble_edit"
+  ],
+  "chat_bubble_pop": [
+   "chat_bubble_stack"
+  ],
+  "pip_insert": [
+   "avatar_reaction_pop",
+   "expert_interview_pip"
+  ],
+  "device_mockup_screen": [
+   "device_screen_pip",
+   "nested_screen_cold_open",
+   "screen_in_screen_pullback",
+   "rumor_clip_in_phone_mockup"
+  ],
+  "meme_flash": [
+   "top_caption_meme",
+   "meme_burned_in_caption",
+   "archive_footage_gag",
+   "meme_screencap_insert"
+  ],
+  "archive_footage": [
+   "archive_osd_insert",
+   "archive_homevideo_coldopen"
+  ],
+  "screenshot_insert": [
+   "ui_screenshot_insert",
+   "floating_channel_card",
+   "web_page_screen_record",
+   "ui_touch_demo"
+  ],
+  "stylized_3d_concept": [
+   "glow_chip_render"
+  ],
+  "sketch_wall_collage": [],
+  "jump_cut": [
+   "studio_talking_head_jumpcut"
+  ],
+  "single_take_opener": [
+   "long_take_close_monologue"
+  ],
+  "subsecond_montage": [
+   "rapid_touch_montage",
+   "plume_shock_reveal"
+  ],
+  "flash_transition": [
+   "overexposure_flash_transition",
+   "color_bars_bumper"
+  ],
+  "whip_pan_transition": [],
+  "foreground_wipe": [
+   "ribbon_sweep"
+  ],
+  "freeze_frame_desaturate": [
+   "full_bleed_cold_open"
+  ],
+  "dissolve_montage": [
+   "era_prop_stillscape",
+   "night_storefront_callback"
+  ],
+  "slowmo_macro_insert": [
+   "dark_lid_reveal"
+  ],
+  "chapter_transition_break": [
+   "chapter_rebrand_cut"
+  ],
+  "talking_head_two_shot": [
+   "cold_open_selfie_two_shot",
+   "dual_scene_interview"
+  ],
+  "studio_talking_head": [],
+  "product_beauty_macro": [
+   "iridescent_disc_macro",
+   "macro_cpu_install_insert",
+   "equipment_macro_insert",
+   "product_macro_ui_combo"
+  ],
+  "staged_demo": [
+   "repair_process_sequence",
+   "darkroom_disc_spin_demo",
+   "lights_off_sequence",
+   "handheld_prop_demo"
+  ],
+  "prop_gag": [
+   "anthropomorphic_props",
+   "liquid_letters_gag"
+  ],
+  "cv_detection_overlay": [
+   "lidar_sweep_viz"
+  ],
+  "deadpan_reaction_cut": [],
+  "hand_drawn_writeon": [],
+  "brand_intro_sting": [
+   "brand_glitch_transition",
+   "glitch_loading_intro",
+   "mascot_transition_card",
+   "brand_flash_cards"
+  ],
+  "mindmap_branch_pop": [],
+  "concept_metaphor_animation": [
+   "sun_cutaway_probe_dive",
+   "bitrate_3d_deck",
+   "film_stack_3d",
+   "data_monument_metaphor",
+   "doodle_sticker_metaphor_chain"
+  ],
+  "formula_stepwise": [],
+  "card_fan": [
+   "rumor_chapter_card_fan",
+   "phone_mockup_fan"
+  ],
+  "ui_mockup_card": [
+   "ui_menu_mock_card"
+  ],
+  "avatar_host_card": [
+   "avatar_greeting_card"
+  ],
+  "light_line_set": [
+   "typographic_set_pieces",
+   "light_circle_wall"
+  ],
+  "broll_insert": [
+   "factory_broll_insert",
+   "tool_demo_closeup",
+   "rope_drag_follow"
+  ],
+  "sponsor_block_parity": [
+   "sponsor_visual_parity",
+   "sponsor_feature_card",
+   "sponsor_ui_closeup",
+   "sponsor_endcard"
+  ],
+  "sponsor_disclosure": [
+   "sponsor_disclosure_bar"
+  ],
+  "map_animation": [
+   "route_banner_map",
+   "night_globe_arcs"
+  ],
+  "misdirect_then_reveal": [],
+  "consequence_chain_cuts": [],
+  "hard_out_on_action": [],
+  "cutout_sticker_overlay": [
+   "sticker_color_swap",
+   "big_center_sticker_oxidize",
+   "comic_emphasis_marks",
+   "character_ball_sticker"
+  ],
+  "rank_countdown": [
+   "rank_countdown_cards"
+  ],
+  "wide_pan_infographic": [
+   "chart_pan_timeline"
+  ],
+  "impact_zoom": [
+   "zoom_punch"
+  ],
+  "page_roll_transition": [
+   "scroll_page_roll"
+  ],
+  "gag_prop_insert": [
+   "atm_treasury_gag"
+  ],
+  "silhouette_tone_shift": [
+   "silhouette_night_raid"
+  ],
+  "cover_reveal": [
+   "scroll_burn_reveal"
+  ]
+ },
+ "hook_patterns": [
+  {
+   "id": "H-01",
+   "name": "结果先行（成品就在画面里）",
+   "how": "第一句直接说做成了什么，画面里就是成品本身；先给结论，再回头讲为什么和怎么做。",
+   "example": "何同学：第 0 秒站在堆满垃圾桶的办公室里说「为了让大家不倒垃圾，我们做了 20 个任性的垃圾桶」→ 0:03 霓虹品牌卡 → 0:04–0:15 痛点快剪。",
+   "cards": [
+    "vt-bilibili-BV1JDMQzUEwy"
+   ],
+   "reuse": "项目型、创客型选题；脚本第一句写结果，不写铺垫。"
+  },
+  {
+   "id": "H-02",
+   "name": "对照悬念（手里拿着 A 和 B 抛问）",
+   "how": "把要比较的两个对象同时拿在手里，第一句就是「A 和 B 会有差别吗」，并当场宣布要实测。",
+   "example": "影视飓风折叠：0:00 特写配字幕「既然是折叠屏」→ 白棚全景，手持 0 次与 500 次的两台机抛问 → 12.5 s 地面浮出折叠计数；前 32 秒不切镜头。",
+   "cards": [
+    "vt-bilibili-BV1xrnz6gEVD"
+   ],
+   "reuse": "评测、对比类选题的标准开场；同机位一镜可以撑到 30 秒。"
+  },
+  {
+   "id": "H-03",
+   "name": "反常识提问 + 立即否定",
+   "how": "问观众一个看起来答案很显然的问题，两秒内说「错」，再问一遍再反转；全程不给解释。",
+   "example": "毕导：绿杯「这杯酒是什么颜色」→「错 它是红色」→ 棕杯 →「错 它是绿色」→ 两烧杯并排「这是什么魔法吗?」。",
+   "cards": [
+    "vt-bilibili-BV1JiVb6EEi7"
+   ],
+   "reuse": "「大家都以为…其实…」类选题；反转两次为宜。"
+  },
+  {
+   "id": "H-04",
+   "name": "物证先行（现成影像当案发现场）",
+   "how": "不出人、不出片名，第 0 秒直接播放一段现成影像（老录像、谣言视频、无关的猫），把案发现场摆出来，几秒后才切口播接话。",
+   "example": "影视飓风光盘：2002 年家庭录像（6 岁小孩对镜头说「各位好 我是乐乐」，带 DV 时间码），0:05 抛信息差「我只有这一段」，0:11.5 才切演播室；差评君：3D 手机壳里播放竖屏谣言视频 → 0:04.6 微信群聊气泡逐条弹出 → 0:13.2 绿色气泡「其实不是这样的」；半佛：猫拍鱼池 4 s → 定格黑白 + 大字卡「不割韭菜 做什么保健品？」。",
+   "cards": [
+    "vt-bilibili-BV1ymux6BEFU",
+    "vt-bilibili-BV1nTXaBpEW2",
+    "vt-bilibili-BV1QjhWzmEcC"
+   ],
+   "reuse": "谜题型、辟谣型、观点型选题；物证要真实并标来源。"
+  },
+  {
+   "id": "H-05",
+   "name": "顶流同框 / 名人梗",
+   "how": "第 0 秒把最有名的人、最贵的物或最有梗的事放进画面，用身份本身抓人，再抛出一个具体问题。",
+   "example": "小Lin说：与 MrBeast 自拍同框挥手「哈喽 朋友们…就是全世界最大的网红 MrBeast」→ 0:08 场馆与 500 万美元现金舞台；老石谈芯：「当年王思聪花100万组的电脑」三人围观 → 出镜抛问「你知道用的什么CPU吗」→ 装 CPU 微距 + 浮层卡（6.5 万元 / 64 核 / 2.45GHz）→ 竖排「地表最强」。",
+   "cards": [
+    "vt-bilibili-BV19EEizDEc4",
+    "vt-bilibili-BV1Tt421j7uR"
+   ],
+   "reuse": "人物、产品选题；名人画面须有使用依据并挂来源角标。"
+  },
+  {
+   "id": "H-06",
+   "name": "生活例子现场演示",
+   "how": "不先报观点，先给两个谁都见过的日常变化，把抽象概念变成看得见的画面。",
+   "example": "NOV姐姐：白色球鞋贴图摆在胸前原地变黄「白色的球鞋放久了 是黄色的」→ 切开的苹果贴图果核渐深 → 0:06.5 从物到人 → 0:09.2 彩条测试卡 → 设问链。",
+   "cards": [
+    "vt-bilibili-BV1oQ4y1f7yd"
+   ],
+   "reuse": "竖屏口播；贴图用抠图叠层即可实现，成本极低。"
+  },
+  {
+   "id": "H-07",
+   "name": "主持人一句被打断 + 数量 CG",
+   "how": "主持人刚开口说半句话就被 CG 画面打断，把一个巨大数量直接演出来，再用「多吗？」自问自答继续加码。",
+   "example": "星球研究所：『这里是』→ 5000 吨榴莲从办公楼立面倾泻 → 航拍屋顶铺满 →『如果一天吃一个』『能吃上6000年』→『多吗？』→ 0:09.5 海上货轮；Cleo Abram：出镜 1 s → CG 探针扎进太阳剖面 →「5,500°C」→ 米粒特写标出「FRANCE」→ 0:15「170,000 YEARS」。",
+   "cards": [
+    "vt-bilibili-BV1fYes6xEmq",
+    "vt-youtube-eNkxTjirY-Q"
+   ],
+   "reuse": "科普里的尺度、数量、温度类信息；三连递进：数量 → 换算 → 再加码。"
+  },
+  {
+   "id": "H-08",
+   "name": "屏中屏嵌套揭示",
+   "how": "出镜者不是直接出镜，而是先出现在一块屏幕里说话，镜头拉开才揭示那是样机，随后层层嵌套。",
+   "example": "影视飓风 iPhone 18：出镜者嵌在手机屏里说「其实面对折叠手机…我为什么不买一个好的直板手机，再加上一个平板，而要买它」→ 约 3 s 拉开露出样机 → 平板特写 → 手机屏框 → 约 7 s 壁炉前出镜；MKBHD：黑底红色「Loading」故障字 + logo（0–2.5 s）→ 口播画面逐级缩进 MacBook 屏幕再拉出全机（4.5–7.5 s）。",
+   "cards": [
+    "vt-bilibili-BV1cSec6tEux",
+    "vt-youtube-hdMszZ2ah5Q"
+   ],
+   "reuse": "设备、App、屏幕类选题；HTML/CSS 的嵌套容器即可复刻。"
+  },
+  {
+   "id": "H-09",
+   "name": "仿真界面卡开场",
+   "how": "第 0 秒把一个观众熟悉的界面（清晰度菜单、设置页）复刻成卡片摆出来，高亮有问题的那一项。",
+   "example": "柴知道：深色星空底上两张仿真的视频网站清晰度菜单卡，「蓝光 1080P」高亮，中央「1080P」大字 → 紫色织带斜穿、平台 logo 滑入 → 大字变「蓝光 1080P」→《教父》双帧对比 → 真人出镜 + 提问卡「到底怎么样 才算是蓝光？」。",
+   "cards": [
+    "vt-bilibili-BV1nW4y1V7kR"
+   ],
+   "reuse": "讲 App、平台、功能、条款类选题；界面卡可以与后文的图解共用一套组件。"
+  },
+  {
+   "id": "H-10",
+   "name": "误导解说反转",
+   "how": "画面本身有歧义，解说故意把观众往错误方向带，5–6 秒后一句「但其实」反转。",
+   "example": "好奇万花筒：0.03 s 黄字标题「为什么要清理/溢洪道上的水葫芦?」→ 工人拽绳子，字幕「你可能还以为…是捕捞到了大鱼之类的巨物」→ 5.8 s 反转「其实在清理水葫芦」。",
+   "cards": [
+    "vt-bilibili-BV1izumzeEpE"
+   ],
+   "reuse": "竖屏短视频前 6 秒；反转后必须立刻给真实信息。"
+  },
+  {
+   "id": "H-11",
+   "name": "一图流横移 + 定格问题",
+   "how": "品牌卡之后直接摊开一张宽幅信息图横移，用横移交代全貌，终点定格到一个数字并抛出问题句。",
+   "example": "混知：0–3.4 s 白底品牌卡 → 3.5 s「中国古代国祚对比图」帝王举年数木牌横移 → 12.5 s 放射线爆闪 → 825 木牌 → 13.5 s「那这好好的西周咋就变成东周了呢？」。",
+   "cards": [
+    "vt-bilibili-BV1qV411r7EQ"
+   ],
+   "reuse": "清单、榜单、历史、对比类选题；竖屏尤其合适，横移可以解决竖屏宽度不足。"
+  }
+ ],
+ "hook_observations": [
+  "16 条全部在前 15 秒给了一个看得见的证据（成品、数字、反常画面、名人、界面），先演后讲；其中只有混知（0–3.4 s）与 MKBHD（0–2.5 s）先把品牌卡放在最前面，其余 14 条把品牌元素放在钩子之后或不出现。",
+  "自我介绍不抢第 0 秒：半佛的形象卡放在钩子之后（0:08–0:12），何同学第一句之后才出品牌卡（0:03），Cleo Abram 的品牌卡放到 1:02 冷开场之后。",
+  "开头 15 秒的刀数分两派：多刀快剪（Cleo Abram 8 刀、何同学 8、老石谈芯 5、半佛 5、小Lin说 4、影视飓风光盘 3）用一个接一个的画面抓人；少刀长镜（影视飓风折叠 0、iPhone 18 0、MKBHD 1、毕导 1、差评君 1、好奇万花筒 1）用一句话和一个画面撑住。",
+  "连续动画（柴知道、混知）和 CG 融合的片子（星球研究所）不靠切镜头推进，镜头切点检测在这类片子上会读成很慢甚至漏切，要看各卡的画面内部变化记录。",
+  "以上刀数来自 480p 分析副本上的镜头切点检测（硬切阈值 0.3），是估计值，不是逐帧的剪辑表。"
+ ],
+ "structure_patterns": [
+  {
+   "id": "SP-01",
+   "name": "对照实测评测",
+   "applies": "数码产品评测、任何 A/B 对照",
+   "beats": [
+    "钩子：对照悬念或嵌套揭示（0–30 s）",
+    "第一印象或产品蒙太奇（约 1 分钟）",
+    "分项实测 3–5 章，每项一张数据图，穿插玩梗镜头（占七到八成时长）",
+    "长镜结论，或行业档案与幕后（一到两成）",
+    "片尾"
+   ],
+   "graphics": "图表集中在实测数据章：充电折线、热成像对比、粗糙度曲线、跑分柱状图、风扇转速折线；其余以实拍和屏幕录制为主。",
+   "ads": "多数不中断：MKBHD 放片尾并挂 AD 角标和进度条；影视飓风 iPhone 18 在 0:59–1:17 插抽奖福利段；折叠未见广告段。",
+   "ending": "白底 logo 加「收工」、歌词字幕蒙太奇、挥手。",
+   "pacing": "7.0–17.1 切/分",
+   "cards": [
+    "vt-bilibili-BV1xrnz6gEVD",
+    "vt-bilibili-BV1cSec6tEux",
+    "vt-youtube-hdMszZ2ah5Q"
+   ],
+   "reuse": "脚本按「一节一个可量化的结论加一张图」写；玩梗镜头每两三分钟一个。"
+  },
+  {
+   "id": "SP-02",
+   "name": "谜题排查科普",
+   "applies": "「为什么会这样」类问题、辟谣、老物件与旧技术",
+   "beats": [
+    "把案发现场摆出来（物证或反常现象，0–20 s）",
+    "缘起与亲测复现",
+    "原理讲解（图形密度最高）",
+    "逐个假设排除，或逐条证据（实测、文件、现场）",
+    "真相与机理闭环",
+    "情绪化收尾：表演、静物长段或一句观点"
+   ],
+   "graphics": "原理段用流程图、剖面、能级、曲线；排查段用证据文件插屏和实验数据叠层。",
+   "ads": "影视飓风光盘两段（7:54–8:18、12:03–12:30），都放在情绪段之间；毕导、差评君未见广告段。",
+   "ending": "仿新闻播报、家庭录像快剪、暗房绿字「我们下次再见」。",
+   "pacing": "11.3–20.1 切/分",
+   "cards": [
+    "vt-bilibili-BV1JiVb6EEi7",
+    "vt-bilibili-BV1ymux6BEFU",
+    "vt-bilibili-BV1nTXaBpEW2"
+   ],
+   "reuse": "排查顺序按「最容易被想到的假设先排除」排；每排除一个给一张图或一次实测。"
+  },
+  {
+   "id": "SP-03",
+   "name": "概念课逐层论证",
+   "applies": "讲清一个概念：编码、码率、芯片架构、太阳",
+   "beats": [
+    "一个抓人的数字或反差",
+    "基础概念铺垫（定义卡、比喻）",
+    "3–8 个子问题逐层展开，每个子问题固定一种可视化",
+    "怎么判断、怎么用",
+    "总结或升华"
+   ],
+   "graphics": "全片都是图形：柴知道用比喻、公式分步、对比表；老石谈芯用年表、列表卡、散点图、架构积木；Cleo Abram 用 CG 示意、大数字卡、专家连线。",
+   "ads": "老石谈芯、柴知道未见广告段；Cleo Abram 片尾赞助卡（17:57–18:14）。",
+   "ending": "真人展示整理好的文档加电影混剪、霓虹标题加大字拆解卡、logo 加赞助卡。",
+   "pacing": "2.2–16.7 切/分，取决于用手绘连续动画还是出镜加 CG",
+   "cards": [
+    "vt-bilibili-BV1nW4y1V7kR",
+    "vt-bilibili-BV1Tt421j7uR",
+    "vt-youtube-eNkxTjirY-Q"
+   ],
+   "reuse": "先列子问题再选可视化，一个子问题只配一种图形，避免一节里换三种图。"
+  },
+  {
+   "id": "SP-04",
+   "name": "人物深访章节化",
+   "applies": "人物、公司、事件深度拆解",
+   "beats": [
+    "顶流同框冷开场",
+    "规模混剪与算账（数字卡压阵）",
+    "起家史",
+    "章节化拆解，画面一角常驻章节角标",
+    "中段广告",
+    "分析与方法论（图形密度最高）",
+    "商业与团队",
+    "彩蛋收尾"
+   ],
+   "graphics": "数据卡、里程碑卡、留存率曲线、环形图；章节角标贯穿全片。",
+   "ads": "8:48–9:30 永艺人体工学椅，广告段沿用正片的角标与剪辑节奏。",
+   "ending": "采访画面缩进黄边圆角卡，玩笑收场。",
+   "pacing": "24.9 切/分（本批最快）",
+   "cards": [
+    "vt-bilibili-BV19EEizDEc4"
+   ],
+   "reuse": "长片一定要有章节角标；广告放在第二个大章结束后。"
+  },
+  {
+   "id": "SP-05",
+   "name": "观点片证据链",
+   "applies": "行业评论、品牌故事（常见于商单）",
+   "beats": [
+    "无关素材加定格提问卡",
+    "人设卡自报家门",
+    "行业控诉：梗图快闪",
+    "破局者登场",
+    "证据链：聊天截图、比价、证书、对比表",
+    "透明与售后",
+    "对比收束",
+    "升华与道别"
+   ],
+   "graphics": "以梗图和截图为主，图形少；约 84% 的镜头是梗图快闪。",
+   "ads": "全片即品牌内容（营养工厂，疑似合作，未核验）。",
+   "ending": "回到开场同一张形象卡「我们下期再见」。",
+   "pacing": "14.1 切/分",
+   "cards": [
+    "vt-bilibili-BV1QjhWzmEcC"
+   ],
+   "reuse": "证据链每条一屏，先给文件再给结论；品牌内容必须做广告标识。"
+  },
+  {
+   "id": "SP-06",
+   "name": "创客项目纪实",
+   "applies": "自己做的东西、实验、改造",
+   "beats": [
+    "结果前置",
+    "痛点蒙太奇",
+    "想法可视化（三维小动画）",
+    "两到三轮迭代，每轮一个失败点",
+    "成品高光（灯光置景长段）",
+    "幕后自嘲",
+    "广告",
+    "片尾"
+   ],
+   "graphics": "三维动画、检测框与轨迹线、工程标注图、剖切对比。",
+   "ads": "4:40–4:55 海尔洗衣机，霓虹字与产品美图和正片同一套视觉。",
+   "ending": "霓虹灯管账号卡加 Credits 加评论区梗。",
+   "pacing": "19.3 切/分",
+   "cards": [
+    "vt-bilibili-BV1JDMQzUEwy"
+   ],
+   "reuse": "每一轮迭代都保留失败镜头，失败点是节奏的气口。"
+  },
+  {
+   "id": "SP-07",
+   "name": "工程纪录片式（「最」字章节）",
+   "applies": "工程、地理、大国重器",
+   "beats": [
+    "主持人一句被打断加数量 CG",
+    "运量或尺度转译",
+    "全局数据图（地图、纪念碑式 CG）",
+    "工程本体实拍",
+    "章节一「最大的」、章节二「落差最大的」依次展开",
+    "意义升华（地图放射弧线、日出）",
+    "credits"
+   ],
+   "graphics": "地图动画、三维示意、同标签跨画面对比、航拍画签。",
+   "ads": "无广告段。",
+   "ending": "三页 credits（嵌花絮小窗）加黑底互动致谢卡。",
+   "pacing": "10.6 切/分",
+   "cards": [
+    "vt-bilibili-BV1fYes6xEmq"
+   ],
+   "reuse": "每个「最」字章节都用同一个标签在不同画面对比（土方量 → 120 座金字塔）。"
+  },
+  {
+   "id": "SP-08",
+   "name": "竖屏短科普（单问题，3 分钟内）",
+   "applies": "视频号、抖音竖屏单条",
+   "beats": [
+    "例子钩子或标题闪帧（0–15 s）",
+    "设问链推进",
+    "比喻讲核心概念",
+    "后果或原因",
+    "清单、排行或连载主体",
+    "硬收或模板片尾"
+   ],
+   "graphics": "全部是轻量叠层：抠图贴纸、数字卡、全屏图形卡、卷轴翻页。",
+   "ads": "均未见广告段；片尾是平台三连或自有引流卡。",
+   "ending": "动作帧硬收、参考文献卡加挥手、三连屏加 credits 加引流卡。",
+   "pacing": "1.0–8.2 切/分（连载版靠画面内部变化推进）",
+   "variants": [
+    "实拍解说版：好奇万花筒 52 s，无人出镜，逐句硬字幕，动作帧硬收",
+    "出镜贴图版：NOV姐姐 185 s，单机位中景加抠图贴纸叠层加排行卡，参考文献卡收尾",
+    "漫画连载版：混知 184 s，卷轴容器一条目一梗，全片只有 3 个硬切"
+   ],
+   "cards": [
+    "vt-bilibili-BV1izumzeEpE",
+    "vt-bilibili-BV1oQ4y1f7yd",
+    "vt-bilibili-BV1qV411r7EQ"
+   ],
+   "reuse": "这是最接近视频号和抖音的原生形态；三分钟内只回答一个问题，主体做成清单或连载。"
+  }
+ ],
+ "rhythm_tiers": [
+  {
+   "id": "RT-1",
+   "name": "多刀快剪",
+   "range": "14–25 切/分",
+   "note": "出镜、实拍加资料混剪，切点就是信息点。",
+   "cards": [
+    "vt-bilibili-BV19EEizDEc4",
+    "vt-bilibili-BV1ymux6BEFU",
+    "vt-bilibili-BV1JDMQzUEwy",
+    "vt-bilibili-BV1cSec6tEux",
+    "vt-youtube-eNkxTjirY-Q",
+    "vt-bilibili-BV1xrnz6gEVD",
+    "vt-bilibili-BV1QjhWzmEcC"
+   ]
+  },
+  {
+   "id": "RT-2",
+   "name": "稳态讲解",
+   "range": "7–13 切/分",
+   "note": "口播段落长，靠图解和叠层推进。",
+   "cards": [
+    "vt-bilibili-BV1JiVb6EEi7",
+    "vt-bilibili-BV1nTXaBpEW2",
+    "vt-bilibili-BV1fYes6xEmq",
+    "vt-bilibili-BV1oQ4y1f7yd",
+    "vt-bilibili-BV1Tt421j7uR",
+    "vt-bilibili-BV1izumzeEpE",
+    "vt-youtube-hdMszZ2ah5Q"
+   ]
+  },
+  {
+   "id": "RT-3",
+   "name": "连续动画",
+   "range": "1–2 切/分（画面内部变化 6–8 次/分）",
+   "note": "几乎不切镜头，节奏靠元素逐个出现和容器内翻页。",
+   "cards": [
+    "vt-bilibili-BV1nW4y1V7kR",
+    "vt-bilibili-BV1qV411r7EQ"
+   ]
+  }
+ ]
+}

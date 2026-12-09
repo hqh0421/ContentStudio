@@ -1,0 +1,5519 @@
+{
+ "schema": "contentstudio.motion-recipes/v1",
+ "generated_at": "2026-12-08",
+ "note": "动效配方库。定义部分人工编写，实例部分由脚本从 cards/ 下的拆解卡自动归并（每条实例带片名与时间戳，可回查原卡）。只沉淀文字配方，不含任何画面素材。",
+ "param_sources": {
+  "实测": "本批 16 条片的采样帧或切点检测量到的值，括号里注明出自哪条片",
+  "惯例": "公开的设计规范或行业通行做法（如界面动效 200–300 ms 的惯例），不是本批实测",
+  "判断": "我们的取舍建议，未经 A/B 验证，可改"
+ },
+ "hyperframes_note": "HyperFrames 块目录约 450 个块，本轮未逐项核对；只有标「已核实」的示例来自其 README，其余配方是否有现成块【待确认】。",
+ "categories": [
+  {
+   "id": "A",
+   "key": "text",
+   "name": "文字层",
+   "intro": "字幕、花字、标题卡、角标、标注。口播视频里最便宜也最见效的一层，纯 HTML/CSS 即可完成。"
+  },
+  {
+   "id": "B",
+   "key": "data",
+   "name": "数据与图示",
+   "intro": "把口头结论变成一眼可比的图。数字卡、图表、对比、示意图、证据插屏。"
+  },
+  {
+   "id": "C",
+   "key": "insert",
+   "name": "插屏与布局",
+   "intro": "主画面之外再开一层：画中画、样机套屏、梗图、资料画面、截图、三维概念。"
+  },
+  {
+   "id": "D",
+   "key": "motion",
+   "name": "运动与转场",
+   "intro": "镜头怎么切、怎么连。决定片子的呼吸感。"
+  },
+  {
+   "id": "E",
+   "key": "live",
+   "name": "实拍手法",
+   "intro": "需要拍摄才有的手法。纯动效片只能找替代，列在这里是为了拆解时能认出来、复刻时知道哪些做不了。"
+  },
+  {
+   "id": "F",
+   "key": "sponsor",
+   "name": "广告与合规包装",
+   "intro": "口播视频的变现段怎么拍才不跳戏，以及必须带的标识。两种手法都直接来自本批片的观察。"
+  },
+  {
+   "id": "G",
+   "key": "short_form",
+   "name": "短剪叙事技法",
+   "intro": "来自竖屏实拍解说片的三个剪辑叙事技法，适合 1 分钟以内的短视频。"
+  }
+ ],
+ "recipes": [
+  {
+   "key": "subtitle_burned_in",
+   "name": "常驻字幕",
+   "category": "A",
+   "definition": "画面底部居中、逐句跟随口播的烧录字幕。国内横屏口播片的标配，常做中英双语（中文大、英文小一行）。",
+   "trigger": "所有带口播的片。竖屏平台上字幕本身就是内容，必须更大更粗。",
+   "params": {
+    "位置": "底部居中，下缘留白约为画面高的 5–8%（判断）",
+    "字号": "横屏字高约为画面高的 1/22（实测：小Lin说、影视飓风卡片目测估计）；竖屏再放大 1.5–2 倍（判断）",
+    "样式": "白字、细描边或轻阴影、无底框；重点词加色块（实测：小Lin说、半佛）",
+    "行宽": "单行 8–16 字（实测：影视飓风、小Lin说）",
+    "双语": "中文一行 + 下方小号灰色英文（实测：小Lin说、星球研究所）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "底部绝对定位字幕层，按脚本或语音识别给出每句起止时间；CSS text-shadow 做描边；关键词用行内元素加色块；竖屏用 clamp() 限制字号。",
+   "portability": "纯动效片完全可做",
+   "caution": "引用他人台词要短；字幕里的数字、单位必须与口播一致。",
+   "evidence": "没有单列为动效条目，但各卡的 video.text_system 都有记录：14 条国内片全部烧录字幕，两条 YouTube 片没有字幕。",
+   "id": "MR-001",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      0.1,
+      50.5
+     ],
+     "name": "白字黑描边逐句硬字幕",
+     "trigger": "全片解说同步",
+     "what": "底部居中单行白字粗黑描边字幕，每句 5–14 字逐句替换，且跨切点延续（如「阻碍水流下泄」延续到下一镜头开头）",
+     "rebuild": "position:absolute; bottom:12%; width:100%; text-align:center; font-weight:700; color:#fff; text-shadow: 多向 2px #000 模拟粗描边；句切换直接换文本不加动画；跨镜头时保持同一 DOM 层不重置",
+     "raw_key": "kinetic_subtitle"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "keyword_pop",
+   "name": "关键词花字",
+   "category": "A",
+   "definition": "口播讲到关键词时弹出放大的花字，常为立体字或带颜色；可以连发形成递进（流量→IP→资本→现金流）。",
+   "trigger": "概念递进、下结论、报名词。每 5–15 秒最多一次，避免疲劳（判断）。",
+   "params": {
+    "入场": "scale 0.8→1 + 上移约 20px，200–300 ms 减速曲线（惯例）",
+    "停留": "800–1200 ms 或到该词说完（实测：小Lin说 0:34–0:37 四个词约 3 秒）",
+    "出场": "150–200 ms 加速 + 淡出（惯例）",
+    "连发间隔": "约 1000 ms（实测：小Lin说）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "关键词表 + 时间码驱动；CSS keyframes 或 Web Animations API；立体感用两三层错位 2–4px 的 text-shadow 叠出明暗面。",
+   "portability": "纯动效片完全可做，是最基础的花字组件",
+   "caution": "花字里的价格、排名、「最」字类表述受广告法约束。",
+   "id": "MR-002",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      234.9,
+      238.9
+     ],
+     "name": "日式发光花字",
+     "trigger": "给失败实验起绰号",
+     "what": "坛子画面上叠发光紫蓝日文花字「青紅の烏龍」「ブラックドラゴン」，背景加放射速度线",
+     "rebuild": "多层 text-shadow 发光描边字体 + 放射线 SVG 快闪，2–4 秒即撤",
+     "raw_key": "anime_title_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      561,
+      568
+     ],
+     "name": "绿色原因标签弹出",
+     "trigger": "总结手机自燃的几种原因",
+     "what": "手机 mockup 居中，两侧依次弹出绿描边白底标签（电芯缺陷 / 过充保护失效 / 外部损伤 等）",
+     "rebuild": "flex 两列标签，transform-origin 朝向手机，scale+opacity 逐个入场、间隔 0.5s；描边 2px 绿色、白底黑字",
+     "raw_key": "cause_tag_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      5.8,
+      6.5
+     ],
+     "name": "关键词大字弹出 + 四角星 + 手绘箭头",
+     "trigger": "字幕「加上了“蓝光”两个字」",
+     "what": "中央大字换成「蓝光 1080P」——「蓝光」青蓝渐变、1080P 白色，左下白色四角星闪两下，青色手绘弧线箭头从大字弯回菜单卡高亮项",
+     "rebuild": "大字 scale 0.6→1 弹性入场（cubic-bezier 回弹）；四角星用 SVG 四芒 path 做 scale+opacity 两次闪烁；弧线箭头 SVG stroke-dashoffset 0.5s 画出并指向高亮行",
+     "raw_key": "keyword_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      719.3,
+      727.5
+     ],
+     "name": "「性价比」大字拆解卡",
+     "trigger": "收束全片论点",
+     "what": "黑底白字大词「性价比」，随后字上叠红色 ✗ 并裂出「核心多」「功耗低」等小标签（其余小标签文字未能读清），表达「性价比不等于性能高」",
+     "rebuild": "大字词卡 + 每字右上角红色 ✗ 缩放弹入 + 下方小标签 stagger 淡入；组件固定、用词可替换",
+     "raw_key": "keyword_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      34.4,
+      37
+     ],
+     "name": "立体关键词大字连发",
+     "trigger": "概念递进（流量→IP→资本→现金流）",
+     "what": "金色立体大字「流量」「IP」、银白大字「资本」「现金流」逐个砸在实拍场景上，每个词约 1 秒，其间穿插场馆大屏 $978,672 计数",
+     "rebuild": "粗黑体 + 立体挤出（多层 text-shadow 或 SVG 副本偏移），scale 1.3→1 弹入（约 200ms），底景压暗 30%",
+     "raw_key": "keyword_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      637,
+      638
+     ],
+     "name": "价格标签弹出",
+     "trigger": "讲到内屏维修成本",
+     "what": "主播身侧浮出红色小标「更贵内屏」+ 白底大数字「7998」",
+     "rebuild": "圆角标签组绝对定位在人物留白侧，scale 1.3→1 弹入，数字用粗黑体",
+     "raw_key": "keyword_pop"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      53.8,
+      54.3
+     ],
+     "name": "大词叠场（INTO）",
+     "trigger": "强调「冲进太阳」的动词",
+     "what": "半透明白色巨字压在 CG 日面场景左下，飞船在其上方飞行",
+     "rebuild": "超大号粗体字 opacity 约 0.5（目测估计）+ mix-blend-mode: screen，硬切进出",
+     "raw_key": "keyword_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      55,
+      55.6
+     ],
+     "name": "关键词大花字",
+     "trigger": "『叫做自由基』命名瞬间",
+     "what": "画面中下部横排大号白字黑描边花字「自由基」，横贯约 3/4 画宽，仅停留约 0.5 秒",
+     "rebuild": "absolute 居中（top 约 65–75%），font-weight 900 黑体、白字 + text-shadow 多层黑描边，0.2s scale 1.3→1 砸入、0.5s 后消失；位置避开人脸与底部字幕区",
+     "raw_key": "keyword_pop"
+    }
+   ],
+   "instance_count": 8
+  },
+  {
+   "key": "question_text_card",
+   "name": "提问文字卡",
+   "category": "A",
+   "definition": "把全片的核心问题用一句大字占屏抛出，常叠在定格去色的画面或黑底上。",
+   "trigger": "冷开场抛问题、章节转折、结尾把问题抛回观众。",
+   "params": {
+    "入场": "缩放 1.1→1 + 淡入约 250 ms（判断）",
+    "停留": "1500–3300 ms（实测：半佛 0:04.5–0:07.8）",
+    "版式": "两行居中，占画面高约 1/4–1/3，半透明深色圆角底（实测：半佛）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "居中 flex 容器 + 两行大字；底色用半透明黑或 backdrop-filter；可叠在定格帧上。",
+   "portability": "纯动效片完全可做",
+   "caution": "问题不要写成断言；医疗、财经、法律题材尤其要留余地。",
+   "id": "MR-003",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      0,
+      1.5
+     ],
+     "name": "特写提问长镜头",
+     "trigger": "开场第一个字",
+     "what": "黑桌绿色酒液大特写占满画面，底部一行白字「这杯酒是什么颜色」，无其他元素",
+     "rebuild": "实拍特写才有；纯动效片可用高饱和杯形 SVG + 底部字幕条替代，字幕 4–8 字、停留约 1.5 秒",
+     "raw_key": "question_text_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      14.5,
+      15.5
+     ],
+     "name": "提问标题卡",
+     "trigger": "抛出全片核心问题",
+     "what": "「到底怎么样 才算是蓝光？」两行粗体大字，关键词青色；副问句「为什么有些 1080P 视频还很模糊？」白字压在深色底条上；背景衬超大淡色 Blu-ray 水印字，人物头顶挂「?」涂鸦",
+     "rebuild": "主问句 clamp(32px,6vw,64px) 粗体、关键词上色；副问句放圆角深色条内；水印字 20vw、opacity 0.06；「?」用手写体旋转 ±10deg 弹入",
+     "raw_key": "question_text_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      4.5,
+      7.8
+     ],
+     "name": "黑白大字提问卡",
+     "trigger": "冷开场后抛出全片争议问题",
+     "what": "画面瞬间黑白化，居中灰色圆角块内两行大字「不割韭菜 做什么保健品？」，左下角叠箭头路牌贴纸「To Be Continued」",
+     "rebuild": "video 加 filter: grayscale(1)；居中 div 背景 rgba(128,128,128,0.5) 左右、圆角约 12px、白色粗体两行（字高约画面 1/10，目测）；左下角绝对定位箭头 SVG 贴纸；停留约 3 秒后硬切",
+     "raw_key": "question_text_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      0,
+      0.1
+     ],
+     "name": "标题闪帧提问",
+     "trigger": "开场第一帧",
+     "what": "实拍画面（工人举四爪钩俯瞰水葫芦田）上叠两行黄字粗黑描边标题「为什么要清理/溢洪道上的水葫芦?」，两行阶梯错位排布，约 0.1 秒后硬切入正片（时长依据切点统计推断）",
+     "rebuild": "绝对定位两层 span，color:#FFD400，用 text-shadow 四向 2–3px 黑描边或 -webkit-text-stroke 勾边，第二行右移约 1.5em 形成阶梯；直接出现，0.6–1 秒后硬切消失（原片仅约 0.1 秒，复刻建议延长到可读完标题）",
+     "raw_key": "question_text_card"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "section_title_card",
+   "name": "章节标题卡",
+   "category": "A",
+   "definition": "进入新章节时全屏或大面积出现章节名大字（如「影像」），可做立体字压在实拍上。",
+   "trigger": "长视频分章（每 3–6 分钟一章）。竖屏短视频一般不用。",
+   "params": {
+    "时长": "800–1500 ms（判断）",
+    "入场": "整体淡入 + 轻微缩放；背景可用上一章末帧的虚化",
+    "位置": "居中或左对齐大字（实测：影视飓风 iPhone 18 的「影像」立体字）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏文本层，字重 700–900；与章节角标共用同一份章节表。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-004",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      522,
+      534
+     ],
+     "name": "中英双行概念标题条",
+     "trigger": "引入新概念（码率/BD蓝光/高动态范围）",
+     "what": "「码率 BITRATE」「BD蓝光 BLU-RAY DISC」等标题：中文大字加英文小字条，BITRATE 为黑底青框白字条，B、D 字母青色高亮；旁配光盘、帧堆等实体渲染图",
+     "rebuild": "中文 40px+ 粗体白字，英文放黑底青描边圆角条内、字间距 0.3em，首字母上色；标题左侧或下方配 SVG 实体小图；入场为整体淡入加英文条 scaleX 0→1（过程为推断）",
+     "raw_key": "title_card_en_zh"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      150.8,
+      154
+     ],
+     "name": "红色书法体章节字卡",
+     "trigger": "进入土石方量章节（6:33 复现『落差最大的』）",
+     "what": "红色书法体大字『挖最大的』压在河道航拍上，配环形英文小字（英文读不清〔?〕）",
+     "rebuild": "书法字体 + 白描边 + 轻微旋转，压低饱和航拍帧，入场 scale 0.8→1 快速淡入，一次一屏不超过四个大字",
+     "raw_key": "chapter_brush_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      1002.1,
+      1003.4
+     ],
+     "name": "章节大字标题卡「影像」",
+     "trigger": "进入影像章节",
+     "what": "深色底巨大白色立体字「影像」与手机微距叠在同一画面",
+     "rebuild": "大字号 + 多层 text-shadow 立体感，入场做轻微位移 + 模糊聚焦（约 0.6 秒）；入场过程为推断",
+     "raw_key": "section_title_card"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      542.2,
+      551.8
+     ],
+     "name": "玻璃感发光章节卡",
+     "trigger": "章节切换（8:43「The Little Things」、9:59「The Touchscreen」两处同款）",
+     "what": "暗色虚化 3D 方块背景上一行白色发光玻璃感英文标题，居中",
+     "rebuild": "深灰底 + 几块 backdrop-filter 模糊的方块剪影；标题粗无衬线白字 + 多层 text-shadow 白色辉光，约 0.4 秒淡入，停留 1–2 秒",
+     "raw_key": "glow_section_title"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "neon_title_card",
+   "name": "霓虹标题卡",
+   "category": "A",
+   "definition": "深色底 + 霓虹发光描边字的标题卡，用于品牌片头或新产品线引入。",
+   "trigger": "片头 2–5 秒的品牌卡；引入一个新品、新系列。",
+   "params": {
+    "入场": "描边生长 600–1000 ms 再泛出辉光（判断，过程为推断）",
+    "停留": "1500–3000 ms（实测：何同学 0:03 品牌卡）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 文字 + stroke-dasharray 动画；辉光用多层 drop-shadow 或 feGaussianBlur。",
+   "portability": "纯动效片完全可做",
+   "caution": "品牌名与字标是识别符号，只借风格不借字。",
+   "id": "MR-005",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      3,
+      3.9
+     ],
+     "name": "霓虹灯管标题卡",
+     "trigger": "冷开场一句话之后、片尾账号署名",
+     "what": "深色底上霓虹灯管字「大家好 我叫何同学」加圆环与斜线装饰",
+     "rebuild": "深色底 + 发光描边文字（text-shadow 多层叠加），出现方式推测为灯管逐字点亮（采样帧只看到点亮后的状态，点亮过程为推断）",
+     "raw_key": "neon_title_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      662.1,
+      665.1
+     ],
+     "name": "产品线霓虹标题",
+     "trigger": "引入热那亚-X 产品线",
+     "what": "黑底上「热那亚X」白色大字 + 青色发光箭头形描边，背景带暗色电路纹理（点亮过程为推断）",
+     "rebuild": "深色底 + 大字多层青色 text-shadow 辉光 + SVG 箭头描边生长 0.6 秒",
+     "raw_key": "neon_title_card"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "progress_chip",
+   "name": "章节角标与进度提示",
+   "category": "A",
+   "definition": "画面一角常驻的章节名或进度条，让观众知道「讲到哪了」。",
+   "trigger": "8 分钟以上的长视频，且章节数不少于 3。",
+   "params": {
+    "位置": "左下或右下角，避开字幕区与平台按钮（实测：小Lin说 左下角标贯穿全片）",
+    "内容": "章节名 + 可选小标签（人名、年份）（实测：小Lin说「商业拓展」带双方姓名小标签）",
+    "入场": "章节切换时滑入约 300 ms（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "固定定位的小胶囊：半透明黑底 + 白字；章节表驱动；进度条用 SVG 线段的 dashoffset。",
+   "portability": "纯动效片完全可做",
+   "caution": "竖屏右下角和底部被平台按钮遮挡，要按安全区挪位。",
+   "id": "MR-006",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      84,
+      1092
+     ],
+     "name": "章节角标系统",
+     "trigger": "全片章节切换",
+     "what": "左下角常驻小角标：章节名（野兽诞生/花钱的速度/节目特点/商业拓展/人才招募/什么样的人）+ 双方姓名小标签，14:04 实拍确认「商业拓展 Business Expansion」样式",
+     "rebuild": "固定定位圆角胶囊，切换时旧章左滑出、新章左滑入（各 200ms）；长视频必配",
+     "raw_key": "progress_chip"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "in_frame_annotation",
+   "name": "画面内标注",
+   "category": "A",
+   "definition": "直接在实拍或截图上画线、框、箭头、圆圈并配短标注，告诉观众该看哪里（划痕、尺寸、价格、对比方向）。",
+   "trigger": "展示证据、做对比、指出细节，讲「看这里」的时候。",
+   "params": {
+    "线宽": "2–4 px（1080p 口径，判断）",
+    "入场": "线从起点画到终点 300–500 ms，文字随后淡入（判断）",
+    "颜色": "与画面高对比的黄、红、青（实测：影视飓风黄线、毕导红绿箭头、老石谈芯青色高亮）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 覆盖层，坐标按百分比定位以适配横竖屏；线条用 stroke-dashoffset；文字用 HTML 绝对定位。",
+   "portability": "纯动效片完全可做",
+   "caution": "标注内容要与事实一致；不要遮脸。",
+   "variants": [
+    "印章砸下：图章带弹性盖住画面并配宣言标签（混知「厉王专用」）",
+    "斜置标签带图标逐个弹出（混知 共王分家产：汽车/手机/电视）"
+   ],
+   "id": "MR-007",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      601.5,
+      622.9
+     ],
+     "name": "红绿战队箭头标注",
+     "trigger": "解释银碗与黑碗差异",
+     "what": "实拍两碗画面上叠红绿粗箭头：银碗里红箭头成排压制单根绿箭头，黑碗里反转，字幕配「红队关闭了」「绿队又占领高地了」",
+     "rebuild": "两色 SVG 箭头组（数量对比）绝对定位叠加、逐根淡入；文案用「战队」拟人化",
+     "raw_key": "team_arrow_annotate"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      344,
+      354
+     ],
+     "name": "保护机制编号标签",
+     "trigger": "讲「正规充电器设计有多种保护」",
+     "what": "充电器平铺实拍图上钉三个白底编号标签「1. 过流保护 / 2. 过温保护 / 3. 短路保护」，各对准一件器材",
+     "rebuild": "实拍图上绝对定位白底圆角标签 + 编号上标，逐个 pop（scale 0→1.1→1，间隔 0.5s）；纯动效片可用器材线稿插画替代实拍",
+     "raw_key": "protection_label_pins"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      350,
+      354
+     ],
+     "name": "热成像温度读数",
+     "trigger": "讲「内部温度异常时电路自动切断」",
+     "what": "热成像画面（橙紫 colormap），红色圆点标在充电器上，读数 67.1°C→71.0°C→72.5°C 跳动",
+     "rebuild": "素材用热成像渐变插画或 hue-rotate 滤镜；红色圆点 + 无衬线数字，数值用 JS 定时器随机微跳 ±0.5°C",
+     "raw_key": "thermal_readout_overlay"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      816,
+      826
+     ],
+     "name": "文件名逐段染色注释",
+     "trigger": "解密资源命名规则",
+     "what": "白底圆角文件名 chip 上，「H.265」「10bit」「DV」等字段讲到时变色加粗，虚线引到上方注释卡（视频画面压缩编码/音频压缩方式/画面分辨率/色深各一张）",
+     "rebuild": "文件名按字段拆 span，高亮段换青/紫底白字；注释卡 absolute 在上方，SVG 虚线连接并端点圆点；逐段 stagger，讲哪段亮哪段；注释卡标题白字加青色关键词",
+     "raw_key": "filename_segment_tint"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      192.5,
+      193
+     ],
+     "name": "画面内注释字幕",
+     "trigger": "给实拍画面补一句说明",
+     "what": "俯拍洗涤画面上叠一行白字「高温煎煮 实现高效洗涤」",
+     "rebuild": "字幕轨之外的说明层，位置随画面留白区变化",
+     "raw_key": "in_frame_annotation"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      514.9,
+      531.3
+     ],
+     "name": "晶圆微距+注释卡",
+     "trigger": "给实拍微距补技术说明",
+     "what": "紫粉色调晶圆微距为底，右侧竖排三条圆点注释「单位芯片面积 可放置更多内核」「和标准Zen 4 完全兼容」「性能下降」（灰点）",
+     "rebuild": "背景图上叠右侧注释列：小圆点+两行文字卡逐条淡入；贬义项用灰色圆点区分",
+     "raw_key": "photo_callout_overlay"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      477.5,
+      480
+     ],
+     "name": "正射平面双线标注",
+     "trigger": "介绍双线船闸布置",
+     "what": "正射俯视航拍/平面图上红色标签『左线船闸』『右线船闸』分别锚在两条平行线上",
+     "rebuild": "正射航拍帧做底，红色圆角标签绝对定位锚定地物，淡入 + 短引线",
+     "raw_key": "dual_lock_plan_annotate"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      502.2,
+      504
+     ],
+     "name": "水流方向箭头标注",
+     "trigger": "解释咸淡水交汇",
+     "what": "云海航拍上叠橙色箭头标签『淡水』『海水方向』等（其中一个标签读不清〔?〕）",
+     "rebuild": "箭头 SVG + 文字标签沿运动方向放 2–3 组，入场沿箭头方向滑动 20px 后停",
+     "raw_key": "salinity_arrow_annotate"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      628.3,
+      630
+     ],
+     "name": "工程节点日期标注",
+     "trigger": "宣布通水时间点",
+     "what": "泄水航拍右下叠橙色大字『2026年7月』+ 两行白色小字注释（小字读不清〔?〕）",
+     "rebuild": "大号数字字体日期 + 小字说明放右下角，入场从右滑入 30px",
+     "raw_key": "date_stamp_callout"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      226.2,
+      645
+     ],
+     "name": "航拍画签贯穿系统",
+     "trigger": "全片给地物与数据贴标签",
+     "what": "航拍/实拍上普遍叠地名与数据标签：『分水岭』『人工林』『产业园区』『鱼道』等，黄/红/绿圆角小块（全片贯穿手法）",
+     "rebuild": "统一标签组件：圆角底块 + 白字 + 可选短引线，绝对定位锚定地物，一处一签淡入，不堆叠",
+     "raw_key": "aerial_tag_annotate"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      249.1,
+      265.2
+     ],
+     "name": "价格数字字幕对比",
+     "trigger": "讲当年物价",
+     "what": "字幕行直接给带括号单位的数字：「3000-5000元（一个月）左右」「电影大概为30元左右」，无图形化图表",
+     "rebuild": "把数据写进字幕行而不是做图表；若需强调可用字幕内数字短暂放大一次（scale 1.2，0.3 秒）",
+     "raw_key": "in_frame_data_annotation"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      27.4,
+      29.6
+     ],
+     "name": "黄色划痕标注线",
+     "trigger": "指出屏幕瑕疵",
+     "what": "机身边缘特写上一条黄色短线标出划痕位置",
+     "rebuild": "绝对定位 SVG line + 描边生长动画（stroke-dashoffset 约 0.4 秒），高饱和黄与深色机身拉开对比",
+     "raw_key": "in_frame_annotation"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      489.3,
+      490.2
+     ],
+     "name": "线框标示尺寸差异",
+     "trigger": "对比两块屏幕可视面积",
+     "what": "白底风景照内嵌白色细线框标出小屏范围，字幕「屏幕的实际尺寸差异」",
+     "rebuild": "同一张图两层：外层全显，内层白色 2px 边框 + 外围半透明遮罩，边框做约 1 秒缩放入场",
+     "raw_key": "photo_frame_overlay"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      348.2,
+      352.3
+     ],
+     "name": "光子箭头行进动画",
+     "trigger": "解释阳光 8 分钟到地球",
+     "what": "深空轨道圈底图上，白色长箭头从太阳拉到地球小标，绿色粗体标签「PHOTONS」固定在箭头下方",
+     "rebuild": "SVG line + marker，length 生长动画约 1 秒；标签用品牌绿粗体（生长过程为推断，采样帧只见起点与终点状态）",
+     "raw_key": "arrow_travel_animation"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      275.9,
+      290
+     ],
+     "name": "站姿屏幕手写演示",
+     "trigger": "论证这块屏值得触摸",
+     "what": "站姿俯拍，手指直接在笔记本屏幕上写字涂鸦，屏内画布可见「Hello」等手写字迹与一句英文界面文字（小字部分〔?〕）",
+     "rebuild": "实拍才有的手法；纯动效可用画布 App 模拟 + SVG path 描边生长表现笔迹，配 0.1 秒延迟的墨迹淡入",
+     "raw_key": "on_screen_drawing_demo"
+    },
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      25.5,
+      28.2
+     ],
+     "name": "黄箭头后果标注",
+     "trigger": "「腐烂沉降后的水葫芦」后果出现时",
+     "what": "一支黄色粗箭头带黑描边从画面右上指向下方黑色淤泥羽流，停留约 2.7 秒后消失",
+     "rebuild": "SVG polygon 箭头，fill:#FFD400、stroke:#000、stroke-width:2，rotate 约 30–40 度指向目标；入场直接出现（出现过程为推断），可加 4–6px 上下往复位移动画强化指向",
+     "raw_key": "yellow_arrow_callout"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      72.5,
+      76
+     ],
+     "name": "斜标签带图标逐个弹出",
+     "trigger": "讲共王分家产",
+     "what": "斜置标签带小图标依次弹出：「汽车归老三」（汽车图标滑入）、「手机归老四」、「电视归老吴」（TV 图标），各指向一个跪地小王",
+     "rebuild": "绝对定位标签 rotate(-8deg)，白底黑字描边框，入场 scale(0.5→1) 带 overshoot（cubic-bezier(.34,1.56,.64,1)）0.25 秒；图标用 32px SVG；三条依次 delay 约 1 秒",
+     "raw_key": "tilted_label_icon_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      111.5,
+      115.5
+     ],
+     "name": "印章盖下 + 占有宣言标签",
+     "trigger": "讲厉王把山泽收归王室",
+     "what": "「厉王专用」印章式标签盖在坛坛罐罐上，随后弹出斜标签「都是我的!」，樵夫收斧退场",
+     "rebuild": "红框红字印章块（border:3px solid #c23b2e）以 rotate(-10deg)+scale(1.4→1) 0.3 秒盖下；白色圆角标签 0.25 秒后弹入；两元素共用同一锚点容器",
+     "raw_key": "stamp_claim_overlay"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      47.9,
+      50
+     ],
+     "name": "顶部注释小字",
+     "trigger": "口播细节需要书面补充时",
+     "what": "画面顶部出现一行灰白半透明小字注释（内容与 ATP 相关，480p 下仅部分可辨）",
+     "rebuild": "顶部 2–5% 高度处一行小号白字（opacity 0.8，text-shadow 保证可读），随口播段落出现与消失，常驻约 2 秒以上",
+     "raw_key": "top_note_annotation"
+    }
+   ],
+   "instance_count": 19
+  },
+  {
+   "key": "source_attribution_badge",
+   "name": "素材来源角标",
+   "category": "A",
+   "definition": "使用第三方画面（资料影像、他人视频、官方素材）时，在画面一角持续挂来源角标。",
+   "trigger": "任何非自制画面。",
+   "params": {
+    "位置": "左上角（实测：影视飓风光盘片、老石谈芯）",
+    "样式": "半透明黑底或红黑底白字，小号",
+    "持续": "该段素材全程显示"
+   },
+   "cost": "纯动效可复刻",
+   "build": "与章节角标同一个组件换文案；素材清单给每段素材登记 source 字段，渲染时自动挂角标。",
+   "portability": "纯动效片完全可做",
+   "caution": "挂角标不等于拿到授权，署名和授权要分开处理。",
+   "id": "MR-008",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      104.5,
+      112.5
+     ],
+     "name": "素材来源角标",
+     "trigger": "使用第三方资料画面时",
+     "what": "画面左上角挂红黑色「素材来源 + 名称」徽标（3:28.9 帧可读「素材来源 ColdFusion」，1:44.5 帧同行文字〔?〕），正片字幕不受影响",
+     "rebuild": "固定左上角徽标组件：红色图形 + 两行小字（「素材来源」/来源名），随素材段出现、段末消失",
+     "raw_key": "source_attribution_badge"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      398.9,
+      399.4
+     ],
+     "name": "资料画面来源标注",
+     "trigger": "切入黑白探测器实拍",
+     "what": "黑白实拍右下角固定绿色标签「REAL FOOTAGE FROM PARKER SOLAR PROBE」",
+     "rebuild": "HTML 角标 div（绿字黑边或绿底黑字），实质是给资料画面加来源标注；同款做法还有 CG 段的「*ARTISTIC REPRESENTATION」脚注",
+     "raw_key": "archive_footage_label"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      44.7,
+      53.6
+     ],
+     "name": "素材来源水印 chip",
+     "trigger": "使用厂商提供素材的段落",
+     "what": "画面右下角固定白色小标「APPLE」，标注该段 B-roll 来源",
+     "rebuild": "右下角 fixed 定位小 chip（白底黑字，字高约画面 1/40），透明度 0.9，整段素材持续显示；素材来源要如实标注",
+     "raw_key": "source_watermark_chip"
+    },
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      37.7,
+      40.4
+     ],
+     "name": "原素材花字残留",
+     "trigger": "远岸清理段",
+     "what": "顶部居中白色斜体西语花字「Sacando el lirio」+ 绿叶 emoji，与底部中文字幕并存（意为「捞水葫芦」，翻译为推断），暴露底片为境外素材",
+     "rebuild": "如做同款双语感：顶部 10–12% 处 italic 白字+emoji；复刻自有素材时该层可改为英文关键词花字，切勿保留他人原字幕",
+     "raw_key": "foreign_caption_kept"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "vertical_text_banner",
+   "name": "竖排强调大字条",
+   "category": "A",
+   "definition": "画面一侧的竖排大字条（如「地表最强」），给前面一串信息定调。",
+   "trigger": "单句强调，与另一侧的图或数据卡同帧。",
+   "params": {
+    "宽度": "约画面宽 1/5（实测：老石谈芯 0:12）",
+    "入场": "从边缘滑入约 300 ms（判断）",
+    "样式": "白字 + 彩色描边，黑底网格（实测）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "writing-mode: vertical-rl 的黑底条；描边用 text-stroke。",
+   "portability": "纯动效片完全可做",
+   "caution": "「地表最强」属极限表述，商业内容要避开。",
+   "id": "MR-009",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      11.9,
+      12.6
+     ],
+     "name": "竖排强调大字条",
+     "trigger": "给前面一串数字定调",
+     "what": "画面右侧黑底竖排白字「地表最强」，约占画面 1/5 宽，与左侧芯片浮层同帧共存",
+     "rebuild": "writing-mode: vertical-rl 的黑底白字条从右缘滑入 0.3 秒；做成可换词的强调组件",
+     "raw_key": "vertical_text_banner"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      66.9,
+      70
+     ],
+     "name": "竖排大字逐字升起",
+     "trigger": "共王接盘引出「父债子还」",
+     "what": "四个毛笔大字「父债子还」竖排逐字从下方升入定格，随后下方接出周共王人卡",
+     "rebuild": "writing-mode:vertical-rl 容器，每字一个 span，translateY(40px→0)+opacity，逐字 delay 0.5 秒；字号约画面高 1/8，墨色 #2b2b2b，纸底",
+     "raw_key": "vertical_char_rise"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "statement_text_card",
+   "name": "观点与警示大字",
+   "category": "A",
+   "definition": "一句观点、吐槽或警示以通栏大字压在空镜上，或黑场只留顶部一行小字，做情绪落点或气口。",
+   "trigger": "吐槽后接情绪落点；章节之间换气。",
+   "params": {
+    "停留": "1000–2000 ms（判断）",
+    "版式": "通栏粗体大字居中；黑场版只在顶部留一行小字（实测：半佛 0:15、毕导 3:25）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏文本层；黑场版纯黑底 + 小字。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "variants": [
+    "单字高光卡：黑底金光只放一个汉字（混知「治」）"
+   ],
+   "id": "MR-010",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      15,
+      15.5
+     ],
+     "name": "黑屏小字过场",
+     "trigger": "一句转折前的气口",
+     "what": "全黑画面，仅顶部一行白色小字「我家狗听我倾诉了我的压力」",
+     "rebuild": "纯黑 div + 顶部居中一行小号白字，停留约 1 秒；适合做段落气口",
+     "raw_key": "black_screen_caption"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      28.6,
+      30.5
+     ],
+     "name": "黑底金光大字高光卡",
+     "trigger": "点题成康之治",
+     "what": "画面骤黑，一束金色光柱自上而下，大字「治」在光柱中显形",
+     "rebuild": "黑底 + 中心 radial-gradient 金色光斑 + 巨号毛笔体单字，opacity 0→1 加 translateY(20px→0) 0.6 秒；可用 SVG 多边形做光束",
+     "raw_key": "dark_spotlight_bigchar"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "end_card",
+   "name": "片尾卡",
+   "category": "A",
+   "definition": "收尾的互动卡或收工卡：求三连、评论钩子、极简「收工」、形象道别、彩蛋画框、仿新闻播报。",
+   "trigger": "正片讲完后的最后 3–15 秒。",
+   "params": {
+    "时长": "3–10 s（实测：小Lin说 19:00–19:08 合成波画框；影视飓风 iPhone 18 27:08 起「收工」卡）",
+    "引导": "先用一句口播或字幕抛问题，再出卡（实测：何同学片尾评论钩子）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏卡片；评论钩子版 = 大字问题 + 预留评论区截图位；不要仿画平台真实按钮。",
+   "portability": "纯动效片完全可做",
+   "caution": "「求三连」是 B 站文化，视频号、抖音要换成对应话术；诱导互动的话术要克制。",
+   "id": "MR-011",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      736.6,
+      744.1
+     ],
+     "name": "仿新闻播报 parody",
+     "trigger": "片尾自嘲收束",
+     "what": "左上仿「BBTV 13 新闻」台标、右下「高清」角标、下方蓝底新闻条两行假新闻文案，画面是两人在白墙前鞠躬",
+     "rebuild": "新闻模板件：自创台标角标 + 底部两行新闻条；务必自创台标避免仿冒媒体标识",
+     "raw_key": "news_parody_endcard"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      752,
+      760
+     ],
+     "name": "片尾三连请托",
+     "trigger": "片尾最后一镜",
+     "what": "白墙场景上叠字幕「记得给我们三连支持一下」，前一屏为参考资料/致谢/BGM 三段字幕卡",
+     "rebuild": "片尾固定互动句 + 简单三栏字幕卡（参考资料/致谢/BGM），白底黑字即可",
+     "raw_key": "endcard_comment_bait"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      621,
+      628
+     ],
+     "name": "CRT 电脑绿字收尾",
+     "trigger": "片尾引导互动",
+     "what": "暗房里一台老式 CRT 电脑，屏幕亮绿字文档「如果你有什么想说的」，随后切黑底大字「我们下次再见」",
+     "rebuild": "深底居中 CRT 框（圆角外框 + 内屏 div），屏内等宽绿字打字机效果（逐字显示，40ms/字）；结尾黑底白字卡 opacity 淡入",
+     "raw_key": "crt_ending_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      303.5,
+      306.8
+     ],
+     "name": "片尾互动钩子",
+     "trigger": "片尾字幕",
+     "what": "Credits/BGM 字幕下方一行「请务必不要在评论区回复括号里的文字」",
+     "rebuild": "片尾固定一行小字反向指令",
+     "raw_key": "endcard_comment_bait"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      1140,
+      1152
+     ],
+     "name": "合成波画框收尾",
+     "trigger": "正片讲完进彩蛋",
+     "what": "采访画面缩进黄边圆角卡置于画面中央，背景换成紫色网格与漂浮环状 3D 元素的合成波风格，彩蛋对白继续",
+     "rebuild": "背景用紫色渐变 + 透视网格（CSS 渐变即可）+ 几个环状 SVG 缓慢漂浮；主画面圆角容器 scale 1→0.8 收缩（约 400ms）+ 黄色发光描边",
+     "raw_key": "synthwave_framed_outro"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      770.7,
+      788
+     ],
+     "name": "片尾花絮小窗字幕页",
+     "trigger": "全片收尾三页轮换",
+     "what": "片尾字幕页左上角嵌一段拍摄花絮小窗（车辆/无人机拍摄画面），右侧两栏制作名单",
+     "rebuild": "片尾版式：左上约 40% 圆角视频小窗 + 右侧名单列表，每页换一个花絮主题翻页",
+     "raw_key": "credits_bts_window"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      768,
+      771.4
+     ],
+     "name": "家庭录像画面上滚字幕",
+     "trigger": "片尾",
+     "what": "小女孩骑车的家庭录像质感画面持续播放，左侧出现小号音乐字幕（可读「Catch Me Up - Dazy Chain」等曲目行），无黑场片尾卡",
+     "rebuild": "片尾不切黑场：画面继续 + 左侧半透明小字 credits（CSS 纵向滚动或逐行淡入），曲目名与作者分行",
+     "raw_key": "credits_over_footage"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      1628,
+      1631.3
+     ],
+     "name": "白底收工片尾",
+     "trigger": "全片结束",
+     "what": "白底中央 logo 呈虚化状态，底部小字「收工」",
+     "rebuild": "白底 + 中心 logo 反向虚化出场（blur 8px→0 或 0→8px，约 1 秒），底部一行小字收尾",
+     "raw_key": "minimal_endcard"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      477.1,
+      479.5
+     ],
+     "name": "卡通形象收尾卡",
+     "trigger": "片尾道别",
+     "what": "回到与开场同一张卡通形象图，字幕「我们下期再见」",
+     "rebuild": "复用开场卡通图，黑底居中，停留 2–3 秒结束，与开头首尾呼应",
+     "raw_key": "avatar_endcard"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      175,
+      183
+     ],
+     "name": "参考文献卡与片尾模板",
+     "trigger": "排行结束后的可信度收尾",
+     "what": "175 秒全屏深底『参考文献：』卡竖排两条英文论文条目；随后回出镜挥手『收好不谢 下期再见』；黑场后接必剪片尾模板（logo + 点赞/投币/收藏灰图标）",
+     "rebuild": "深底白字列表卡（标题行加粗、条目行小字号、行距宽松，停 1.5–2 秒）；片尾互动图标行用三个灰色 SVG 图标水平排布；工具水印可替换为自有品牌卡",
+     "raw_key": "reference_card_then_endcard"
+    }
+   ],
+   "instance_count": 10
+  },
+  {
+   "key": "lyric_subtitle_over_montage",
+   "name": "歌词字幕电影化蒙太奇",
+   "category": "A",
+   "definition": "收尾的情绪蒙太奇：暖光空镜或档案画面 + 顶部手写体英文歌词 + 中文翻译。",
+   "trigger": "全片情绪收束，怀旧或致敬段落。",
+   "params": {
+    "字幕位置": "画面顶部两行（实测：影视飓风折叠屏片 24:10）",
+    "镜头": "慢推拉的空镜，每镜 2–4 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "空镜序列 + 顶部字幕层；音乐与歌词必须有授权。",
+   "portability": "字幕层可做，空镜与音乐要自有",
+   "caution": "歌词与音乐版权风险高，复刻必须换自制或已授权的音乐。",
+   "id": "MR-012",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      1447,
+      1491.5
+     ],
+     "name": "歌词字幕电影化收尾",
+     "trigger": "全片情绪收束",
+     "what": "昏暗旧设备、金色机身置石、园区航拍三个长镜头，画面顶部两行歌词——英文手写体 + 中文翻译（「It's you and me, we won't be unhappy／你和我 我们不会因此落寞」），最后一个镜头约 20 秒无切",
+     "rebuild": "顶部居中两行歌词层（英文手写体 + 中文细体），随音乐时间轴淡入淡出；画面用 3 个缓推长镜头，结尾定格最远一幅",
+     "raw_key": "lyric_subtitle_cinema"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "hand_drawn_writeon",
+   "name": "手写描边显形",
+   "category": "A",
+   "definition": "手写体文字或线条沿笔迹逐渐写出来，常带发光；用于揭晓答案或给段落起名。",
+   "trigger": "揭晓答案、章节名、手绘科普片的标题。",
+   "params": {
+    "书写速度": "每字 150–300 ms（判断）",
+    "辉光": "两层外发光",
+    "实例时长": "约 2 s（实测：毕导 7:07–7:09「Fluorescence 荧光」）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG path 按 stroke-dasharray 与 dashoffset 写出；手写字用轮廓路径或从左到右的遮罩揭开。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-013",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      427.9,
+      429.9
+     ],
+     "name": "发光手写字显形",
+     "trigger": "揭晓答案",
+     "what": "同一桌面泛出蓝光，手写体「Fluorescence 荧光」发光显形",
+     "rebuild": "蓝色发光手写字（text-shadow）+ 描边生长入场，环境压暗只留字",
+     "raw_key": "hand_drawn_writeon"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "brand_intro_sting",
+   "name": "品牌片头与转场卡",
+   "category": "A",
+   "definition": "片头的品牌包装：故障感 Loading 卡加 logo 动画、四色快闪卡、彩条故障 logo 转场、吉祥物转场卡。",
+   "trigger": "片头前 0–3 秒；段落结束转入正题；报节目名。",
+   "params": {
+    "总长": "1–3 s，不占口播（实测：MKBHD 0:00–0:02 logo 三段；老石谈芯 1:14 转场卡）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "纯 CSS/SVG：故障效果用 RGB 通道错位与横向切片位移（mix-blend-mode 加 clip-path 动画）；logo 用路径描边或形变；吉祥物卡用形象图加底色切换。",
+   "portability": "纯动效片完全可做",
+   "caution": "只做自己的品牌卡，不仿他人 logo。",
+   "id": "MR-014",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      37.9,
+      39
+     ],
+     "name": "吉祥物浅色转场卡",
+     "trigger": "进入基础概念章节",
+     "what": "淡青色波浪底上柴犬吉祥物从水中探头，是全片唯一大面积浅色画面，用作章节呼吸口",
+     "rebuild": "浅青白全屏底 + 波浪 SVG 两条错时平移动画；吉祥物 PNG 自底部 translateY 弹入加轻微摇摆；持续 2–3 秒切回深底",
+     "raw_key": "mascot_transition_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      74.9,
+      75.2
+     ],
+     "name": "彩条故障品牌转场",
+     "trigger": "开场段落结束、转入正题",
+     "what": "SMPTE 电视彩条做错位底，「老石谈芯 TECH·LIFE·FUTURE」白色 logo 居中，约半秒即切走（过程为推断）",
+     "rebuild": "CSS linear-gradient 画彩条色块，logo 叠加，加 2–3 帧 RGB 错位（filter 偏移）后淡出",
+     "raw_key": "brand_glitch_transition"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      62.1,
+      65.7
+     ],
+     "name": "品牌四色快闪卡",
+     "trigger": "开场蒙太奇结束、报节目名",
+     "what": "蓝/紫/灰/绿纯色底逐卡快切：巨字 HUGE → 星号 → 小字「*if true」→ 「HUGE*」锁定版式，星号元素漂浮",
+     "rebuild": "全屏纯色 div 序列，每卡约 0.3–0.6 秒（各卡顺序由采样帧推断）；关键字 scale 0.8→1 弹入，最后定格 logo 版式",
+     "raw_key": "brand_flash_cards"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      0,
+      2
+     ],
+     "name": "故障感品牌开场卡",
+     "trigger": "第 0 秒冷开场，先于任何口播",
+     "what": "黑底上一行红色「Loading」小字加像素错位故障条，0.5 秒切红色金属立体边框斜穿画面，1.0–2.0 秒红白几何 logo 居中悬浮于黑色空间（点亮过程为推断）",
+     "rebuild": "黑底 + 红色等宽小字，叠加几条随机错位的横向色块条模拟故障；logo 用 SVG 多边形 + 多层 drop-shadow 红色辉光，约 0.8 秒内由闪现到定格",
+     "raw_key": "glitch_loading_intro"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "big_number_emphasis",
+   "name": "大数字强调",
+   "category": "B",
+   "definition": "把一个关键数字放大成画面主体（价格、计数、里程、温度），可配图标与单位换算副行，可叠在实拍或资料画面上。",
+   "trigger": "报价、报成绩、报规模，每出现一个值得记住的数字。",
+   "params": {
+    "字高": "约画面高的 15–25%（实测：Cleo Abram 的 5,500°C、小Lin说的绿色大数字）",
+    "入场": "数字滚动或缩放 1.3→1，400–800 ms（判断）",
+    "停留": "1500–3000 ms（判断）",
+    "副行": "小一号的单位换算（实测：Cleo Abram 的 10,000 °F）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "等宽数字字体；滚动用 requestAnimationFrame 插值 + 千分位格式化；可锚定在画面元素旁。",
+   "portability": "纯动效片完全可做",
+   "caution": "数字要标来源与时点；价格有时效。",
+   "id": "MR-015",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      8,
+      11.5
+     ],
+     "name": "价格数字浮层卡",
+     "trigger": "逐个抛出单价/频率/核心数",
+     "what": "芯片照片上叠 3–4 张黑底圆角小卡：「6.5万元」配钞票图标、「2.45GHz」配橙色波形条、「64核」配芯片小图；三张卡依次弹入，约 8.3 秒先出「6.5万元」，约 10.4 秒三卡齐现",
+     "rebuild": "绝对定位黑底圆角卡（rgba(0,0,0,.85) 底、12px 圆角），大号数字+小图标，逐张 scale(0.8)→1 弹入，间隔约 0.8 秒",
+     "raw_key": "big_number_emphasis"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      366,
+      374.6
+     ],
+     "name": "绿色大数字压屏",
+     "trigger": "报奖金与纪录数字",
+     "what": "荧光绿粗体 $456,000、$1,000,000 与白色「777」「1000」直接压在资料画面上",
+     "rebuild": "高饱和色粗体数字 + 黑描边，底部 1/3 处居中，scale 弹入后停留 1 秒；底景同步压暗",
+     "raw_key": "big_number_emphasis"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      12,
+      14.5
+     ],
+     "name": "船身大数字花字",
+     "trigger": "给出单船载重答案",
+     "what": "船身右侧叠红色底块『载重』+白色描边斜切大数字『5000』+小字『吨/艘』",
+     "rebuild": "绝对定位右侧三分之一处三层字：红底小标签 + 大号数字（text-stroke 描边 + skew 斜切）+ 单位小字，入场 scale 1.6→1 回弹",
+     "raw_key": "big_number_emphasis"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      67.4,
+      70.5
+     ],
+     "name": "满墙道具 + 发光大字",
+     "trigger": "公布 100 台 iPhone 福利",
+     "what": "背景满墙彩色 iPhone 实体道具，前景巨大发光白字（可见「…00台」「iPhon…」）",
+     "rebuild": "大字号 + 多层 text-shadow 发光；背景平铺产品图阵列加轻微视差；实体道具为实拍才有，网页可用图墙替代",
+     "raw_key": "big_number_emphasis"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      295.2,
+      297
+     ],
+     "name": "三机电量百分比叠层",
+     "trigger": "续航实测出结果",
+     "what": "三台真机立在支架上，每台上方浮出设备名 + 大百分比数字：93%、84%、87%",
+     "rebuild": "实拍素材上叠绝对定位标签层；数字做 0.5 秒 count-up，Duo 那枚可加描边或强调色",
+     "raw_key": "big_number_emphasis"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      6,
+      8.5
+     ],
+     "name": "大数字压日面",
+     "trigger": "给出关键温度",
+     "what": "深红粗体大数字「5,500°C」压在日面下三分之一，下配小一号灰白换算「10,000 °F」；同款在后文复用（692,000KPH、150 MILLION KM、~400-600X）",
+     "rebuild": "一行 font-weight:800 大数字 + 小字副行，硬切出现无需动画（出现过程为推断）",
+     "raw_key": "big_number_emphasis"
+    }
+   ],
+   "instance_count": 6
+  },
+  {
+   "key": "counter_overlay",
+   "name": "实时计数叠层",
+   "category": "B",
+   "definition": "跟随动作或时间跳动的计数器：折一次加一、订阅数逐年跳涨、年份大字滚动。",
+   "trigger": "重复动作的累计；时间推移与增长。",
+   "params": {
+    "位置": "透视贴在画面地面或角落卡片（实测：影视飓风折叠屏片 0:12.5–0:15.5 地面大字）",
+    "步进": "每个事件 +1，过渡约 150 ms（判断）",
+    "里程碑卡": "左侧数字跳涨 + 右侧年份大字（实测：小Lin说 5:47–5:52）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "状态驱动的数字组件；地面透视用 CSS perspective + rotateX。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-016",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      20.4,
+      21
+     ],
+     "name": "数字滚动卡",
+     "trigger": "报制作成本",
+     "what": "红色暗底画面上「1,64〔?〕」滚向 400 万美元量级（采样帧只见中间态，滚动过程为推断）；0:35.4 场馆大屏 $978,672 同思路",
+     "rebuild": "requestAnimationFrame 数字补间（easeOut，约 600–900ms），末位定格后标签字弹出",
+     "raw_key": "counting_number_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      347.6,
+      352.6
+     ],
+     "name": "订阅里程碑卡",
+     "trigger": "讲成长速度",
+     "what": "白底频道卡上订阅数逐级跳涨（100 万→232,656,309），右侧竖排大字年份 2017→2024 换页，字幕同步报年龄",
+     "rebuild": "横向布局：左频道卡（数字补间）+ 右大字年份（淡出淡入切换），每级停留约 1 秒，节奏递增",
+     "raw_key": "milestone_counter_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      12.5,
+      15.5
+     ],
+     "name": "地面透视大字计数",
+     "trigger": "主播开始亲手折叠手机",
+     "what": "白色地面上映出半透明大字「0次」，随后变为「1次 12345……」，随动作逐次更新",
+     "rebuild": "CSS perspective + rotateX 把文字压在地平面，透明度约 0.3–0.4；JS 监听节拍更新文本，每次更新做一个 0.2 秒缩放回弹",
+     "raw_key": "floor_counter_overlay"
+    }
+   ],
+   "instance_count": 3
+  },
+  {
+   "key": "dark_stat_card",
+   "name": "深色数据卡",
+   "category": "B",
+   "definition": "深底卡片上列 2–3 行数据（主数字 + 说明 + 来源或时间），钉住一个事实。",
+   "trigger": "资料混剪收尾，需要一句话数据时。",
+   "params": {
+    "停留": "1500–2500 ms（实测：小Lin说 0:15.5–0:16.5）",
+    "层级": "主数字大、说明中、来源小（实测）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "卡片组件，字段结构化；入场用逐行上移淡入。",
+   "portability": "纯动效片完全可做",
+   "caution": "注明数据来源与日期。",
+   "id": "MR-017",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      15.7,
+      16.5
+     ],
+     "name": "深色数据卡",
+     "trigger": "混剪收尾钉数据",
+     "what": "深色磨砂底上三行白色数据：博主数、观看量、平均播放量",
+     "rebuild": "深色底 + 细噪点纹理 + 三行左对齐大字，行间用细灰分隔线；逐行淡入",
+     "raw_key": "dark_stat_card"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      284.9,
+      285.4
+     ],
+     "name": "黑圆数据卡（1 MILLION DEGREES）",
+     "trigger": "报出反差数字（日冕比表面热）",
+     "what": "黑色实心圆压在日冕照片中央，圆内白色粗体两行「1 MILLION / DEGREES」",
+     "rebuild": "圆形 div + 居中粗体字，硬切进出；底图选亮度高的实拍，黑色圆自然形成焦点",
+     "raw_key": "black_circle_stat_card"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "chart_grow",
+   "name": "图表生长",
+   "category": "B",
+   "definition": "折线、柱状、散点、环形图随讲解逐步长出：坐标系先出、数据点弹入、曲线延伸、扇区逐块生长、标签跟随。",
+   "trigger": "用数据支撑结论：对比、趋势、占比。",
+   "params": {
+    "坐标系": "300–500 ms 入场（判断）",
+    "数据点": "每个 120–200 ms 弹入，间隔 150–300 ms（判断）",
+    "曲线延伸": "600–1200 ms（判断）",
+    "环形扇区": "每块 400–600 ms（判断）",
+    "停留": "讲完为止，不少于 5 s（判断）",
+    "标题": "写结论而不是写指标名（实测：影视飓风 iPhone 18「0%—100%充电耗时对比」）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG path + stroke-dashoffset 画线；柱状用 scaleY；环形图用圆环的 stroke-dasharray；标签用 HTML 叠层；一张图只讲一个结论。",
+   "hyperframes": "README 的目录示例里有 data-chart（已核实存在，能力未试用）。",
+   "portability": "纯动效片完全可做，是科普与评测片的核心组件",
+   "caution": "标出坐标轴、单位、样本量；不要截断纵轴夸大差异。",
+   "id": "MR-018",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      47,
+      60
+     ],
+     "name": "交流电正弦波形叠加",
+     "trigger": "讲「插座提供 220V 交流电」",
+     "what": "3D 插座渲染画面上叠灰色正弦波与 220V/-220V 虚线基准，绿色标注「每秒变化次数：50次」",
+     "rebuild": "SVG path 画正弦曲线，stroke-dashoffset 1.5s 生长；上下虚线基准；数值等宽字体 + 计数动画从 0 到 50",
+     "raw_key": "ac_waveform_overlay"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      112,
+      119
+     ],
+     "name": "恒流恒压充电曲线",
+     "trigger": "讲「这一阶段叫恒流阶段，然后逐渐降低电流」",
+     "what": "左侧手机 mockup 电量 77.3%→98%，右侧柱状图沿曲线逐根生长，蓝点标当前阶段",
+     "rebuild": "CSS 竖柱 flex 排列，height 从 0 过渡到目标值（transition-delay 每根 +60ms）；电量数字计数动画；曲线上层 SVG path 描边",
+     "raw_key": "cc_cv_curve_chart"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      310,
+      337
+     ],
+     "name": "待机功耗测量条",
+     "trigger": "讲「插在插座上的充电器有待机功耗」",
+     "what": "灰底 3D 充电器渲染，绿色半透明测量条自充电器上横向扫过并停留标示",
+     "rebuild": "灰底居中渲染物 + 绿色半透明横条（mix-blend-mode: screen），scaleX 0→1 扫过 0.8s，两端留刻度短线",
+     "raw_key": "standby_power_measure_bar"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      493.4,
+      502.9
+     ],
+     "name": "折线图生长打点",
+     "trigger": "讲 VMAF 客观评分标准",
+     "what": "黑底坐标里两条曲线爬升趋平，青色竖线定在 3 Mbps，红色 chip「1080P」「720P」与 ✗ 标记落在交点，字幕“差不多都能达到 90 分”",
+     "rebuild": "SVG path 两条贝塞尔曲线 stroke-dashoffset 生长（各 0.8s）；竖线与端点圆后入场；轴刻度细灰字；结论数字用青色大号标注在交点上方",
+     "raw_key": "chart_grow"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      367.8,
+      408.7
+     ],
+     "name": "散点图生长论证",
+     "trigger": "论证单位 CPU 承载的虚拟机收入",
+     "what": "深色网格坐标系先出（纵轴收入、横轴虚拟机数），彩色散点逐个弹入，再给「AMD EPYC 9654」与「至强铂金」数据点标签及一处分数标注（标注小字未能读清）；后半段出镜缩成画中画小窗",
+     "rebuild": "SVG 坐标轴 + circle 逐个 r 0→6 回弹弹入；数据点标签用圆角白框；出镜小窗用固定圆角容器叠加",
+     "raw_key": "chart_grow"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      654.7,
+      671.7
+     ],
+     "name": "量化分析三连：标题卡 + ✗/✓ 指标 + 曲线贴片",
+     "trigger": "讲算法指标",
+     "what": "先黑底白字「量化分析」标题卡悬于口播旁，再弹红✗「点击率」与绿✓「留存率」排除项，最后 MrBeast 采访右侧贴深色面板内绿色留存率下降曲线",
+     "rebuild": "黑底标题卡淡入；✗/✓ 用色块胶囊 + 图标，先✗后✓各停 1 秒；曲线用 SVG stroke-dashoffset 描边生长（约 800ms），配一条下坠虚线标注流失点",
+     "raw_key": "chart_grow"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      828,
+      840
+     ],
+     "name": "收入占比环形图逐块生长",
+     "trigger": "讲收入结构",
+     "what": "左半屏深底环形图「MrBeast 收入占比」随口播逐扇区生长，右侧弹出百分比标签卡：蓝 40% 巧克力等商业收入、红 10% YouTube 广告分成、黄 13% 广告以及商业合作、绿 35%（类别未读清〔?〕）；右侧保留采访竖窗",
+     "rebuild": "SVG 圆环按扇区 stroke-dasharray 逐段生长（每段 500ms，随讲随长），标签卡与扇区同色、数字大字 + 类别小字，右侧留人物竖窗",
+     "raw_key": "donut_chart_grow"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      849.6,
+      858
+     ],
+     "name": "四机型充电耗时折线图",
+     "trigger": "对比充电速度",
+     "what": "黑底折线图「0%—100%充电耗时对比」，17 Pro/18 Pro/17 Pro Max/18 Pro Max 四条彩色曲线带图例",
+     "rebuild": "SVG path 描边生长（约 1.5 秒），网格线用低对比灰，图例色块与曲线一一对应，读数落点加圆点",
+     "raw_key": "chart_grow"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      475.5,
+      482
+     ],
+     "name": "发机调查环形图生长",
+     "trigger": "用公司内部数据支撑「屏幕吸引力」观点",
+     "what": "深蓝底「2025」圆形从小扇形长成整圆、指针扫过，弹出「iPhone Air：1」标签；接「2026」环形图带 17／41／140 三枚设备标签",
+     "rebuild": "SVG stroke-dasharray 画环并做 0.8 秒生长；标签 chip 弹簧缓动弹出；年份大字左上角斜体",
+     "raw_key": "chart_grow"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      387.5,
+      388
+     ],
+     "name": "波形图叠加实拍",
+     "trigger": "讲太阳「会响」/日震",
+     "what": "红色日面实拍上叠 3–4 条堆叠的绿色声波波形条与一个小图标",
+     "rebuild": "SVG 竖线簇波形条逐条淡入，压在实拍上方三分之一处",
+     "raw_key": "waveform_overlay"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      380.6,
+      409.1
+     ],
+     "name": "黑底双强调色数据图表",
+     "trigger": "跑分与散热数据（6:15–7:00 段 15 秒窗口 0 刀，靠画面内动画代替剪辑）",
+     "what": "6:21「GEEKBENCH 7」黑底横向柱状图，红色两根（34,823 / 34,324）对灰色两根（28,842 / 14,845），数值标条末；6:40 风扇折线图，黄色「PROLED 6700 RPM」对红色「MiniLED 5700 RPM」，轴标 Fan Speed / Time，右下「10 min」chip；两图之间的衔接过程为推断",
+     "rebuild": "SVG 柱宽 0→目标值约 0.8 秒 cubic-bezier 出场、数值跟随增长；折线用 stroke-dashoffset 描边生长 + 端点脉冲；黑底只留红/黄两个强调色",
+     "raw_key": "chart_grow"
+    }
+   ],
+   "instance_count": 11
+  },
+  {
+   "key": "compare_split",
+   "name": "分屏与并排对比",
+   "category": "B",
+   "definition": "左右分屏或并排卡片对比两个以上对象：新机对旧机、两种编码、三机热成像、显微三联、表格高亮行、竞品比价。",
+   "trigger": "对照实验、前后对比、竞品比价。",
+   "params": {
+    "布局": "2–3 栏等宽，间隙约为画面宽 2–4%（判断）",
+    "标签": "每栏一枚 chip（实测：影视飓风折叠屏片「0次折叠」「500次折叠」荧光绿底卡）",
+    "停留": "不少于 4 s（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "CSS grid；每栏一个媒体位 + 标签 chip；差异处再叠 in_frame_annotation。",
+   "portability": "纯动效片完全可做",
+   "caution": "对比条件要一致并写明。",
+   "id": "MR-019",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      13,
+      14.5
+     ],
+     "name": "双杯并排对比",
+     "trigger": "两轮反转之后",
+     "what": "黑桌同一画面里一红一绿两只烧杯并排，无任何标注，靠字幕「这是什么魔法吗?」点题",
+     "rebuild": "两栏同尺寸对比件并排，底部预留字幕位；入场可同时淡入，不加连线",
+     "raw_key": "before_after_compare"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      303.6,
+      312
+     ],
+     "name": "三光盘容量对比卡",
+     "trigger": "解释蓝光的本义",
+     "what": "深底上 CD、DVD、BD 三张光盘渲染图错位斜列，容量数字（650–700 MB、25–128 GB 等）以青绿描边 chip 标注，讲到的先亮",
+     "rebuild": "三张圆用 radial-gradient 画盘面加内圈深色圆孔，rotate 缓慢自转；容量 chip 绝对定位在盘边、scale 0.8→1 弹入；光盘入场顺序按讲解节奏 stagger",
+     "raw_key": "disc_capacity_compare"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      734.7,
+      738
+     ],
+     "name": "8bit/10bit 同源分屏",
+     "trigger": "对比色深差异",
+     "what": "同一婚礼画面左右分屏，中央青色细分割线，左下角青底圆角标签「8bit」、右下「10bit」，各配「24帧」「1080P」描边小标签；画面底部一行免责小字",
+     "rebuild": "同一图两份并排（grid 两列或 clip-path 半剖），标签 absolute 定位角落；分割线 2px 青色；免责小字 10–12px、opacity 0.6 置底居中——对比素材不一致时必须带此类标注",
+     "raw_key": "split_screen"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      416.9,
+      425
+     ],
+     "name": "三卡并排比价",
+     "trigger": "给出单价对比结论",
+     "what": "三张蓝紫渐变竖卡并排：「141.67 每元处理性能」「61.46 每元处理性能」与一张云服务器插画卡，各配芯片小图与底部小字条",
+     "rebuild": "flex 三栏卡，超大数字，逐张 stagger 弹入（间隔 0.2 秒）；弱势项做降饱和灰化（未见原片如此处理，过程为推断）",
+     "raw_key": "card_row_compare"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      498.6,
+      503.2
+     ],
+     "name": "规格表高亮对比",
+     "trigger": "解释 Zen4c 芯片面积缩减",
+     "what": "「“Zen 4” to “Zen 4C”」双列表格截图，其中一行被青色圆角框高亮，字幕同步说明整体面积缩减约 35%",
+     "rebuild": "HTML table + 关键行加高亮框，用 translateY+opacity 动画自上而下扫到目标行",
+     "raw_key": "table_highlight_compare"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      490.4,
+      496.4
+     ],
+     "name": "IMAX 画幅演示",
+     "trigger": "解释内屏比例优势",
+     "what": "折叠机立在桌上播放宽画幅影片，画面上下几乎无黑边",
+     "rebuild": "实拍演示；纯动效片可用两个不同长宽比的图框并排 + 黑边面积标红对比",
+     "raw_key": "aspect_ratio_demo"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      900.6,
+      911.2
+     ],
+     "name": "双机数据并排 + 芯片角标",
+     "trigger": "对比高通与 C2 网络表现",
+     "what": "两台手机 iPerf3 测速界面并排同框，左上角分别挂「高通」「C2」色块角标，读数跳动",
+     "rebuild": "左右分栏各嵌手机框，数字滚动动画（requestAnimationFrame 计数），角标固定左上角用双色区分",
+     "raw_key": "split_screen"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      32.4,
+      41.4
+     ],
+     "name": "荧光绿底分屏对比卡",
+     "trigger": "给出「新机 vs 折过 500 次」的对照组",
+     "what": "左右两格荧光黄绿背景，手机平铺为深色剪影，每格左上角一枚圆形图标 + 黑字白底标签「0次折叠／500次折叠」",
+     "rebuild": "CSS grid 两等分，背景用 #b8d000 一类荧光黄绿；标签 chip 用 inline-flex 白底黑字 + 图标；两格可做先后 0.3 秒滑入",
+     "raw_key": "split_screen"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      326.3,
+      328
+     ],
+     "name": "热成像三机对比卡",
+     "trigger": "讲发热结论",
+     "what": "深底上三个发光的机身形热区，标 45.5°C／49°C／44.8°C，两侧注设备名，中间为热像仪实拍",
+     "rebuild": "机身形遮罩内放 radial-gradient 橙红热斑，温度数字 count-up；两侧标签淡入",
+     "raw_key": "thermal_compare_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      668.1,
+      670
+     ],
+     "name": "显微纹理三联对比图",
+     "trigger": "证明屏幕表面处理介于两种玻璃之间",
+     "what": "深底三格橙棕色显微纹理，各带标签「粗磨砂玻璃／iPhone Duo／iPad 纳米玻璃」；同段接绿色折线图与「iPhone Duo」图例",
+     "rebuild": "三列 grid 放素材图 + 顶部标签 chip；折线用 SVG path 描边生长，图例 chip 与线同色",
+     "raw_key": "micro_texture_triptych"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      219.8,
+      239.8
+     ],
+     "name": "成分与价格对比表插屏",
+     "trigger": "横向对比竞品参数",
+     "what": "深色成分对比表与价格表截图连续出现（480p 下具体数值无法逐项核对），字幕「几乎所有高品质产品」「它一个月只卖 69 块钱」",
+     "rebuild": "表格截图统一加白色细边框居中；逐项高亮可用黄色半透明色块叠加（高亮过程为推断，采样帧未见动画）",
+     "raw_key": "evidence_table_insert"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      259.7,
+      264.8
+     ],
+     "name": "双产品页并排",
+     "trigger": "同时给两个品类的低价证据",
+     "what": "深海鱼油与 NMN 两张产品页卡左右并排，各带红色价签框；7:24.6 再次出现同构布局（鱼油与奶蓟草）",
+     "rebuild": "flex 两栏布局，每栏一张产品卡，价签框样式统一",
+     "raw_key": "split_screen"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      601.7,
+      609.5
+     ],
+     "name": "左圆右框缩放对比版式",
+     "trigger": "从全日面放大到局部特写",
+     "what": "左栏全日面圆图，右栏描边方框特写面板（顶部一行小字标签），两根细线连接表示缩放；后续框内追加地球图标与白色括号标尺",
+     "rebuild": "HTML 双栏 + SVG 连接线；方框用描边容器，标尺用括号线 + 居中大数字（连线生长过程为推断）",
+     "raw_key": "zoom_panel_compare"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      114.2,
+      123.7
+     ],
+     "name": "双机并排 + 白色标签 chip",
+     "trigger": "任何两机对比时刻（1:54、2:32、3:58、11:34 反复出现，仅换文字）",
+     "what": "两台笔记本并排，各浮一枚白色圆角黑字标签：PROLED / MiniLED，后同款用于 GLOSSY / NANOTEXTURE、TOUCH INPUT / MOUSE INPUT",
+     "rebuild": "对比双栏布局，栏顶白色圆角 chip（黑字、内边距 4–8px），入场上浮淡入约 200ms；chip 文案随对比维度更换，全站统一组件",
+     "raw_key": "labeled_compare_chips"
+    }
+   ],
+   "instance_count": 14
+  },
+  {
+   "key": "schematic_diagram",
+   "name": "示意图与结构图",
+   "category": "B",
+   "definition": "把看不见的原理画出来：剖面、分层、光路、能级、架构积木、流程框，可叠在实拍上。",
+   "trigger": "解释原理、结构、流程，回答「它是怎么工作的」。",
+   "params": {
+    "元素入场": "每个 200–400 ms，间隔 200–400 ms（判断）",
+    "线条": "圆角、2–3 px",
+    "配色": "深底加 1–2 个强调色（实测：老石谈芯深底图解、柴知道青紫线条）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 为主，每个零件一个分组，用透明度与位移过渡；文字走 HTML 层；做参数化以便换数值重绘。",
+   "portability": "纯动效片完全可做，是纯动效科普的主体",
+   "caution": "示意图要标「示意」，比例失真要说明。",
+   "id": "MR-020",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      284.9,
+      286.2
+     ],
+     "name": "深底扁平图解",
+     "trigger": "解释散射假说",
+     "what": "深蓝底上坛子剖面插画：白色入射箭头、内部散点、分层填色",
+     "rebuild": "扁平 SVG 插画 + 箭头 path 描边生长（stroke-dashoffset），散点小圆随机淡入",
+     "raw_key": "flat_concept_diagram"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      443.9,
+      447.9
+     ],
+     "name": "分子能级动画",
+     "trigger": "讲荧光机理",
+     "what": "白底分子球棍图 + 右侧能级图：紫波浪「高能光子」入、竖直「吸收」箭头上跳至激发态、蓝波浪「发射」线下落",
+     "rebuild": "SVG 两栏布局：左分子点阵图、右横线能级；箭头依次出现并用平移缓动",
+     "raw_key": "energy_level_diagram"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      514.5,
+      515.5
+     ],
+     "name": "白底等距示意图",
+     "trigger": "讲 LED 原理",
+     "what": "白底等距 LED 芯片剖面图 + 蓝色锥形出射光",
+     "rebuild": "SVG 等距几何 + 光锥渐变填充，锥形用 clip-path 生长入场",
+     "raw_key": "whiteboard_icons"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      79,
+      86
+     ],
+     "name": "四步充电流程图",
+     "trigger": "讲「交流电变成直流电」",
+     "what": "斜向排布四节点「1 交流电 / 2 整流 / 3 滤波 / 4 稳压」，下方波形随步骤由正弦变为直线，节点逐个点亮",
+     "rebuild": "flex 横排四个标签卡（编号上标 + 竖排箭头），每步 translateY(12px)+opacity 入场、间隔 0.6s；正弦→直线用两层 SVG path 叠化过渡",
+     "raw_key": "step_flow_diagram"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      92,
+      106
+     ],
+     "name": "暗底手机透视绿节点",
+     "trigger": "讲「手机内部时刻被监测」",
+     "what": "黑底手机内部透视渲染，绿色发光方框节点分布于机身，0:32.5 帧还露出合成软件选择框手柄（后期工程痕迹）",
+     "rebuild": "深底 + 手机轮廓 SVG，内部放 6–8 个绿描边小方块（box-shadow 发光），opacity 0.6↔1 脉冲动画 1s 循环、delay 依次递增",
+     "raw_key": "dark_xray_green_nodes"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      106,
+      112
+     ],
+     "name": "电源管理芯片连线图",
+     "trigger": "讲「电流先过电源管理芯片」",
+     "what": "绿色连线连接「电源管理芯片」与「电池状态 / 电流 / 电压 / 温度 / 安全电路」标签，左端为透视手机",
+     "rebuild": "SVG 折线连接节点，stroke-dashoffset 逐段生长（主干先画、分支依次）；标签深底绿字圆角框，随连线完成逐个淡入",
+     "raw_key": "chip_flow_diagram"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      104.4,
+      123.4
+     ],
+     "name": "全屏像素网格 + 光标点击",
+     "trigger": "讲未压缩的数据量",
+     "what": "橙色像素网格铺满全屏，白色光标移动到一个像素上点击，该像素高亮放大，随后切到深底单块橙像素",
+     "rebuild": "CSS grid 铺色块（间距 2px）；目标块 outline 加 scale 1.3；光标用 SVG 指针沿两段直线 keyframes 平移，落点时目标块闪烁一次（移动路径为推断）",
+     "raw_key": "pixel_grid_click"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      22.8,
+      23.5
+     ],
+     "name": "白板手绘图标 + ✗/✓",
+     "trigger": "列举方案对错",
+     "what": "白板墙上的手绘垃圾袋、杯子、纸团图标，后接红色 ✗ 绿色 ✓",
+     "rebuild": "SVG 描边动画（stroke-dashoffset）逐个画出，再弹出 ✗/✓",
+     "raw_key": "whiteboard_icons"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      140,
+      143.4
+     ],
+     "name": "三维剖切与并排对比",
+     "trigger": "解释原理差异",
+     "what": "半透明外壳露出内部结构的电机剖视图，左右并排两版",
+     "rebuild": "两张分层 SVG 叠放，外层半透明；左右分栏布局",
+     "raw_key": "cutaway_3d_compare"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      146.9,
+      150.1
+     ],
+     "name": "工程标注图",
+     "trigger": "介绍部件分工",
+     "what": "线稿主体 + 四个带底色的标注框，虚线引出",
+     "rebuild": "SVG 主体 + dashed 连线 + 圆角标签框，逐个淡入",
+     "raw_key": "schematic_callouts"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      539.5,
+      580.3
+     ],
+     "name": "芯片架构积木图",
+     "trigger": "拆解多 die 组成",
+     "what": "深蓝底上中间一块紫色裸片 + 周围 8 个绿色方块（8×CCD），逐级加注「16×CCX」「128×Zen 4c内核」「共享128MB三级缓存」；555.8–580.3 秒出镜缩为右上画中画小窗继续讲",
+     "rebuild": "CSS grid 摆 8+1 个方块，色块用描边生长（stroke-dashoffset）；参数列表逐行出现；出镜小窗固定右上圆角容器",
+     "raw_key": "block_diagram_build"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      241.3,
+      248.3
+     ],
+     "name": "山体表皮掀开",
+     "trigger": "解释挖运河的土方从哪来",
+     "what": "山体地表像布料一样被整片掀起，露出底下连续土方体量（CG，掀开过程为推断）",
+     "rebuild": "两层 SVG 地形剪影，上层 rotateX 翻折 + 阴影加深，露出下层土黄剖面，3–4 秒慢速完成",
+     "raw_key": "terrain_peel_reveal"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      427.6,
+      447
+     ],
+     "name": "船闸楼梯三维示意",
+     "trigger": "解释 65 米落差怎么过",
+     "what": "蓝色水面一级级下降的三维阶梯，比喻船闸让船『上下楼梯』，叠大数字『65米』",
+     "rebuild": "CSS 3D 或等距 SVG 阶梯 + 半透明蓝色水面块逐级下移循环，旁挂大数字标注，约 20 秒长镜头",
+     "raw_key": "lock_staircase_3d"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      536.1,
+      545
+     ],
+     "name": "闸室蓄水池三维剖切",
+     "trigger": "讲解节水蓄水池布局",
+     "what": "俯视三维剖切图，『闸室』『蓄水池1』『蓄水池2』彩色标签依次出现，区分不同高程",
+     "rebuild": "等距 SVG 线框 + 半透明面色块，标签逐个淡入（间隔约 1 秒），颜色编码水位高程",
+     "raw_key": "chamber_section_3d"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      80.4,
+      88.4
+     ],
+     "name": "凹坑示意纹理",
+     "trigger": "解释光盘读取原理",
+     "what": "满屏紫色噪点纹理示意盘面凹坑，字幕「默认以为的凹坑和平滑」（后半句〔?〕）；动画过程为推断",
+     "rebuild": "Canvas/CSS 噪点纹理 + 左右对比标签（「以为的」vs「实际的」），纹理可用 SVG turbulence 滤镜生成",
+     "raw_key": "pit_texture_diagram"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      208.9,
+      216.9
+     ],
+     "name": "网格纸线稿结构图",
+     "trigger": "讲光盘夹层结构",
+     "what": "浅灰网格底上同形椭圆自上而下堆叠成剖面线稿，字幕「后期出现的一些光盘已经做到了夹层结构」",
+     "rebuild": "SVG 椭圆重复排列 + 描边生长（stroke-dashoffset）自上而下依次画出，网格用 CSS background-image 直线渐变",
+     "raw_key": "layered_disc_lineart"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      18.5,
+      22
+     ],
+     "name": "光子随机游走折线",
+     "trigger": "解释光子要走 17 万年才出太阳",
+     "what": "剖面内部多条白色细折线做随机拐点游走，拱形立体大字「170,000 YEARS」压顶，左下角脚注「*ARTISTIC REPRESENTATION」",
+     "rebuild": "SVG path 每条 6–10 段随机拐点，stroke-dashoffset 逐段生长；大字用 SVG textPath 沿圆弧排布；左下角固定一行小字脚注，星号用品牌色（生长过程为推断）",
+     "raw_key": "random_walk_polyline"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      114,
+      114.7
+     ],
+     "name": "虚线气泡示意图（HELIOSPHERE）",
+     "trigger": "解释日球层边界",
+     "what": "黄色虚线椭圆围出气泡，中心发光球体，黄色双向箭头贯直径，标签沿气泡外弧排列",
+     "rebuild": "SVG dashed 椭圆 + 双向箭头 line + textPath 弧形标签；入场用虚线描边生长（过程为推断）",
+     "raw_key": "dashed_bubble_diagram"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      882.2,
+      898.3
+     ],
+     "name": "聚变粒子链动画",
+     "trigger": "讲核聚变把质量变能量",
+     "what": "深红渐变底上蓝绿双色粒子球，白字标签依次 HYDROGEN NUCLEUS → DEUTERIUM → TRITIUM → HELIUM，碰撞时白色径向闪光，最后虚线连出「0.7% CONVERTED TO ENERGY」",
+     "rebuild": "DOM 绝对定位粒子 + keyframes 位移；碰撞帧用亮度脉冲（filter: brightness 快速过冲）；虚线 SVG 连数字，数字逐字替换；全程约 16 秒、节奏放慢配合口播",
+     "raw_key": "particle_fusion_chain"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      58.3,
+      61.5
+     ],
+     "name": "白底圆形示意图卡",
+     "trigger": "把『不成对的原子团』画出来",
+     "what": "白底圆形卡片叠在胸前，卡内是手绘原子：中心笑脸原子核 + 两圈轨道 + 轨道电子点",
+     "rebuild": "白色圆卡（border-radius 50%）内嵌 SVG 原子图：两个椭圆轨道（stroke 黑 2px）+ 中心圆 + 若干电子点；可给电子点做 CSS 沿轨道旋转动画",
+     "raw_key": "white_diagram_card_sticker"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      130.3,
+      138.5
+     ],
+     "name": "全屏白底手绘涂鸦卡",
+     "trigger": "列举五种作死行为",
+     "what": "每张卡一个黑色线条场景（举杠铃出汗/墨镜太阳/烟酒/熬夜看屏/乌云雨滴蹲坐），底部标签字（运动过量等五项），画面顶部另有灰色小字注明排名参考来源",
+     "rebuild": "白底（略带纸纹）+ 黑色 3px 手绘风 SVG 线稿 + 四周放射状速度线 + 底部加粗标签；顶部加一行 opacity 0.6 的免责小字；五张卡同模板只换场景",
+     "raw_key": "whiteboard_doodle_card"
+    }
+   ],
+   "instance_count": 21
+  },
+  {
+   "key": "process_list_card",
+   "name": "清单与步骤卡",
+   "category": "B",
+   "definition": "把并列要点或步骤做成编号列表卡（01/02/03、对勾叉号清单、关键词标签卡、图标清单）。",
+   "trigger": "口播在列举：「三个原因」「四步流程」「两个指标」。",
+   "params": {
+    "逐行入场": "150–250 ms 一行（判断）",
+    "编号": "等宽数字 + 强调色",
+    "对错": "对勾绿、叉号红（实测：小Lin说 10:54 量化分析三连）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "列表组件，数据驱动：标题 + 可选图标 + 可选对错标记。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "variants": [
+    "格子空位逐个填充：先摆出一排虚线空格，再随讲解一个个填上（混知「西周历任CEO榜」12 格）",
+    "要点逐条砸下：每条一句，带轻量冲击（混知 穆王两大特点）"
+   ],
+   "id": "MR-021",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      313.1,
+      322.6
+     ],
+     "name": "参数列表展示卡",
+     "trigger": "介绍实体蓝光碟",
+     "what": "左侧《教父》蓝光盒立体渲染，右侧逐行列出编码、码率 27.01 Mbps、分辨率等参数，讲到的行亮起",
+     "rebuild": "左图右表 flex 卡；参数行初始 opacity 0.4，讲到时整行变白加左侧青色小三角标记；封面图加轻微 3D 倾斜与阴影",
+     "raw_key": "spec_list_reveal"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      40.9,
+      49
+     ],
+     "name": "两侧关键词标签卡",
+     "trigger": "口播列举行业特征",
+     "what": "出镜画面左右两侧各叠黑底白字圆角标签「高营收」「高技术含量」「高利润」，随后切「市值」配迷你走势线卡；4:11–4:16 同款「成本」「技术」标签在两侧交替出现",
+     "rebuild": "出镜层上方 absolute 定位标签卡，逐个淡入并上移 8px；左右交替用 opacity 关键帧切换",
+     "raw_key": "keyword_tag_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      335.1,
+      343.3
+     ],
+     "name": "成本图标清单卡",
+     "trigger": "解释云厂商隐性开支",
+     "what": "左侧蓝紫渐变插画卡（数据中心+云），右侧三行钞票图标+「采购 场地 管理」，随后换成「运营成本 TCO」卡并配钞票堆",
+     "rebuild": "左右分栏浮层：渐变卡（linear-gradient 蓝紫）+ SVG 钞票图标行逐行弹入；TCO 卡同构替换",
+     "raw_key": "icon_list_overlay"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      684,
+      690
+     ],
+     "name": "大数字 + 要素清单卡",
+     "trigger": "总结爆款三要素",
+     "what": "资料特写上压大数字「113,081,834」，左侧竖排绿✓标签「快节奏剪辑」「鲜艳的画面」「紧凑的音效」",
+     "rebuild": "等宽数字大字居中 + 右侧清单逐条打勾滑入（每条 300ms）；数字与清单字号约 3:1",
+     "raw_key": "feature_checklist_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      19.1,
+      27
+     ],
+     "name": "九宫格空位逐个上岗",
+     "trigger": "讲西周共 12 王",
+     "what": "标题「西周历任CEO榜」，4×3 共 12 个虚线框各盖一个「空」印；王头像带橙色气泡逐个替换空格（20.5 全空、约 21 秒首个、25 秒三个），背景是上一场景的模糊像",
+     "rebuild": "CSS grid 4 行 3 列，格子 border:2px dashed，空位内 SVG 圆圈「空」字；头像以 scale(.6→1)+rotate(-6°) 弹入并同帧冒出圆角橙气泡（::after）；背景用 backdrop-filter:blur(6px) 的前一场景定格（背景来源为推断）",
+     "raw_key": "ceo_grid_seat_fill"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      49.6,
+      56
+     ],
+     "name": "人设要点逐条砸下",
+     "trigger": "列穆王人设",
+     "what": "人卡标题「周穆王」下逐条打出要点（两大特点：一、好游! 二、勇武!），每条落下时人物换一个小动作",
+     "rebuild": "ul li 逐个入场：translateY(-8px) scale(1.15)→1 加 opacity，单条 0.3 秒，animation-delay 逐条 1.5 秒；字体用本地圆润黑体替代手写体",
+     "raw_key": "bullet_list_pop_in"
+    }
+   ],
+   "instance_count": 6
+  },
+  {
+   "key": "timeline_animation",
+   "name": "时间轴与年表动画",
+   "category": "B",
+   "definition": "沿时间轴逐代推进的字卡序列（2017→2022），每代一张年份大字 + 名称 + 参数。",
+   "trigger": "讲发展史、产品迭代、历史事件。",
+   "params": {
+    "每代": "1500–2500 ms（实测：老石谈芯 2:10–3:24 四代共约 74 秒，含讲解）",
+    "年份": "大字约占屏 1/3",
+    "轴线": "全程可见，当前节点放大、过去节点变暗"
+   },
+   "cost": "纯动效可复刻",
+   "build": "横向时间轴 SVG + 当前节点卡片；节点数据表驱动。",
+   "portability": "纯动效片完全可做",
+   "caution": "年份与事实要核对。",
+   "id": "MR-022",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      130.8,
+      204.3
+     ],
+     "name": "世代年表黑底字卡",
+     "trigger": "回顾 EPYC 四代发展史",
+     "what": "黑底大字年份 2017/2019/2021/2022 带彩色描边，每代配芯片示意、左侧序号圆标（02 罗马、03 米兰、03 米兰-X、04 热那亚、04 热那亚-X）与参数竖排；3D V-Cache 段用青色发光薄层叠在裸片上；7:54.1 同模板延伸到「贝加莫」",
+     "rebuild": "深色底 + 大号年份数字 + SVG 芯片俯视图；序号圆标与参数列表逐行淡入；发光层用青色 box-shadow 描边",
+     "raw_key": "timeline_generation_cards"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "spec_badge_overlay",
+   "name": "规格贴片卡",
+   "category": "B",
+   "definition": "在产品或实拍画面旁贴出规格小卡（型号、参数、价格标签），随讲解切换。",
+   "trigger": "讲到具体型号参数，需要补充画面之外的信息。",
+   "params": {
+    "位置": "画面左缘或人物身侧（实测：老石谈芯左缘贴片、影视飓风折叠屏片 10:37 价格标签）",
+    "入场": "滑入约 200 ms（判断）",
+    "版式": "小标签 + 大数值"
+   },
+   "cost": "纯动效可复刻",
+   "build": "与 chip 共用组件；参数表驱动。",
+   "portability": "纯动效片完全可做",
+   "caution": "参数与价格有时效，要标日期。",
+   "id": "MR-023",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      621.2,
+      637.6
+     ],
+     "name": "左缘规格贴片卡",
+     "trigger": "补充具体型号参数",
+     "what": "画面左缘贴黑底橙框竖卡「4.4GHz 最高工作主频」配芯片小图，讲到价格时卡下方追加一行「3850 元」（币种小字未能读清）；10:53.9 的「EPYC 9651」卡为同构复用",
+     "rebuild": "fixed 定位左缘卡片先出主参数，子行按口播进度用 max-height 过渡展开；组件可换型号复用",
+     "raw_key": "spec_badge_overlay"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      352,
+      361.5
+     ],
+     "name": "重量规格数字卡",
+     "trigger": "对比两代机型重量",
+     "what": "两台合盖笔记本侧面并排，各配白色卡片列数字：「PROLED 16\" 4.1 LBS / 14\" 3.0 LBS」「MiniLED 16\" 4.7 LBS / 14\" 3.5 LBS」；单帧可见，持续时长未确认",
+     "rebuild": "双栏产品图 + 栏底白色规格卡（两行、等宽数字），数字做逐字上滑入场；6:11 同款大卡写「MINILED 16\" M5 MAX 128GB RAM」",
+     "raw_key": "spec_chip_card"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "quantity_visualization",
+   "name": "数量具象化",
+   "category": "B",
+   "definition": "把抽象数量变成看得见的画面：3800 吨海藻变成从楼里涌出的球体洪流，玻璃盒复制成阵列。",
+   "trigger": "数字太大或太抽象、观众没概念的时候。",
+   "params": {
+    "过程": "2–6 s 的三维动画（实测：星球研究所 0:01–0:04.5）",
+    "落点": "切回全景给尺度，叠大数字（实测：星球研究所航拍 + 双语字幕）"
+   },
+   "cost": "需实拍素材或三维合成",
+   "build": "需要三维渲染或实拍合成；纯 HTML 只能用粒子数量加文字对照做示意版。",
+   "portability": "纯动效片只能做示意版",
+   "caution": "具象化要标「示意」，换算口径要给出来。",
+   "id": "MR-024",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      0,
+      4.5
+     ],
+     "name": "主持人出镜被 CG 打断",
+     "trigger": "开场第一句话说到一半",
+     "what": "主持人楼前说『这里是』，同机位大楼立面破口，CG 榴莲倾泻而下堆满街道，人转身跑开（跑动过程为推断）",
+     "rebuild": "实拍素材才有；纯动效片可用真人半身帧 + 大量球体粒子从画外涌入（CSS transform 加随机延迟）+ 烟尘贴图遮挡衔接破口",
+     "raw_key": "host_to_cg_handoff"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      259.3,
+      271.3
+     ],
+     "name": "同标签跨画面对比",
+     "trigger": "把土方量换算成金字塔",
+     "what": "红底标签『土石方总量 3.15亿立方米』先贴 CG 土山，跳切金字塔实拍后同位置再贴一次，数字跨画面延续",
+     "rebuild": "固定屏幕坐标的标签层跨镜头复用；两段素材用相同构图（主体占画面右 2/3）强化延续感",
+     "raw_key": "label_transfer_compare"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      11.5,
+      13.5
+     ],
+     "name": "尺寸比喻标注（FRANCE）",
+     "trigger": "把米粒组织大小说成可感尺度",
+     "what": "特写底图上高亮一格并描出法国轮廓，黑底白字标签「FRANCE」，白色双向箭头标宽度",
+     "rebuild": "SVG polygon 高亮描边 + 半透明填充，叠地标轮廓线与标签，箭头用两端 marker 的 line；标签黑底白字加细描边",
+     "raw_key": "size_compare_label"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      79.8,
+      80.6
+     ],
+     "name": "「WE ARE HERE」定位图",
+     "trigger": "把观众放进太阳系尺度",
+     "what": "黑底地球小图 + 青色放射磁力线，白色小字「WE ARE HERE」（我们在这里）加白箭头指向地球",
+     "rebuild": "SVG 弧线组做磁力线，绝对定位标签与箭头；黑底白字保持极简",
+     "raw_key": "you_are_here_label"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      56.9,
+      60
+     ],
+     "name": "八骏马群奔入",
+     "trigger": "讲穆王驾八骏西游",
+     "what": "八匹马从画面左侧鱼贯奔入并扬起烟尘，随后一团爆炸云把人马吞没再散开（转场兼笑点）",
+     "rebuild": "8 个 SVG 马剪影依次 translateX(-120%)→0，相邻 delay 0.12 秒 ease-out；烟尘用白色圆叠加的 SVG 云团做缩放淡入",
+     "raw_key": "herd_rush_in"
+    }
+   ],
+   "instance_count": 5
+  },
+  {
+   "key": "evidence_document_insert",
+   "name": "证据文件插屏",
+   "category": "B",
+   "definition": "把截图、证书、报告、聊天记录、购买页等证据满屏或大面积展示，配圈注。",
+   "trigger": "证明一个说法：价格、销量、认证、官方政策。",
+   "params": {
+    "停留": "3–8 s（实测：半佛 3:04–4:38 证据链）",
+    "入场": "推近到 1.05 倍（判断）",
+    "标注": "关键区域用 in_frame_annotation"
+   },
+   "cost": "纯动效可复刻",
+   "build": "图片层 + 标注层；第三方页面要打码（头像、昵称、商标）。",
+   "portability": "纯动效片完全可做",
+   "caution": "第三方截图的版权与隐私；聊天记录要当事人同意。",
+   "variants": [
+    "表格红笔划改：在仿真表格上划掉一行、旁边补写新值（混知「周幽王户口本」）"
+   ],
+   "id": "MR-025",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      205,
+      218
+     ],
+     "name": "论文扫描件荧光高亮",
+     "trigger": "论证高铁供电系统的复杂性",
+     "what": "论文《…辅助供电系统的比较与分析》多页扫描件扇形铺满画面，绿色荧光条逐段出现在关键句上，页面缓慢推移",
+     "rebuild": "白底纸张 div 堆叠（rotate 微角度错开），荧光用 mark 元素 background: rgba(0,200,83,.45)，宽度 0→100% 逐个动画；整叠纸缓慢 translateX 模拟推拉",
+     "raw_key": "paper_scan_highlight"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      231,
+      232
+     ],
+     "name": "车壁警示标签特写",
+     "trigger": "论证车厢插座本就带防护",
+     "what": "手指指向车壁白底标签「热断路器处于接地接触状态时满足操作限制 防止触电」",
+     "rebuild": "实拍素材才有；纯动效片可用白色标签卡 + 指针光标 SVG 平移到位替代",
+     "raw_key": "warning_label_closeup"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      159.8,
+      161.8
+     ],
+     "name": "聊天截图当证据",
+     "trigger": "给销量数字背书",
+     "what": "微信聊天截图居中，头像与昵称打码，可见「希望你们真的能做成保健品行业的小米」，字幕「卖掉了超过 3970 万粒」",
+     "rebuild": "白底圆角细边框卡片居中展示，敏感字段用同色块覆盖；停留 2–4 秒",
+     "raw_key": "chat_screenshot_evidence"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      184.8,
+      194.8
+     ],
+     "name": "比价截图与价格卡",
+     "trigger": "从行业暴利切到自家低价",
+     "what": "先放电商搜索结果截图（商品与价格打码），再切品牌产品页卡：NMN 60000 大桶装，红色价签框「¥2.49/粒 ¥74.8/瓶」",
+     "rebuild": "两张证据卡先后硬切；价格用红色描边框 + 白底黑字，角标同时给单价与瓶价",
+     "raw_key": "price_compare_screenshot"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      224.8,
+      229.8
+     ],
+     "name": "证书与质检报告插屏",
+     "trigger": "回应可信度质疑",
+     "what": "IFOS PRODUCT REPORT 证书页与多页质检报告长图直接插入，字幕「95% 纯度 IFOS 五星认证」",
+     "rebuild": "白底证书截图居中 + 顶部一行小结文字；多页报告可做整页图缓慢平移展示（过程为推断）",
+     "raw_key": "certificate_insert"
+    },
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      147.5,
+      154
+     ],
+     "name": "户口本表格红笔划改",
+     "trigger": "讲幽王废后改储",
+     "what": "「周幽王户口本」表格卡（头像 + 行「王后：申后／太子：宜臼／宠妃：褒姒」），红笔逐行划掉王后与太子、补写新太子并红色高亮，全程约 5 秒",
+     "rebuild": "两列表格卡（纸底黑描边）；划改线用 SVG path 红色粗笔，stroke-dashoffset 0.4 秒拉出；新名字 span 以红色高亮块淡入；逐行 delay 约 1.2 秒",
+     "raw_key": "form_scribble_edit"
+    }
+   ],
+   "instance_count": 6
+  },
+  {
+   "key": "chat_bubble_pop",
+   "name": "聊天气泡",
+   "category": "B",
+   "definition": "用聊天气泡复述对话（买家提问、家庭群里的谣言），气泡逐条弹入堆叠。",
+   "trigger": "复述一段对话，讲「有人问我」。",
+   "params": {
+    "每条入场": "上移淡入 180–250 ms，间隔 300–600 ms（判断）",
+    "同屏上限": "3–5 条，超出后最早的淡出（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "左右对齐的气泡列表；头像可省略或用占位图。",
+   "portability": "纯动效片完全可做",
+   "caution": "聊天记录涉及隐私。",
+   "id": "MR-026",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      79.2,
+      81.1
+     ],
+     "name": "聊天气泡弹入",
+     "trigger": "复述买家提问",
+     "what": "深蓝网格底上弹出白底聊天气泡与头像，整句提问一次性展示",
+     "rebuild": "CSS 圆角气泡 + 头像圆形裁切，缩放 0.8→1 弹入（过程为推断）",
+     "raw_key": "chat_bubble_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      4.6,
+      15
+     ],
+     "name": "家庭群聊气泡堆叠",
+     "trigger": "「这类新闻三天两头就出现在」列举谣言",
+     "what": "白底微信风格界面，群名「相亲相爱一家人（2359）」，「老妈」头像连发谣言视频卡片，配捂脸表情包小贴纸，0:13 右侧绿色气泡「其实不是这样的」反弹",
+     "rebuild": "HTML 列表模拟聊天气泡：左列白卡 + 右列绿色圆角气泡；卡片 opacity+translateY(-8px) 逐条入场，间隔 0.8–1.2s；表情包绝对定位小图，scale 0.6→1 弹入",
+     "raw_key": "chat_bubble_stack"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "mindmap_branch_pop",
+   "name": "思维导图展开",
+   "category": "B",
+   "definition": "中心词向四周逐支长出分支（如「压缩方案」到各编码器），可配字符串雨等装饰。",
+   "trigger": "把一个概念拆成多个子项；展示方案全貌。",
+   "params": {
+    "每支生长": "300–500 ms，间隔 150–300 ms（判断）",
+    "连线": "曲线",
+    "实例": "柴知道「压缩方案」导图"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 贝塞尔曲线加 stroke-dashoffset；节点用 HTML 绝对定位；布局用预设极坐标。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-027",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      161.3,
+      176
+     ],
+     "name": "方案导图逐支点亮 + 格式字符串雨",
+     "trigger": "列举压缩方案、报编码器名字",
+     "what": "青底紫框「压缩方案」标题，下方紫色圆角 chip（帧间预测、帧内预测等）逐个出现，箭头引出右侧白色结果词「视频编码」；随后「H.264」青色 pill 弹出，白色等宽格式串成排飘落",
+     "rebuild": "chip 列表 stagger 淡入（animation-delay 递增 150ms）；标题到结果词用 SVG 折线描边；字符串雨用等宽字体多行 translateY 循环、随机 delay、边缘渐隐 mask",
+     "raw_key": "mindmap_branch_pop"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "concept_metaphor_animation",
+   "name": "概念比喻动画",
+   "category": "B",
+   "definition": "把抽象概念画成一个具体场景：探测器扎进太阳剖面讲温度，码率画成一秒的帧堆，帧率画成三维牌堆。",
+   "trigger": "概念抽象、定义枯燥（码率、帧率、温度、距离）时，先给比喻再给定义。",
+   "params": {
+    "时长": "2–6 s（判断）",
+    "衔接": "比喻画面后紧跟定义卡或大数字（实测：Cleo Abram 0:04–0:07 探针下钻后接 5,500°C）"
+   },
+   "cost": "需三维渲染或精绘素材",
+   "build": "纯 HTML 可做简化版：CSS 3D 层叠矩形模拟牌堆，SVG 剖面加运动路径。",
+   "portability": "纯动效片可做简化版",
+   "caution": "比喻要标「示意」，避免比例误导。",
+   "id": "MR-028",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      56.9,
+      66.4
+     ],
+     "name": "三维帧堆讲帧率",
+     "trigger": "讲“24 帧的电影”",
+     "what": "同一电影帧复制成一叠透视牌堆逐帧生长，随后网格图配青色引线标注位深、色彩采样格式、单像素字节数",
+     "rebuild": "CSS perspective 容器内 N 张同图卡 rotateX/rotateY 定角度、translateZ 递增 8px，入场逐张 opacity 0→1、delay 40ms 递增；标注用 SVG 直线加端点圆与 chip，逐条淡入",
+     "raw_key": "film_stack_3d"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      275.2,
+      284
+     ],
+     "name": "码率一秒帧堆",
+     "trigger": "定义码率",
+     "what": "「码率 BITRATE」中英双行标题下，同一帧复制成透视牌堆，青色「1秒」标尺横跨堆栈两端；随后牌堆变青色调，紫色「视频质量」chip 下落指向堆栈",
+     "rebuild": "CSS perspective + N 张 rotateY 约 60deg、translateZ 递增的图卡；标尺为带端刻度的 SVG 直线加文字；结论 chip translateY 下落弹入；堆栈整体缓慢 rotateY 摆动（过程为推断）",
+     "raw_key": "bitrate_3d_deck"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      33.5,
+      41.9
+     ],
+     "name": "数据体量实体化石碑",
+     "trigger": "呈现全国水运货运量级",
+     "what": "两座纪念碑式石柱 CG，碑身标红色『53km』尺寸标注与红色小标签（其余小字读不清〔?〕）",
+     "rebuild": "SVG 两根带岩石纹理立柱 + 工程图样式红色尺寸标注线，等距视角缓慢推近，字幕补量级说明",
+     "raw_key": "data_monument_metaphor"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      0.5,
+      3.5
+     ],
+     "name": "太阳剖面探针下钻",
+     "trigger": "开场把「太阳有多热」变成可视动作",
+     "what": "红橙同心层剖面为底，蓝色球头探针沿中心垂直线下落，切两帧日珥实拍打断节奏",
+     "rebuild": "SVG 同心圆弧分层（核心亮黄、辐射层橙、表面暗红）做静态底，探针小图标 translateY 下落约 2 秒、ease-in；中间硬切实拍一帧再回来（下落缓动为推断，采样帧只见起止位置）",
+     "raw_key": "sun_cutaway_probe_dive"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      32.6,
+      41
+     ],
+     "name": "黑白线稿贴图比喻链",
+     "trigger": "讲线粒体=细胞发动机",
+     "what": "胸前固定位置依次更换贴图：手绘线粒体 → 发动机线稿 → 氧气箭头标注 → 能量箭头，每次讲解推进换一张",
+     "rebuild": "固定容器（约画宽 45%，位于人物胸前 30–60% 高度）内换 <img>，黑白线稿风格统一（白底黑线粗描边）；入场方式采样帧未捕捉，过程为推断，建议 0.2s scale 0.8→1 弹入",
+     "raw_key": "doodle_sticker_metaphor_chain"
+    }
+   ],
+   "instance_count": 5
+  },
+  {
+   "key": "formula_stepwise",
+   "name": "公式分步生长",
+   "category": "B",
+   "definition": "一条公式或算式逐项出现并代入数字，当前项被框住或高亮，底部常带免责小字。",
+   "trigger": "算一笔账：容量、码率、成本。",
+   "params": {
+    "每步": "400–800 ms（判断）",
+    "高亮": "当前项用强调色",
+    "实例": "柴知道 蓝光容量算账段"
+   },
+   "cost": "纯动效可复刻",
+   "build": "HTML 分段渲染公式，逐项透明度与位移入场；数字用滚动或替换。",
+   "portability": "纯动效片完全可做",
+   "caution": "口径与免责小字要保留。",
+   "id": "MR-029",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      322.6,
+      332.1
+     ],
+     "name": "公式分步生长",
+     "trigger": "算蓝光一部的容量账",
+     "what": "码率÷8×秒数=文件大小的算式逐项出现，中间结果 3.376 MB/s 白色，最终 35853.12 MB 青色大号放大定格",
+     "rebuild": "算式拆成 span 分段，各段 opacity+translateY 依次入场（每段 0.3s、间隔 0.4s）；结果数字最后 scale 1.15、颜色换青色；下方配一行灰字单位说明",
+     "raw_key": "formula_stepwise"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "map_animation",
+   "name": "地图动画",
+   "category": "B",
+   "definition": "深色底图上的航线、河网、路网逐点点亮并延伸，或在夜色地球上画出放射弧线，一次讲清空间关系与尺度。",
+   "trigger": "讲地理、航线、运河、路网；收尾升华到区域意义。",
+   "params": {
+    "点亮顺序": "按叙事顺序逐点逐线，每段 500–1000 ms（判断）",
+    "底图": "深色、低饱和",
+    "实例": "星球研究所的黑底航道网与夜球放射弧线"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 路径加 stroke-dashoffset 画线；节点用脉冲圆点；标签用 HTML 层。",
+   "portability": "纯动效片完全可做",
+   "caution": "涉及中国国界线的地图必须使用自然资源部标准地图或送审底图，适用范围【待确认】。",
+   "id": "MR-030",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      41.9,
+      50.3
+     ],
+     "name": "黑底航道网点亮",
+     "trigger": "从单船放大到全国水运网",
+     "what": "黑底中国地图上橙色发光线逐条点亮内河航道网，东密西疏（点亮过程为推断）",
+     "rebuild": "SVG path 描边生长（stroke-dashoffset）+ drop-shadow 发光，线路按流域分组错峰点亮",
+     "raw_key": "map_animation"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      50.3,
+      67
+     ],
+     "name": "干线横幅与端点数据地图",
+     "trigger": "锁定本片主角运河",
+     "what": "深色地形图上红色横幅『西江干线』+发光线路；随后卫星地貌图上橙色线路标出『平陆运河 全长134.2km』，两端带地名标签（绘制过程为推断）",
+     "rebuild": "深色等高线纹理底图 + SVG 线路描边生长 + 圆角标签框，端点里程用等宽字体",
+     "raw_key": "route_banner_map"
+    },
+    {
+     "card_id": "vt-bilibili-BV1fYes6xEmq",
+     "author": "星球研究所",
+     "title": "大禹看了沉默，愚公看了流泪",
+     "t_sec": [
+      703.7,
+      728.2
+     ],
+     "name": "夜球放射弧线地图",
+     "trigger": "升华到区域路网意义",
+     "what": "夜景地球地图上金色/绿色发光弧线从四川、云南等内陆省份放射连向北部湾港口，配地名标签，最终绿线织成大网",
+     "rebuild": "深色球面底图（城市灯光贴图）+ SVG 贝塞尔弧线描边生长 + 起终点地名标签，弧线按省份错峰出现",
+     "raw_key": "night_globe_arcs"
+    }
+   ],
+   "instance_count": 3
+  },
+  {
+   "key": "rank_countdown",
+   "name": "排行倒计时卡",
+   "category": "B",
+   "definition": "按名次逐张翻出卡片，金色数字卡与条目卡交替，形成排行快剪；可以做两轮。",
+   "trigger": "清单型内容：榜单、原因盘点、Top N。",
+   "params": {
+    "交替节奏": "0.6–0.8 s 一张（实测：NOV姐姐 2:09–2:18、2:45–2:53）",
+    "顺序": "先数字卡后条目卡，名次从 N 倒数到 1"
+   },
+   "cost": "纯动效可复刻",
+   "build": "卡片组件加序号表驱动；数字用强调色与立体阴影。",
+   "portability": "纯动效片完全可做",
+   "caution": "排名要有依据与出处，页首标明参考来源。",
+   "id": "MR-031",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      129,
+      138.5
+     ],
+     "name": "金色数字倒数卡与条目卡交替",
+     "trigger": "进入作死行为 Top Five 与蔬果抗氧化榜两轮排行",
+     "what": "黑底金色立体大数字（5→4→3→2→1，底部小字 NO.x）与条目卡交替：第一轮条目卡为白底手绘涂鸦（每张一个场景小人 + 底部标签字），第二轮为黑底放射白线 + 顶部白字品名 + 居中实拍抠图（桑葚/蓝莓/黑莓），每张约 0.6–0.8 秒",
+     "rebuild": "两套模板组件轮播：数字卡用金渐变 text（background-clip: text）+ 黑底；手绘条目卡白底 + 黑线 SVG 小人 + 四周放射线；蔬果卡黑底 + 白色放射线（conic 或 SVG line）+ 顶部标签 + 居中 <img>；JS 定时轮换 600–800ms，硬切",
+     "raw_key": "rank_countdown_cards"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "wide_pan_infographic",
+   "name": "宽幅信息图横移",
+   "category": "B",
+   "definition": "一张远宽于画幅的信息图（时间轴、榜单、长图），镜头沿一个方向匀速横移，画内元素（人物举牌、标签）依次入画，横移本身就是讲解；移到终点用一个冲击强调把关键数字钉住。",
+   "trigger": "开头要一次交代大量同构信息（历朝年数、品类全貌、榜单），又不想逐条念。",
+   "params": {
+    "横移时长": "约 9 s 覆盖 7–8 个条目（实测：混知 0:03.5–0:12）",
+    "方向": "可以倒序（由近及远），制造倒带感",
+    "收尾": "放射线爆闪后定格到关键数字"
+   },
+   "cost": "纯动效可复刻",
+   "build": "宽画布容器加 translateX 关键帧；元素按入画时间错峰入场；终点接冲击缩放。",
+   "portability": "纯动效片完全可做；竖屏横屏都适用",
+   "caution": "图里的每个数字都要有出处，画面角落常驻来源小字。",
+   "id": "MR-032",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      3.5,
+      12.5
+     ],
+     "name": "国祚对比图横移",
+     "trigger": "片头卡结束后交代「周朝最长」",
+     "what": "黄→红渐变底，顶部标题「中国古代国祚对比图」，一排 Q 版帝王举年数木牌（289/319/276…），底部朝代轴从「元明清」向左滚出「晋隋唐宋元明…夏商周」，数字牌越走越大，底部固定一行来源小字；人物入场过程为推断",
+     "rebuild": "竖屏 overflow:hidden 容器内放一条横向 flex 轨道（每位帝王一个 figure+木牌），9 秒内 transform:translateX 由右向左 linear 平移；朝代轴用同速反向的白字行贴底；背景 linear-gradient(#F7E86B,#D9534F)；木牌为 SVG 圆角矩形加两枚钉点",
+     "raw_key": "chart_pan_timeline"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "pip_insert",
+   "name": "画中画",
+   "category": "C",
+   "definition": "主画面之外再开一个小窗：圆形头像解说位、出镜小窗、采访小窗。",
+   "trigger": "纯资料段落保持人的存在感；需要反应镜头。",
+   "params": {
+    "位置": "左下或右下，直径约为画面宽 10–15%（实测：小Lin说圆形头像解说位）",
+    "入场": "缩放 0.6→1 约 200 ms 弹入（判断）",
+    "边框": "2–3 px 强调色"
+   },
+   "cost": "纯动效可复刻",
+   "build": "圆形裁切容器（border-radius 50% + overflow hidden）内嵌视频或头像；或圆角矩形小窗。",
+   "portability": "纯动效片完全可做（放头像或动画小窗）",
+   "caution": "竖屏小窗不要压到平台按钮区。",
+   "id": "MR-033",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      15.8,
+      23.7
+     ],
+     "name": "竖屏素材插框",
+     "trigger": "讲「我刷到了这条视频」",
+     "what": "深蓝底居中放 9:16 竖屏画面，框内有「青红」标签与红圈「红」标注，外层保留横屏字幕",
+     "rebuild": "圆角容器装竖屏视频 + 绝对定位红圈标注，外层深色渐变背景",
+     "raw_key": "pip_insert"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      251.9,
+      253.9
+     ],
+     "name": "圆形头像弹窗",
+     "trigger": "口播自嘲时",
+     "what": "两烧杯画面中央弹出圆形头像小窗（蓝底出镜者），配字幕「BGM停掉」「不能再烧下去了」",
+     "rebuild": "圆形裁切视频小窗 absolute 定位缩放弹入；梗字幕用白字即可",
+     "raw_key": "avatar_reaction_pop"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      345.6,
+      356.6
+     ],
+     "name": "圆形主持人头像解说位",
+     "trigger": "纯资料段落（5:45 起，9:36、12:48 亦出现）",
+     "what": "资料画面左下角挂一个带描边的圆形主持人头像小窗，人不入境也在解说",
+     "rebuild": "圆形裁剪头像 + 2px 白描边 + 轻阴影，固定左下角；纯口播段隐藏",
+     "raw_key": "pip_insert"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      273.5,
+      285.5
+     ],
+     "name": "专家连线画中画",
+     "trigger": "专家背书段",
+     "what": "专家画面全幅，左下角叠主持人视频通话小窗，贴左下两行白色小字人名条（*名字 / 头衔）",
+     "rebuild": "HTML 绝对定位小窗（圆角、细描边）+ 两行人名条；复刻需取得受访者授权，人名条前加品牌色星号",
+     "raw_key": "expert_interview_pip"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "device_mockup_screen",
+   "name": "设备样机套屏",
+   "category": "C",
+   "definition": "把视频或画面嵌进手机、平板、笔记本的样机屏幕里；进一步做成屏中屏：出镜者先在屏里，镜头拉开才揭示那是样机。",
+   "trigger": "介绍屏幕或设备；展示 App、网页、相册；做嵌套揭示的开场。",
+   "params": {
+    "透视": "轻微 rotateX 或 rotateY，不超过 10°（判断）",
+    "拉开": "缩放 1.15→1，1500–3000 ms（判断，实测仅见状态帧：影视飓风 iPhone 18 约 0:03、MKBHD 约 0:04）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "CSS perspective + 设备边框 SVG；内部嵌 video 或 iframe；嵌套时框内再放一个圆角小窗。",
+   "portability": "纯动效片完全可做",
+   "caution": "设备外观是厂商工业设计，样机图要自制或用授权素材。",
+   "id": "MR-034",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      0,
+      4.6
+     ],
+     "name": "手机壳里的谣言视频",
+     "trigger": "开场引出「经常有人一本正经地告诉你」",
+     "what": "浅灰带方格纹影棚底上斜放 3D 手机壳，屏内是黄字高亮的竖屏谣言视频，底部白色字幕两句",
+     "rebuild": "外层 div 深灰粗边框 + 大圆角模拟手机壳，内嵌 9:16 截图卡或 video；背景 #ECECEA 加 1px 网格线；整机 transform: rotate(-4deg) scale(0.9)，入场推测为先放大再回弹（过程为推断）",
+     "raw_key": "rumor_clip_in_phone_mockup"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      0,
+      15.5
+     ],
+     "name": "屏中屏嵌套冷开场",
+     "trigger": "冷开场",
+     "what": "白底棚拍，15 秒内不切镜头：出镜者先被嵌在立着的手机屏内，镜头拉开露出桌上的样机与摆件，随后平板特写、手机屏框轮番套住同一张桌面景，最后转到壁炉前的出镜者，只靠提问和产品特写推进（衔接为推断的快速叠化）",
+     "rebuild": "实拍置景才有原样效果；纯动效片用「设备样机 + 屏内视频」组件做嵌套——外层是带透视的设备边框，框内再放一个带圆角的视频小窗，镜头用 scale 从 1.15 缓推到 1 做拉开感",
+     "raw_key": "nested_screen_cold_open"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      3,
+      4.5
+     ],
+     "name": "出镜画面嵌进设备屏幕",
+     "trigger": "开场制造道具与内容互文",
+     "what": "手机立在桌上，其屏幕里正播出镜者讲话画面",
+     "rebuild": "口播小窗抠像后做透视贴图进设备屏；网页用 CSS transform: perspective + rotateX 的屏幕框内嵌 video",
+     "raw_key": "device_screen_pip"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      4.5,
+      7.5
+     ],
+     "name": "口播缩进产品屏幕的揭示转场",
+     "trigger": "口播第一句之后揭示评测对象",
+     "what": "口播画面先缩成画面中央的内嵌窗口（4.5s），再露出笔记本键盘机身（6.0s），7.5s 拉出完整笔记本置于桌面；连续过程为推断，仅采样到三个状态",
+     "rebuild": "双层容器：内层圆角视频窗口，外层 CSS 笔记本框（深色边框 + 键盘网格条），用 transform: scale + translateY 在 1.5–2 秒缓动拉出，配投影增强层级",
+     "raw_key": "screen_in_screen_pullback"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "meme_flash",
+   "name": "梗图快闪",
+   "category": "C",
+   "definition": "表情包、沙雕动物视频、梗图按口播节奏每 1–2 秒换一张；字幕管逻辑，梗图管情绪。",
+   "trigger": "观点片、吐槽段；没有实拍素材时的低成本填充。",
+   "params": {
+    "切换": "每 1–2 句换一张（实测：半佛全片约 84% 的帧是梗图，全片平均镜头 4.2 s）",
+    "顶部大字": "给梗图加一行说明字（实测：半佛「留给我的时间不多了」）"
+   },
+   "cost": "需实拍素材",
+   "build": "素材序列 + 时间码。必须有自有或已授权的梗图素材库，这是要自建的部分。",
+   "portability": "纯动效片可用自绘表情或图标替代",
+   "caution": "网络梗图的版权与肖像权风险高，不能直接搬。",
+   "id": "MR-035",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      638.7,
+      641.7
+     ],
+     "name": "影视梗吐槽插入",
+     "trigger": "口播吐槽后接情绪落点",
+     "what": "黑白电视剧画面（士兵打电话谢旅长）插约 2–3 秒即回口播；同手法还见于 456.6 秒电影举杯镜头与 613.0 秒动画电影片段",
+     "rebuild": "影视素材才有；纯动效片可用黑白滤镜 + 上下黑边的「老画面」卡片插入替代，时长控制在 2 秒内",
+     "raw_key": "archive_footage_gag"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      12.5,
+      14.8
+     ],
+     "name": "梗图顶部大字",
+     "trigger": "自嘲转折",
+     "what": "手掌照片顶部压一行白色描边大字「留给我的时间不多了」，底部另有口播字幕",
+     "rebuild": "图容器顶部绝对定位文字，白色粗体加四向 text-shadow 黑描边；梗图居中占约 70% 画幅",
+     "raw_key": "top_caption_meme"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      19.9,
+      74.9
+     ],
+     "name": "表情包快闪骨架",
+     "trigger": "整片主体：口播每 1–2 句换一张图",
+     "what": "黑底居中表情包或沙雕动物短视频（竖图占画幅约六至七成），底部白色口播字幕逐句推进，0:20–1:15 连续十余张梗图无真人出镜",
+     "rebuild": "数据驱动渲染：subtitles[] 与 media[] 按句对齐，图用 object-fit: contain 居中，每张停留 1–4 秒硬切；视频梗图静音循环",
+     "raw_key": "meme_flash"
+    },
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      44.9,
+      45.4
+     ],
+     "name": "梗图自带描边大字",
+     "trigger": "借梗图本身的字补一刀笑点",
+     "what": "猫脸梗图内部烧录白色描边字「被价格吓晕」，与底部口播字幕形成两层文字",
+     "rebuild": "直接选自带字的梗图；自制时在图容器内叠一层描边大字，信息与底部字幕错开",
+     "raw_key": "meme_burned_in_caption"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      99.5,
+      102.3
+     ],
+     "name": "游戏梗画面整屏插入",
+     "trigger": "讲细胞第一种结局『坦然面对死亡』",
+     "what": "全屏插入游戏对局截图约 2.5 秒，画面自带气泡「我选择死亡！」，与口播语义互文",
+     "rebuild": "全屏 <img> 硬切进出；纯动效片可用自制对话气泡卡（黑描边圆角气泡 + 大字）替代，梗画面版权需自行确认",
+     "raw_key": "meme_screencap_insert"
+    }
+   ],
+   "instance_count": 5
+  },
+  {
+   "key": "archive_footage",
+   "name": "资料画面",
+   "category": "C",
+   "definition": "历史影像、家庭录像、发布会、官方样片、影视片段等现成画面，常带来源角标或摄像机时间码。",
+   "trigger": "讲过去、讲他人、讲官方怎么说。",
+   "params": {
+    "画幅": "4:3 素材加黑边或模糊填充",
+    "质感": "可保留时间码与噪点增强真实感（实测：影视飓风光盘片 2002 年家庭录像）"
+   },
+   "cost": "需实拍素材",
+   "build": "素材位 + 来源角标组件；素材本身必须有授权。",
+   "portability": "纯动效片只能用做旧滤镜模拟质感，素材无法替代",
+   "caution": "版权、肖像权、未成年人影像。",
+   "id": "MR-036",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      8.5,
+      16
+     ],
+     "name": "资料画面混剪量化规模",
+     "trigger": "介绍人物体量",
+     "what": "场馆全景、现金舞台、频道墙、YouTube 频道页截图（3.93 亿订阅）接连硬切，配双语字幕",
+     "rebuild": "截图类素材加圆角卡片容器 + 阴影，每 1–2 秒切一张；数字处用高亮色放大",
+     "raw_key": "archive_footage"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      0,
+      11.5
+     ],
+     "name": "家庭录像冷开场",
+     "trigger": "片头第一镜",
+     "what": "直接播放 2002 年刻盘的家庭录像，保留 DV 摄像机右上角时间码（0:07:56M）与电量图标、原片底部烧录白字「各位好 我是乐乐」，保留低清噪点",
+     "rebuild": "用 CSS 做「老 DV 播放器」外壳：右上角等宽字体时间码逐帧递增 + 顶部细进度条；字幕保留原位不重排，叠加轻微噪点/暗角层强化旧感",
+     "raw_key": "archive_homevideo_coldopen"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      449,
+      458
+     ],
+     "name": "带 OSD 的旧录像闪回",
+     "trigger": "中段回忆段落插入",
+     "what": "篝火画面右上角带摄像机时间码 0:20:47M，与开场家庭录像同款 OSD 呼应",
+     "rebuild": "复用片头 DV 播放器外壳组件（时间码改值），让观众一眼认出「这是旧录像」",
+     "raw_key": "archive_osd_insert"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      1305,
+      1330
+     ],
+     "name": "官方风格样片混剪",
+     "trigger": "展示视频规格上限",
+     "what": "珊瑚、公路、日落、钟表匠等样片约每秒一切，无字幕（素材来源未核验，疑似官方宣传素材）",
+     "rebuild": "剪辑手法：1 秒/镜头匀速混剪 + 硬切；复刻必须用自制或授权样片",
+     "raw_key": "archive_footage"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      1351.7,
+      1421
+     ],
+     "name": "行业档案叙事段",
+     "trigger": "从产品评测拔高到「折叠屏源流」",
+     "what": "乔布斯蓝底访谈、标着「2011 9月30日」手写批注的文件拼贴、John Ternus 访谈帧、旧纸纹理拼贴",
+     "rebuild": "档案素材才有；纯动效片可用旧纸纹理 + 手写体标注 + 噪点扫描线滤镜的老视频质感替代，字幕上方加一行英文原声小字",
+     "raw_key": "archive_footage"
+    }
+   ],
+   "instance_count": 5
+  },
+  {
+   "key": "screenshot_insert",
+   "name": "截图引用",
+   "category": "C",
+   "definition": "手机界面、网页、评论区、购买页的截图作为叙事线索，常加红圈红字标注。",
+   "trigger": "「我刷到这条视频」「官网是这么写的」。",
+   "params": {
+    "入场": "推近或滑入（判断）",
+    "标注": "标签 chip + 红圈红字（实测：毕导「青红」标签与红圈「红」字）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "图片层 + 标注层；套手机边框更真实。",
+   "portability": "纯动效片完全可做",
+   "caution": "第三方页面要打码。",
+   "id": "MR-037",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      24,
+      27.1
+     ],
+     "name": "平台账号卡浮动",
+     "trigger": "介绍频道矩阵",
+     "what": "多张 YouTube 频道卡与 TikTok 风个人主页卡悬空漂浮、错位叠放，背景虚化",
+     "rebuild": "圆角卡片绝对定位 + 各自不同相位的上下浮动动画（translateY 正弦循环），背景 blur",
+     "raw_key": "floating_channel_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      35.2,
+      39.7
+     ],
+     "name": "界面截图引用",
+     "trigger": "佐证价格与口碑争议",
+     "what": "App Store 评论页截图放大占满画面",
+     "rebuild": "手机框 mockup 包住截图，加轻微 Ken Burns 缓放（约 1.05 倍，10 秒线性）",
+     "raw_key": "ui_screenshot_insert"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      627.9,
+      637.5
+     ],
+     "name": "官网商品页录屏插入",
+     "trigger": "展示官方售价/配置入口",
+     "what": "深色主题官网商品页录屏，两栏产品卡各带蓝色按钮（页面小字未核验）",
+     "rebuild": "截取目标页面局部做录屏或静态推近（photo_push_pull），关键数字外加描边圈注",
+     "raw_key": "web_page_screen_record"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      656.5,
+      742
+     ],
+     "name": "界面触控特写串",
+     "trigger": "论证触屏交互价值（10:56–12:22 连续多组）",
+     "what": "屏幕特写串：Music App 紫色渐变界面与专辑封面（10:56–11:06）、照片网格（11:25）、地图捏合缩放（12:12–12:22），11:34 起配「TOUCH INPUT / MOUSE INPUT」双机对比",
+     "rebuild": "触控录屏素材 + 手指光标层；动效版做双栏同界面对比，两枚白色 chip 标注输入方式，操作点位加扩散圆环",
+     "raw_key": "ui_touch_demo"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "stylized_3d_concept",
+   "name": "三维概念动效",
+   "category": "C",
+   "definition": "悬浮产品渲染、玻璃盒阵列、发光芯片、粒子等三维画面。",
+   "trigger": "讲抽象概念（流量、芯片、结构）；需要高级感的转场。",
+   "params": {
+    "镜头": "缓慢环绕或推近，2–5 s（判断）"
+   },
+   "cost": "需三维渲染或素材",
+   "build": "需要三维渲染；纯 HTML 只能用 CSS 3D 做简版（层叠卡片、透视网格）。",
+   "portability": "纯动效片可做简版",
+   "caution": "产品渲染图是厂商资产。",
+   "id": "MR-038",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      15.5,
+      22
+     ],
+     "name": "三维想法示意图",
+     "trigger": "把口头假设画出来",
+     "what": "蓝色渐变空间里的白色垃圾桶、回收标志、悬浮平台，无文字",
+     "rebuild": "CSS 3D 或 SVG 等距插画 + 缓动位移即可表达，不必真三维",
+     "raw_key": "stylized_3d_concept"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      33.4,
+      33.8
+     ],
+     "name": "玻璃盒阵列概念动效",
+     "trigger": "讲流量打法",
+     "what": "深色舞台上一只透明玻璃盒复制成多格阵列，随后白色高光闪烁扫过",
+     "rebuild": "CSS 3D 或 SVG 等距立方体 + 复制位移动画 + 一道白色扫光（渐变条平移），不必真三维",
+     "raw_key": "stylized_3d_concept"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      59.7,
+      61.4
+     ],
+     "name": "3D 白色房间悬浮手机",
+     "trigger": "引出福利与新机",
+     "what": "白色极简房间渲染，手机悬浮在房间中央",
+     "rebuild": "CSS 3D 房间线框或 SVG 等距图 + translateY 正弦浮动（周期约 3 秒）",
+     "raw_key": "stylized_3d_concept"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      883.6,
+      884.3
+     ],
+     "name": "芯片发光渲染",
+     "trigger": "介绍 C2 芯片",
+     "what": "黑底上发光的芯片渲染图，芯片名压在画面一侧",
+     "rebuild": "发光圆角矩形 + repeating-gradient 电路纹理 + 外发光（box-shadow 多层），文字左置",
+     "raw_key": "glow_chip_render"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "sketch_wall_collage",
+   "name": "拼贴墙",
+   "category": "C",
+   "definition": "草图、照片、文件拼贴成一面墙，逐张落下。",
+   "trigger": "讲历史、讲幕后、讲一堆素材。",
+   "params": {
+    "每张落下": "200–300 ms，带轻微旋转（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "绝对定位的图片层，预设随机旋转角度。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-039",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      62.1,
+      63.5
+     ],
+     "name": "设计草图拼贴墙",
+     "trigger": "从设备实测过渡到产品背景介绍",
+     "what": "深色网格墙面上散落铰链手绘稿、结构草图与一张人物拍立得，卡片错落旋转（入场过程为推断）",
+     "rebuild": "深色网格背景（CSS background 图案）+ 绝对定位卡片，各自带 -5°~5° 旋转，staggered scale-in 淡入，整体缓慢位移",
+     "raw_key": "sketch_wall_collage"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "card_fan",
+   "name": "扇形展开多卡",
+   "category": "C",
+   "definition": "三张卡片像扑克牌一样扇形展开（三台手机、三条谣言章节卡），一次给出并列的多个对象。",
+   "trigger": "列举 3 个并列对象；章节预告。",
+   "params": {
+    "展开": "300–500 ms，旋转约 −12°、0°、+12° 并错开位移（判断）",
+    "实例": "差评君 2:32、5:04 章节卡"
+   },
+   "cost": "纯动效可复刻",
+   "build": "绝对定位卡片加 transform 过渡，transform-origin 设在卡片底部中心。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-040",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      152,
+      158
+     ],
+     "name": "三张谣言章节卡扇形展开",
+     "trigger": "原理讲完进入案例（2:32 与 5:04 两次出现）",
+     "what": "黑底白字卡「高铁充电 谣言①」「拔充电器 谣言②」「手机爆炸 谣言③」错位扇形排开",
+     "rebuild": "三张 div 卡（黑底、白字、粗白边），rotate(-6deg/0/6deg) 叠放，自下方依次滑入（translateY 40px→0，各延迟 0.2s，ease-out）",
+     "raw_key": "rumor_chapter_card_fan"
+    },
+    {
+     "card_id": "vt-bilibili-BV1nTXaBpEW2",
+     "author": "差评君",
+     "title": "为什么充电谣言，每年都要火一次？【差评君】",
+     "t_sec": [
+      581,
+      595
+     ],
+     "name": "三机扇形展开",
+     "trigger": "讲「最省力的方式不是查资料，是在帮你规避风险」",
+     "what": "三个手机壳各带不同谣言截图，扇形展开（约 -8/0/8 度），随后切回微信群聊截图",
+     "rebuild": "三张手机框卡片 absolute 叠放，从中缝向两侧旋转展开（rotate 0→目标角，0.6s ease-out，delay 0.15s）",
+     "raw_key": "phone_mockup_fan"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "ui_mockup_card",
+   "name": "仿真界面卡",
+   "category": "C",
+   "definition": "复刻一个真实界面（清晰度菜单、设置页、聊天软件）作为道具，让讲解在界面里指出问题。",
+   "trigger": "话题发生在某个 App、网页或设备界面里（蓝光选项、谣言新闻）。",
+   "params": {
+    "卡片": "深灰圆角卡居中，约占画面宽 30–50%（实测：柴知道开场）",
+    "高亮项": "强调色底加白字",
+    "出现": "第 0 秒（实测：柴知道）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "用 HTML 还原界面结构（列表加选中态），比截图更清晰且可换文案；配手机或电脑边框。",
+   "portability": "纯动效片完全可做",
+   "caution": "不要照搬第三方 App 的商标与完整界面，做仿界面。",
+   "id": "MR-041",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      0,
+      6.5
+     ],
+     "name": "清晰度菜单仿真卡",
+     "trigger": "开场第一帧即展示“蓝光”选项",
+     "what": "深灰圆角卡还原视频网站清晰度下拉菜单：「帧享影音 4K 60帧」「帧绮映画 MAX 4K」两张卡左右斜置，选中项「蓝光 1080P」青/绿字高亮，其余项灰字渐隐，中央压大号白色「1080P」",
+     "rebuild": "深底（#0b0b10 加星点）上两张 rotate ±4deg 的深灰卡（border-radius 12px、内 padding 16px），选中项青色字加浅色 highlight 行；中央 1080P 用约 1/4 画面高的无衬线粗体白字；卡片加 translateY 循环浮动（过程为推断）",
+     "raw_key": "ui_menu_mock_card"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "avatar_host_card",
+   "name": "虚拟形象主持卡",
+   "category": "C",
+   "definition": "不出镜账号用卡通形象当脸：片头打招呼、片尾道别，配固定口头禅。",
+   "trigger": "不出镜的账号；人设片头片尾。",
+   "params": {
+    "停留": "3–4 s（实测：半佛 0:08–0:12、7:58）",
+    "背景": "白底或品牌色"
+   },
+   "cost": "纯动效可复刻",
+   "build": "自有形象图加字幕；可加眨眼、摆手的帧动画。",
+   "portability": "纯动效片完全可做",
+   "caution": "形象必须自有或已授权。",
+   "id": "MR-042",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      8,
+      12.5
+     ],
+     "name": "卡通形象打招呼卡",
+     "trigger": "人设自报家门",
+     "what": "黑底居中白底卡通图（持马桶搋的男孩），字幕逐句换「大家好」「我是资本马桶搋半佛老师」「长按三连 今天你就是镜子」",
+     "rebuild": "黑底 + 居中宽约 55% 的卡通 PNG；图不动只换字幕（图形是否有微动为推断，采样帧未见）",
+     "raw_key": "avatar_greeting_card"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "cutout_sticker_overlay",
+   "name": "抠图贴纸叠层",
+   "category": "C",
+   "definition": "把产品、道具、角色或线稿的抠图贴在口播画面上（常固定在胸前一个锚点），贴纸可以原地变色、逐渐老化、逐个替换，用现场变化代替口头观点。",
+   "trigger": "竖屏口播；讲物体的状态变化（白鞋变黄、苹果氧化）；讲比喻时换成黑白线稿贴图。",
+   "params": {
+    "锚点": "胸前中央固定位置（实测：NOV姐姐 0:00.5–0:06.5）",
+    "状态变化": "两态贴纸原地交叉淡入淡出 0.5–1 s（判断）",
+    "入场": "轻微缩放弹入（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "带透明通道的抠图加绝对定位；两态贴纸叠放做透明度过渡；用 drop-shadow 加描边。",
+   "portability": "纯动效片完全可做，是竖屏口播最常用的叠层",
+   "caution": "抠图素材须自有或已授权；不要遮脸和字幕。",
+   "id": "MR-043",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      0.5,
+      3
+     ],
+     "name": "同贴图原地变色演示",
+     "trigger": "抛出『白色的球鞋放久了 是黄色的』时",
+     "what": "白色球鞋抠图贴图置于胸前偏下，约 2 秒处同一只鞋原地由白变黄，位置大小不变",
+     "rebuild": "同一 <img> 两个状态：CSS filter: sepia+saturate（或直接换黄色版图）做 0.3s 硬变或 0.5s 色相过渡；贴图用 drop-shadow 贴合实拍，过程为推断（采样帧只见到变色前后两态）",
+     "raw_key": "sticker_color_swap"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      3,
+      6.5
+     ],
+     "name": "居中大贴图渐变演示",
+     "trigger": "讲第二个变黄例子",
+     "what": "苹果横切抠图居中放大（宽约占画面 6 成），果核区域在约 2 秒内逐渐变深，模拟切面氧化",
+     "rebuild": "居中 absolute 定位贴图 + 同位叠一层加深遮罩（径向渐变，opacity 0→0.5，linear 2s）；果核渐深过程为推断",
+     "raw_key": "big_center_sticker_oxidize"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      65.2,
+      67.3
+     ],
+     "name": "头顶黄色锯齿强调符号",
+     "trigger": "强调『一对成对的电子』",
+     "what": "头部两侧各出现一簇黄色锯齿（漫画惊讶符号），配合双指手势，约 2 秒后消失",
+     "rebuild": "两个黄色 SVG 折线符号 absolute 定位头部两侧，0.15s scale 0→1 弹入 + 轻微抖动（rotate ±5°，0.3s×2），2 秒后淡出",
+     "raw_key": "comic_emphasis_marks"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      117,
+      119.5
+     ],
+     "name": "拟物角色贴图",
+     "trigger": "点出『癌变』后果",
+     "what": "胸前出现粉色圆形细胞球贴图（带表情特征，480p 下细节模糊），停留约 3 秒",
+     "rebuild": "粉色圆形 CSS 卡 + 简单五官（SVG），入场 0.2s 弹入；位置与前一贴图同容器，保持叠层锚点一致",
+     "raw_key": "character_ball_sticker"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "gag_prop_insert",
+   "name": "乱入道具梗",
+   "category": "C",
+   "definition": "把与年代或语境完全不符的现代物件（取款机、电视、家电）突然放进画面里制造笑点，不需要台词解释。",
+   "trigger": "讲历史、讲抽象概念时需要一个记忆点；列表连载里给每个条目配一个梗。",
+   "params": {
+    "出场": "0.2–0.3 s 弹入（判断）",
+    "频率": "一个条目一个，不要叠加（判断）"
+   },
+   "cost": "纯动效可复刻（需要道具抠图或线稿素材）",
+   "build": "道具抠图加弹入动画和一次抖动；可以叠漫画汗滴、感叹号等符号。",
+   "portability": "纯动效片完全可做",
+   "caution": "梗要帮助理解；原片里出现过的枪械类道具属于其自身表达，我们复刻时换成无争议的物件。",
+   "id": "MR-044",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      60.9,
+      63.5
+     ],
+     "name": "国库 ATM 吐金币",
+     "trigger": "讲穆王把家底花空",
+     "what": "「国库」木匾下长出一台 ATM，出币口标「西周」，金币接连吐出落地；旁边王抱头懊恼",
+     "rebuild": "SVG 组合匾额矩形 + ATM 圆角机身 + 出币口；金币用 6–8 个圆形元素做 fall+rotate 循环 keyframes 依次触发；懊恼王用两帧姿态交替 rotate ±2° 模拟抖动",
+     "raw_key": "atm_treasury_gag"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "jump_cut",
+   "name": "跳剪",
+   "category": "D",
+   "definition": "同机位出镜段落把停顿和废话剪掉，画面硬跳但构图不变；棚拍或居室口播的标准推进方式。",
+   "trigger": "所有口播段落的默认剪法。",
+   "params": {
+    "平均镜头": "口播评测类 3–4 s，财经访谈混剪 2.4 s，硬核科普 5–7 s（实测：本批切点检测）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑阶段完成；口播脚本里预留可剪的气口。",
+   "portability": "纯动效片不适用",
+   "caution": "无。",
+   "id": "MR-045",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      11.5,
+      36.9
+     ],
+     "name": "演播室口播 + 跳剪",
+     "trigger": "家庭录像结束后切回现在",
+     "what": "浅色柜体 + 百叶窗背景，出镜者手势多，同机位跳剪省停顿；36.9 处手拿光盘与平板做道具",
+     "rebuild": "固定机位中景 + 跳剪；纯动效版可用白色柜体色块、画框元素搭简易布景，机位不动只切时间",
+     "raw_key": "studio_talking_head_jumpcut"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "single_take_opener",
+   "name": "一镜到底开场",
+   "category": "D",
+   "definition": "开场不切镜头，靠台词、道具和画面内动作推进 15–30 秒。",
+   "trigger": "开场有一个足够强的视觉创意（屏中屏、边折边数）时；否则不要用。",
+   "params": {
+    "时长": "15–32 s（实测：影视飓风折叠屏片首刀在 32.4 s、iPhone 18 片首刀在 18.1 s）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍一镜到底或用连续动画模拟；纯动效片可用一镜到底的镜头运动（连续缩放平移）替代。",
+   "portability": "纯动效片可用连续镜头运动模拟",
+   "caution": "一镜到底要求台词与动作排练到位，失败成本高。",
+   "id": "MR-046",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      0,
+      32.4
+     ],
+     "name": "一镜到底冷开场",
+     "trigger": "正片第 0 秒，抛出对照实验问题",
+     "what": "怼脸手机特写切入 → 拉回白棚全景，主播手持两台机器连续讲述 32 秒，地面浮出折叠计数大字",
+     "rebuild": "实拍长镜头才有；纯动效片可用固定机位背景 + 一句问题大字 + 地面透视计数层替代，原则是 30 秒内不切镜头、靠叠层推进",
+     "raw_key": "single_take_opener"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      765,
+      855
+     ],
+     "name": "零剪辑长镜结论",
+     "trigger": "结论陈词段",
+     "what": "765–855 秒连续 6 个 15 秒窗口 0 切点，出镜者在合盖笔记本后完成约 90 秒长镜头口播，全片唯一大段零剪辑",
+     "rebuild": "结构手法：结论段刻意降速，单机位长镜 + 少量手势；剪辑上对应「最后 90 秒不再切」，用密度对比表达笃定",
+     "raw_key": "long_take_close_monologue"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "subsecond_montage",
+   "name": "亚秒连切蒙太奇",
+   "category": "D",
+   "definition": "0.3–1 秒一个镜头的密集快剪，用来展示生活场景的广度或情绪爆点。",
+   "trigger": "章节转场的玩梗缓冲；样片连放；实验过程压缩。",
+   "params": {
+    "单镜": "0.3–1 s（实测：影视飓风折叠屏片 1:05–1:08）",
+    "峰值": "每 15 秒 9–11 刀（实测：折叠屏片 18:30–19:45、何同学开场）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑完成；需要大量短素材。",
+   "portability": "纯动效片可用快速切换的卡片动画模拟",
+   "caution": "每秒 3 次以上的闪切可能引起不适，控制时长。",
+   "id": "MR-047",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      65.6,
+      68.3
+     ],
+     "name": "亚秒连切生活蒙太奇",
+     "trigger": "展示日常使用场景的广度",
+     "what": "床上帐篷模式、两人像看书、徒手弯折、瑜伽、自拍、早餐桌——每个镜头约 0.3–1 秒连续硬切",
+     "rebuild": "剪辑手法；纯动效片对应「同一网格里快速轮播 6–8 张场景图，每张停留 0.5 秒」",
+     "raw_key": "subsecond_montage"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      48,
+      58
+     ],
+     "name": "触控快剪蒙太奇",
+     "trigger": "展示触控与性能流畅度",
+     "what": "0:48–0:58 窗口 10 个硬切，手指在屏幕上操作三维雕塑、文件网格等不同界面，最短切点间隔约 0.3 秒",
+     "rebuild": "每个镜头 0.3–0.5 秒的触屏特写连剪；纯动效版用「手指 SVG 光标 + 界面卡片」逐卡切换，每卡 200ms 缩放入场",
+     "raw_key": "rapid_touch_montage"
+    },
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      25.5,
+      30.1
+     ],
+     "name": "黑色淤泥羽流震点",
+     "trigger": "讲后果的唯一切点峰值段",
+     "what": "锈色跌水坝下黑色淤泥团大量倾泻并在黄褐水体中扩散，是全片唯一强刺激画面",
+     "rebuild": "实拍素材才有；纯动效片可用深褐色 blur 色块或 canvas 粒子从出口持续涌出扩散（blur(8px)+scale 渐大）模拟",
+     "raw_key": "plume_shock_reveal"
+    }
+   ],
+   "instance_count": 3
+  },
+  {
+   "key": "flash_transition",
+   "name": "闪白闪黑转场",
+   "category": "D",
+   "definition": "用一帧到几帧的闪白或闪黑隔开两个场景。",
+   "trigger": "时空跳转（实验室到卧室）；章节切换。",
+   "params": {
+    "时长": "2–6 帧，约 70–200 ms（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "全屏白色或黑色图层做透明度脉冲。",
+   "hyperframes": "README 的目录示例里有 flash-through-white（已核实存在，能力未试用）。",
+   "portability": "纯动效片完全可做",
+   "caution": "密集闪光有光敏性癫痫风险。",
+   "id": "MR-048",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      15,
+      15.3
+     ],
+     "name": "闪白转场",
+     "trigger": "从实验室切到卧室",
+     "what": "白光爆闪近一帧后接床头昏暗看手机画面",
+     "rebuild": "全屏白色 overlay 约 0.3 秒快速淡入淡出，接低照度场景",
+     "raw_key": "flash_transition"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      14.1,
+      15.5
+     ],
+     "name": "过曝白闪转场",
+     "trigger": "开场段结束切正片；9:02 同款复现",
+     "what": "Apple logo 微距从黑色剪影渐过曝成几乎全白（15.0–15.5s），借曝光过冲完成换场",
+     "rebuild": "白色 logo SVG 置于浅灰底，叠加全屏白层 opacity 0→1 约 0.5 秒缓入完成闪白切换；实拍微距素材才有，纯动效片可用高光贴图 + 放大替代",
+     "raw_key": "overexposure_flash_transition"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      9.2,
+      9.6
+     ],
+     "name": "彩条测试卡 bumper",
+     "trigger": "自嘲字幕与设问链之间的转折点",
+     "what": "全屏插入约 0.4 秒电视彩条测试卡，随后硬切回口播，起『信号中断』式笑点",
+     "rebuild": "全屏 div 用 CSS linear-gradient 拼出 SMPTE 风格竖条（青/绿/洋红 + 下排色块），插入时长控制在 0.3–0.5 秒、硬切进出",
+     "raw_key": "color_bars_bumper"
+    }
+   ],
+   "instance_count": 3
+  },
+  {
+   "key": "whip_pan_transition",
+   "name": "甩镜转场",
+   "category": "D",
+   "definition": "镜头快速横甩带出运动模糊，接下一个场景。",
+   "trigger": "资料混剪内部两个画面之间；快节奏段落。",
+   "params": {
+    "时长": "150–300 ms（判断）"
+   },
+   "cost": "实拍或纯动效均可",
+   "build": "纯动效用横向位移 + 方向性模糊（CSS filter blur 或 SVG feGaussianBlur 的方向模糊）模拟。",
+   "portability": "纯动效片可模拟",
+   "caution": "无。",
+   "id": "MR-049",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      13.3,
+      13.5
+     ],
+     "name": "动态模糊甩切转场",
+     "trigger": "混剪内部两张资料画面之间",
+     "what": "13.4 附近两帧全画面运动模糊，用于高频混剪里的软衔接",
+     "rebuild": "CSS transition 加 motion-blur 滤镜或叠一层方向性 blur 的过渡帧，120–200ms",
+     "raw_key": "whip_pan_transition"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "foreground_wipe",
+   "name": "前景遮挡揭示",
+   "category": "D",
+   "definition": "人或物从镜头前划过，遮满画面的瞬间切换场景。",
+   "trigger": "同空间内换机位、换道具；口播段的丝滑过渡。",
+   "params": {
+    "遮挡满画面的瞬间": "1–3 帧（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍完成；纯动效片可用一块与前景同色的滑入色块遮挡替代。",
+   "portability": "纯动效片可用色块遮挡模拟",
+   "caution": "无。",
+   "id": "MR-050",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1nW4y1V7kR",
+     "author": "柴知道",
+     "title": "视频网站的“蓝光”是怎么骗你的？——视频画质全解析【柴知道】",
+     "t_sec": [
+      3,
+      6.2
+     ],
+     "name": "紫色织带斜穿",
+     "trigger": "说到“几个主流视频网站”",
+     "what": "印着白色「蓝光 1080P」字样的紫色格纹织带从画面两角斜向扫过，多条错时叠加；平台 logo（优酷、爱奇艺等）带青色圆弧描边滑入四角",
+     "rebuild": "长条 div 填 repeating 图案、rotate 15–20deg，keyframes translateX 从画外滑入再滑出；logo 用圆角方块加外圈 SVG 圆弧描边生长（logo 出现过程为推断）",
+     "raw_key": "ribbon_sweep"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      8,
+      9.5
+     ],
+     "name": "前景遮挡揭示",
+     "trigger": "从空镜切回出镜者",
+     "what": "前景是虚焦的垃圾袋，人在后景清晰，先挡后露",
+     "rebuild": "大圆角模糊色块从一侧滑过并缩小透明度，露出主体；CSS filter: blur + transform",
+     "raw_key": "foreground_wipe"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "freeze_frame_desaturate",
+   "name": "定格去色",
+   "category": "D",
+   "definition": "画面突然定格并变黑白，叠上标题或提问卡；常由一段与主题无关的满屏实拍引入，在转折点瞬间定格。",
+   "trigger": "冷开场的转折点；段落的收束句。",
+   "params": {
+    "引入": "先给 3–4 s 满屏实拍，不给信息（实测：半佛 0:00–0:04）",
+    "停留": "定格后 3000 ms 以上（实测：半佛 0:04.5–0:07.8）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "视频暂停帧 + filter: grayscale(1) + 轻微对比度提升；再叠文字卡。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-051",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      0,
+      4.5
+     ],
+     "name": "满屏实拍冷开场",
+     "trigger": "开场先给注意力不给信息",
+     "what": "猫拍鱼池实拍满屏播放，无字幕，右上角保留账号水印",
+     "rebuild": "选一段 3–4 秒动作重复的沙雕实拍直接铺满 16:9；与下一卡的衔接为硬切（过渡细节为推断）",
+     "raw_key": "full_bleed_cold_open"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "dissolve_montage",
+   "name": "溶接静物长段",
+   "category": "D",
+   "definition": "一组静物或空镜之间用叠化衔接，长时间没有硬切，形成呼吸感。",
+   "trigger": "怀旧、抒情段落；快剪前后的缓冲。",
+   "params": {
+    "长度": "约 115 s 无硬切（实测：影视飓风光盘片 9:30–11:25）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑叠化；纯动效片用交叉淡入淡出的图片序列。",
+   "portability": "纯动效片可用交叉淡入淡出模拟",
+   "caution": "无。",
+   "id": "MR-052",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      602.7,
+      650.9
+     ],
+     "name": "老物件置景静物长段",
+     "trigger": "唤起时代记忆",
+     "what": "固定机位暖光静物连续展示：世博会光盘、Windows 95 盒、老电视剧碟、纸模小人场景、烛光；段内 115 秒无硬切、以溶接衔接（过程为推断）",
+     "rebuild": "一镜一个静物卡：暖色渐变背景 + 带阴影的物件贴纸，卡与卡之间用 1 秒 crossfade 而非硬切",
+     "raw_key": "era_prop_stillscape"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      699.2,
+      707.2
+     ],
+     "name": "夜晚店招呼应镜头",
+     "trigger": "收束「租碟小店」记忆",
+     "what": "夜晚「Sundisc CD」发光招牌空镜；白天同款招牌在 9:14.5 已出现过",
+     "rebuild": "同一招牌组件出场两次，白天/夜晚两套配色即可表达呼应；夜晚版用发光描边（text-shadow）",
+     "raw_key": "night_storefront_callback"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "slowmo_macro_insert",
+   "name": "慢动作微距插入",
+   "category": "D",
+   "definition": "手部操作、产品细节的微距慢镜，作为口播之间的实证画面。",
+   "trigger": "讲到关键动作或细节；需要质感时。",
+   "params": {
+    "单镜": "1–3 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片用矢量微距图加缓动替代。",
+   "portability": "纯动效片只能近似",
+   "caution": "无。",
+   "id": "MR-053",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      1.5,
+      2.2
+     ],
+     "name": "慢动作微距插入",
+     "trigger": "强调动作细节（合盖、抛物）",
+     "what": "俯拍橘子皮落桶、桶盖合上的慢动作",
+     "rebuild": "实拍素材才有；纯动效片可用放大 + 阻尼缓动模拟",
+     "raw_key": "slowmo_macro_insert"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      209.3,
+      219
+     ],
+     "name": "暗场开盖反光",
+     "trigger": "转入外观/做工话题（3:29–3:39 同款）",
+     "what": "环境几乎全黑，手掀开黑色笔记本上盖，Apple logo 靠一道反光勾出轮廓",
+     "rebuild": "实拍素材才有；纯动效片用深灰底 + 金属渐变描边 logo + 一道扫过高光（linear-gradient 位移动画）模拟开盖反光",
+     "raw_key": "dark_lid_reveal"
+    },
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      428.1,
+      437.6
+     ],
+     "name": "烟雾慢镜插入（带倍速标注）",
+     "trigger": "展示风扇出风效果",
+     "what": "黑底烟雾/气流实拍慢镜，画面叠「MacBook Pro 16 2025」「0.5倍速（0.5x 慢放）」「MacBook Pro 16 PROLED XDR」标注与右下白 chip",
+     "rebuild": "实拍素材才有；纯动效用黑底 + 半透明模糊大圆粒子缓慢漂移 + 角标文字层，倍速标注照抄样式即可",
+     "raw_key": "slowmo_macro_insert"
+    }
+   ],
+   "instance_count": 3
+  },
+  {
+   "key": "chapter_transition_break",
+   "name": "章节报幕转场",
+   "category": "D",
+   "definition": "口播报出下一章名称，换一套造型或场景，再接 1 秒级玩梗蒙太奇做缓冲。",
+   "trigger": "长视频换章，且不想做传统片头。",
+   "params": {
+    "总长": "约 15–25 s（实测：影视飓风折叠屏片 7:27–7:52）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用「章节标题卡 + 换配色主题 + 快切图标蒙太奇」替代。",
+   "portability": "纯动效片可做替代版",
+   "caution": "无。",
+   "id": "MR-054",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      459.5,
+      472
+     ],
+     "name": "章节报幕 + 换装 + 玩梗蒙太奇",
+     "trigger": "进入第二章「屏幕与铰链」",
+     "what": "口播报幕「欢迎进入我们的第二章」，下一镜直接换黑色 T 恤与不同场景，中间插约 9 秒每镜 1 秒的玩梗蒙太奇（试验机窗口倒挂探头、放大镜怼脸、火焰遮挡），顶部压英文歌词字幕（点亮过程为推断）",
+     "rebuild": "章节切换 = 换场景 + 换服装/配色 + 口播报幕；缓冲段用 6–8 个 1 秒镜头 + 顶部歌词字幕层（白字斜体 + 中文小字）",
+     "raw_key": "chapter_rebrand_cut"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "impact_zoom",
+   "name": "冲击缩放定格",
+   "category": "D",
+   "definition": "主体急速放大并短促定格，背后铺放射线或速度线，用来把一个数字或一句结论砸出来；漫画感强。",
+   "trigger": "横移、列举、铺垫的终点；抛出关键数字或问题句之前。",
+   "params": {
+    "缩放": "约 1.0→1.3 倍、200–300 ms（判断）",
+    "定格": "0.3–0.5 s 后接下一句（判断）",
+    "速度线": "从中心向外的放射线，低透明度"
+   },
+   "cost": "纯动效可复刻",
+   "build": "scale 关键帧加 ease-out；放射线用 SVG 或锥形渐变闪现；可以叠一帧白闪。",
+   "portability": "纯动效片完全可做",
+   "caution": "一条片子用 2–3 次即可，滥用会显吵。",
+   "id": "MR-055",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      12.5,
+      13.5
+     ],
+     "name": "放射线爆闪 + 木牌放大定格",
+     "trigger": "横移收尾抛出问题",
+     "what": "漫画放射线从四周炸开，写 825 的木牌瞬间放大占屏约三分之二，定格约 2 秒，底部出问题字幕",
+     "rebuild": "全屏叠一层 repeating-conic-gradient 放射线，0.2 秒淡入；木牌 scale(1)→scale(2.6)，cubic-bezier(.2,.8,.3,1) 0.35 秒；问题字幕白字黑描边固定在底部约 88% 高度处",
+     "raw_key": "zoom_punch"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "page_roll_transition",
+   "name": "卷页/翻页转场",
+   "category": "D",
+   "definition": "在固定容器（卷轴、本子、卡片）内部做卷页或翻页，从一个条目翻到下一个；因为容器不变，全片可以几乎不用硬切。",
+   "trigger": "连载型内容：一条目一屏（历任列表、清单、分章的小故事）。",
+   "params": {
+    "翻页时长": "0.5–0.8 s（判断）",
+    "容器": "全片固定一套边框与底纹"
+   },
+   "cost": "纯动效可复刻",
+   "build": "旧页 rotateX 或 translateY 退出、新页进入，边缘加阴影与纸纹；也可以用 clip-path 做卷角。",
+   "portability": "纯动效片完全可做",
+   "caution": "翻页前后保持同一锚点（标题位、人像位），观众才跟得上。",
+   "id": "MR-056",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      47.5,
+      48.5
+     ],
+     "name": "卷轴卷页转场",
+     "trigger": "一位王讲完翻到下一位",
+     "what": "米色卷轴旧页向上卷走，露出下一张君主人卡；卷轴上下有青铜纹轴头、左右军绿花纹边",
+     "rebuild": "容器上下加装饰轴头条；旧页 transform-origin:top 配 rotateX 到 -90° 或 translateY(-100%) 0.5 秒 ease-in 卷走，新页自下补入；页面底为米色纸纹理，左右边框用重复 SVG 花纹或 border-image",
+     "raw_key": "scroll_page_roll"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "cover_reveal",
+   "name": "主题遮罩揭示",
+   "category": "D",
+   "definition": "用与叙事同题的满屏效果（火、水、墨、烟）盖住旧画面，效果退去时露出新画面，完成一次高潮转场。",
+   "trigger": "章节高潮或结局：灭亡、更替、重生、揭开谜底。",
+   "params": {
+    "盖住": "0.5–1 s（判断）",
+    "退去": "1–2 s，从中心向四周或自下而上（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "粒子或噪声纹理做遮罩层，配合 mask 或 clip-path 动画；底层新画面提前约 0.2 s 淡入。",
+   "portability": "纯动效片可做简化版（用色块加纹理代替真实火焰）",
+   "caution": "效果要服务叙事，不要只图好看。",
+   "id": "MR-057",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      165,
+      171
+     ],
+     "name": "火烧卷轴揭示",
+     "trigger": "犬戎破镐京、西周灭亡",
+     "what": "城塌人逃后火焰从卷轴边缘烧进，橙色火舌盖满全帧，火退后露出周平王卡与背景「東」「周」大字水印（火退过程为推断，只看到火峰值与火残留两个状态）",
+     "rebuild": "两层结构：底层新卡 + 顶层火焰 SVG（多条火焰 path，keyframes 放大摆动）opacity 0→1→0 约 4 秒；水印用超大号低对比度（opacity .12）竖排汉字压在卡底",
+     "raw_key": "scroll_burn_reveal"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "silhouette_tone_shift",
+   "name": "剪影转调段落",
+   "category": "D",
+   "definition": "整段切换成黑底剪影：人物和建筑只剩轮廓，用来表现夜袭、战乱、灾难等沉重段落，与前后明亮段落形成强烈反差。",
+   "trigger": "叙事突然变沉重或危险时；需要不靠台词就换情绪。",
+   "params": {
+    "时长": "3–8 s 一个段落（实测：混知 1:17–1:23）",
+    "颜色": "黑、深灰加一两点暖色"
+   },
+   "cost": "纯动效可复刻",
+   "build": "同一套角色和场景素材去掉内部细节只留轮廓；背景压暗；动作幅度加大。",
+   "portability": "纯动效片完全可做",
+   "caution": "不表现血腥细节；剪影里的动作要让人一眼认出。",
+   "id": "MR-058",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1qV411r7EQ",
+     "author": "混知",
+     "title": "混知历史 | 西周灭亡史（手机端竖屏观看效果更佳）",
+     "t_sec": [
+      77.5,
+      83
+     ],
+     "name": "黑影夜袭段落",
+     "trigger": "讲边疆戎人袭扰",
+     "what": "整段转暗，成群黑色人形剪影举火把、眼睛发黄光，火苗色块跳动；段末收成全黑一帧只留一行小字",
+     "rebuild": "深黑底 + 一排黑色人形 SVG path，眼睛用发黄 box-shadow 圆点；火把火焰 SVG path 做色相抖动动画；段末整层过渡到 #000，仅中央一行小号白字",
+     "raw_key": "silhouette_night_raid"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "talking_head_two_shot",
+   "name": "同框与外景开场",
+   "category": "E",
+   "definition": "两人同框（主持人加嘉宾或名人）在事件现场开场，或主持人在实景前用动作引出主题。",
+   "trigger": "有名人、有现场、有强反差的时候。",
+   "params": {
+    "首刀": "约 4.7 s（实测：小Lin说）、72.9 s（实测：星球研究所）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍。纯动效片无法替代，只能改为「结果前置」的画面。",
+   "portability": "纯动效片不适用",
+   "caution": "出镜人肖像是识别符号。",
+   "id": "MR-059",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      0,
+      8
+     ],
+     "name": "自拍双人气口冷开场",
+     "trigger": "片头第一帧",
+     "what": "手持自拍双人同框，边走边说，字幕口语化推进，中段插入喷烟笑场",
+     "rebuild": "实拍素材才有；纯动效片可用两张人物照 + 手持抖动（transform 微旋转循环）+ 逐句弹出的口语字幕替代",
+     "raw_key": "cold_open_selfie_two_shot"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      64.3,
+      72.3
+     ],
+     "name": "暖光受访者 × 演播室双场景",
+     "trigger": "从「我只有这一段」过渡到别人家的旧盘",
+     "what": "暖黄房间里家庭收藏者低头看盘，与演播室口播交替；72.3 切电脑文件列表截图（可见 IMG_7742.jpg 文件名）",
+     "rebuild": "两个色温对立的场景（演播室冷白 vs 受访暖黄）交替，字幕样式统一；截图段用浏览器窗口组件复刻",
+     "raw_key": "dual_scene_interview"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "product_beauty_macro",
+   "name": "产品美图与微距",
+   "category": "E",
+   "definition": "产品特写、盘面彩虹、芯片安装、设备铭牌等微距实拍，信息量大、质感强。",
+   "trigger": "引入产品；讲到材质与工艺。",
+   "params": {
+    "单镜": "1–3 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片用矢量图与光影渐变近似。",
+   "portability": "纯动效片只能近似",
+   "caution": "无。",
+   "id": "MR-060",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1Tt421j7uR",
+     "author": "老石谈芯",
+     "title": "一颗CPU芯片卖十万！AMD到底凭什么？",
+     "t_sec": [
+      4.2,
+      7.7
+     ],
+     "name": "装机微距插入",
+     "trigger": "钩子揭答案（用的什么 CPU）",
+     "what": "手指压下服务器插槽拉杆、放入芯片的微距实拍，底部字幕同步给出型号与「每颗6.5万元」",
+     "rebuild": "实拍素材才有；纯动效片可用芯片俯视 SVG + 插槽线框，压杆做 rotate 约 30 度、0.6 秒 ease-out 的旋转替代",
+     "raw_key": "macro_cpu_install_insert"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      16.1,
+      24.1
+     ],
+     "name": "彩虹盘面微距",
+     "trigger": "引入「家里的光盘已经坏了」",
+     "what": "红色「囍」字盘面与异形盘的彩虹反射微距，整体压暗只留高光条",
+     "rebuild": "实拍素材才有；纯动效替代：黑底圆盘 + conic-gradient 多色高光条缓慢扫过",
+     "raw_key": "iridescent_disc_macro"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      231.4,
+      235.4
+     ],
+     "name": "设备铭牌微距",
+     "trigger": "介绍 VCD/LD 老设备",
+     "what": "机身上「Video CD/LaserDisc」铭牌与舱门缝隙的浅焦特写（镜头移动过程为推断）",
+     "rebuild": "实拍素材才有；替代做法：深色底 + 铭牌文字卡片缓慢横移（transform: translateX，5 秒量级）",
+     "raw_key": "equipment_macro_insert"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      918.2,
+      921.2
+     ],
+     "name": "微距产品 + 设置页同框",
+     "trigger": "讲 SIM 卡规格",
+     "what": "左侧微距 SIM 卡托与黄色花形取卡针，右侧手机设置页「管理SIM卡」，字幕压底部",
+     "rebuild": "左右分栏：左产品特写图、右界面 mockup；一帧讲完一个规格，替代口播空镜",
+     "raw_key": "product_macro_ui_combo"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "staged_demo",
+   "name": "置景演示",
+   "category": "E",
+   "definition": "为验证一个结论搭场景做实验：折叠耐久试验机、修复工序连拍、关灯巡游、暗房旋转演示。",
+   "trigger": "需要「眼见为实」的实证；视频的核心卖点。",
+   "params": {
+    "长度": "按实验节奏，通常 10–40 s 一段（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用动画演示替代但要标「示意」。",
+   "portability": "纯动效片只能做示意版",
+   "caution": "实验条件要交代清楚，避免误导。",
+   "id": "MR-061",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      208,
+      274
+     ],
+     "name": "关灯叙事段",
+     "trigger": "展示夜间自主工作",
+     "what": "环境全黑，红色灯带与桶底红光成为唯一光源，长镜头",
+     "rebuild": "纯动效片对应「暗场 + 单一高亮色」的强调段",
+     "raw_key": "lights_off_sequence"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      200.9,
+      208.9
+     ],
+     "name": "暗房光盘旋转演示",
+     "trigger": "引出「光盘不只有CD一种类型」",
+     "what": "近黑环境里一束光照亮木座上旋转的光盘，长镜头",
+     "rebuild": "纯动效替代：黑底 + 圆盘慢速旋转（CSS animation，转速约 3 秒/圈）+ 单侧线性高光",
+     "raw_key": "darkroom_disc_spin_demo"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      321.5,
+      393.8
+     ],
+     "name": "修复工序连拍",
+     "trigger": "进入修复师段落",
+     "what": "工作台上喷液、擦拭、打磨机上盘面出现彩虹反光，镜头 2–3 秒一切（5:15–5:30 达到每 15 秒 11 刀）",
+     "rebuild": "分步步骤卡：每步一个全屏画面 + 底部字幕；打磨机彩虹反光用旋转 conic-gradient 模拟",
+     "raw_key": "repair_process_sequence"
+    },
+    {
+     "card_id": "vt-bilibili-BV1oQ4y1f7yd",
+     "author": "NOV姐姐",
+     "title": "【竖屏】真正的曹賊居然是！？变黄不是你的错！为什么世间万物都会不约而同地走向黄色？什么是氧化？什么是自由基？我们为什么不可避免地老去？",
+     "t_sec": [
+      111.3,
+      115.1
+     ],
+     "name": "手持实物道具讲解",
+     "trigger": "讲『每个细胞都有一张可以修改的图纸』",
+     "what": "出镜者手持印有双螺旋图案的白色长带实物，边说边展示，随后点出『叫做DNA』",
+     "rebuild": "实拍素材才有；纯动效片可用 SVG 双螺旋长带从画面侧边递入（translateX + 轻微摆动）替代",
+     "raw_key": "handheld_prop_demo"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "prop_gag",
+   "name": "道具喜剧",
+   "category": "E",
+   "definition": "用道具做笑点：拟人化的垃圾桶、纸板笑脸、酒渍字母、复古电视壳。",
+   "trigger": "科普或评测片里的情绪调节；转场。",
+   "params": {
+    "时长": "1–3 s 一个梗（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用自绘角色或图标动画替代。",
+   "portability": "纯动效片可做替代版",
+   "caution": "无。",
+   "id": "MR-062",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      411.6,
+      418.9
+     ],
+     "name": "酒渍字母彩蛋",
+     "trigger": "进入荧光章节前",
+     "what": "深色桌面酒渍自然构成字母「Fuc」，字幕逐字揭出，再由口播抛出「包含这三个字母最简单的单词就是」",
+     "rebuild": "实拍彩蛋；纯动效可用深色底手写体字母按 blur→清晰逐个显形替代",
+     "raw_key": "liquid_letters_gag"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      78,
+      80
+     ],
+     "name": "拟人化道具",
+     "trigger": "制造笑点",
+     "what": "垃圾桶贴活动眼睛、装毛绒腿",
+     "rebuild": "贴纸式元素 + 轻微摆动动画（rotate 正负 3 度循环）",
+     "raw_key": "anthropomorphic_props"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "cv_detection_overlay",
+   "name": "检测框与轨迹线",
+   "category": "E",
+   "definition": "在实拍上叠机器视觉风格的检测框、关键点与轨迹线，暗示「被识别」「被测量」。",
+   "trigger": "讲识别、测量、追踪类技术。",
+   "params": {
+    "线宽": "2 px，角标式方框（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "SVG 覆盖层：四角框 + 十字标记 + 时间码；坐标按时间码插值。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-063",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      48.9,
+      49.5
+     ],
+     "name": "检测框与轨迹线",
+     "trigger": "展示视觉识别能力",
+     "what": "画面内有蓝框标签「bottle—KpDY:0.5」和青色运动轨迹线",
+     "rebuild": "绝对定位的描边框 + 标签 + SVG path 描边生长动画",
+     "raw_key": "cv_detection_overlay"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      42,
+      43
+     ],
+     "name": "线框扫描可视化",
+     "trigger": "展示建图或定位",
+     "what": "白色线框勾勒出的房间轮廓与扫描面",
+     "rebuild": "线框 SVG + 自下而上的扫描高亮条",
+     "raw_key": "lidar_sweep_viz"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "deadpan_reaction_cut",
+   "name": "面无表情反应特写",
+   "category": "E",
+   "definition": "紧接一个荒诞或失败的结果，切出镜者面无表情的特写。",
+   "trigger": "实验翻车、结论反直觉时；每 1–2 分钟最多一次（判断）。",
+   "params": {
+    "时长": "0.8–1.5 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片可用自绘表情或定格插画替代。",
+   "portability": "纯动效片可做替代版",
+   "caution": "无。",
+   "id": "MR-064",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JiVb6EEi7",
+     "author": "毕导",
+     "title": "【毕导】这是什么妖术？酒在坛子里是绿色，舀出来瞬间变红！",
+     "t_sec": [
+      2.5,
+      3.5
+     ],
+     "name": "口播否定特写",
+     "trigger": "抛出提问后",
+     "what": "近景脸怼镜头说「错 它是红色」这类短句，画面不给任何解释",
+     "rebuild": "剪辑手法；图文版对应「一句话否定+不解释」，每轮问答控制在 2 秒内",
+     "raw_key": "deadpan_reaction_cut"
+    },
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      14.5,
+      15.5
+     ],
+     "name": "面无表情反应特写",
+     "trigger": "刚出现尴尬或荒诞事实之后",
+     "what": "广角贴脸特写、不说话、停约 1 秒",
+     "rebuild": "剪辑手法；文字版对应「单独一帧只留一句冷吐槽」",
+     "raw_key": "deadpan_reaction_cut"
+    }
+   ],
+   "instance_count": 2
+  },
+  {
+   "key": "light_line_set",
+   "name": "灯线与立体字置景",
+   "category": "E",
+   "definition": "用发光灯线搭几何网格、光圈墙、白色立体大字做拍摄背景，空间感强、辨识度高。",
+   "trigger": "评测棚拍；产品亮相与功能演示；福利抽奖段。",
+   "params": {
+    "实例": "影视飓风白棚绿色灯线网格与光圈墙、何同学灯线几何置景"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍置景；纯动效片可用透视网格线加发光描边模拟背景。",
+   "portability": "纯动效片可做背景模拟版",
+   "caution": "置景风格是团队的识别符号，只借手法不搬外观。",
+   "id": "MR-065",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      52,
+      58.7
+     ],
+     "name": "灯线几何置景",
+     "trigger": "成品亮相与功能演示",
+     "what": "深灰空间里用白色灯线拼出多边形轮廓，主体在中间",
+     "rebuild": "深色底 + 白色 2px 线条多边形，线条可做描边生长入场",
+     "raw_key": "light_line_set"
+    },
+    {
+     "card_id": "vt-bilibili-BV1cSec6tEux",
+     "author": "影视飓风",
+     "title": "选哪个？iPhone 18 Pro&Duo深度上手",
+     "t_sec": [
+      70.6,
+      74.1
+     ],
+     "name": "光圈墙置景",
+     "trigger": "福利段收尾",
+     "what": "出镜者身后是规则排布的发光圆孔墙面",
+     "rebuild": "CSS radial-gradient 网格墙 + 明暗呼吸动画（周期约 2 秒）；实拍置景才有，网页可用点阵光斑墙替代",
+     "raw_key": "light_circle_wall"
+    },
+    {
+     "card_id": "vt-bilibili-BV1xrnz6gEVD",
+     "author": "影视飓风",
+     "title": "折1万次，会坏吗？iPhone Duo深度评测",
+     "t_sec": [
+      854.5,
+      1237
+     ],
+     "name": "白色立体大字置景",
+     "trigger": "多个章节的场景背景（14:14、15:32、20:27 反复出现）",
+     "what": "摄影棚/街景中布置巨型白色立体字（可读出「奏合优化」「高级代…」「STOR BAS…」等局部），人物在字前演示",
+     "rebuild": "大号粗体字做 3D 挤出（多层 text-shadow 或 CSS 3D），作为背景道具置入场景照片或视频；字号占画面高度 1/3 以上",
+     "raw_key": "typographic_set_pieces"
+    }
+   ],
+   "instance_count": 3
+  },
+  {
+   "key": "broll_insert",
+   "name": "实拍空镜插入",
+   "category": "E",
+   "definition": "口播之间插入实拍空镜（工厂压片机、设备空镜、环境），提供呼吸与语境。",
+   "trigger": "讲到地点、流程、环境；口播段太长需要换画面。",
+   "params": {
+    "单镜": "2–4 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "实拍；纯动效片用插画或图标动画替代。",
+   "portability": "纯动效片只能替代",
+   "caution": "无。",
+   "id": "MR-066",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1QjhWzmEcC",
+     "author": "硬核的半佛仙人",
+     "title": "【半佛】营养工厂，暴打保健品",
+     "t_sec": [
+      384.6,
+      386.6
+     ],
+     "name": "工厂实拍插入",
+     "trigger": "讲「营养工厂自此诞生」",
+     "what": "压片机出片实拍（黑底居中近满幅），是全片少见的非梗图实拍",
+     "rebuild": "实拍素材才有；纯动效片可用等距插画 + 传送带位移动画替代",
+     "raw_key": "factory_broll_insert"
+    },
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      16.6,
+      25.5
+     ],
+     "name": "长杆夹捞+根系特写",
+     "trigger": "讲「为什么清不掉」",
+     "what": "白T工人在坝顶用长杆三爪夹夹起水葫芦，紧接根系成绺垂落的特写，给「根长难清」以实物证据",
+     "rebuild": "实拍素材才有；纯动效片可用 SVG 画「夹爪+须根」示意图，夹爪做合拢旋转、须根用多条 path 描边生长模拟，或用局部放大（transform: scale）替代特写",
+     "raw_key": "tool_demo_closeup"
+    },
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      30.1,
+      40.4
+     ],
+     "name": "钩绳拖拽跟拍",
+     "trigger": "讲解法",
+     "what": "带钩绳索钩住水葫芦丛用力拖拽，34–37.6 秒画面里绳索横过水面拉动植物团，向溢洪道方向送走",
+     "rebuild": "实拍素材才有；纯动效片可用一条 SVG path 当绳、植物团沿路径做阻尼位移表现拉力，终点对准溢洪道口",
+     "raw_key": "rope_drag_follow"
+    }
+   ],
+   "instance_count": 3
+  },
+  {
+   "key": "sponsor_block_parity",
+   "name": "广告段视觉同构",
+   "category": "F",
+   "definition": "广告段沿用正片的字体、角标、配色与剪辑节奏，把产品特性卡、实测拼版、界面微距做成和正片一样的内容，降低跳出。",
+   "trigger": "口播视频的中段植入。",
+   "params": {
+    "位置": "全片 40–60% 处（实测：小Lin说 8:48、影视飓风光盘片 7:54 与 12:03）",
+    "时长": "20–45 s（实测：小Lin说约 42 s；光盘片两段各约 24–27 s）"
+   },
+   "cost": "需实拍素材",
+   "build": "广告段与正片共用同一套卡片组件，只换内容；入口用一句口播转场。",
+   "portability": "纯动效片可用同一套组件做植入卡",
+   "caution": "必须按平台与法规标明广告；保健、医疗、金融类有额外资质要求；功效表述不得超范围。",
+   "id": "MR-067",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1JDMQzUEwy",
+     "author": "老师好我叫何同学",
+     "title": "【何同学】为了不用倒垃圾，我们做了这个...",
+     "t_sec": [
+      280.7,
+      293.7
+     ],
+     "name": "广告段视觉同构",
+     "trigger": "进入植入",
+     "what": "产品美图、UI 微距、霓虹中英文标题，与正片同一套配色",
+     "rebuild": "广告卡沿用正片组件，只换文案与产品图；需加广告标识",
+     "raw_key": "sponsor_visual_parity"
+    },
+    {
+     "card_id": "vt-bilibili-BV19EEizDEc4",
+     "author": "小Lin说",
+     "title": "全球第一网红，一边撒钱，一边赚钱，how？",
+     "t_sec": [
+      528,
+      564
+     ],
+     "name": "广告段实测拼版 + 特性卡",
+     "trigger": "8:48 进入植入",
+     "what": "主持人办公室实测椅子（盘坐/蹲坐三分屏拼版、圆角描边容器），配特性卡「腰椎双向支撑」「魔术臂」与大屏品牌数据页，左下角沿用正片同款角标位",
+     "rebuild": "多画面网格布局 + 圆角描边容器；特性卡为左侧图标 + 右侧短句，逐个淡入；广告标识必须保留",
+     "raw_key": "sponsor_feature_card"
+    },
+    {
+     "card_id": "vt-bilibili-BV1ymux6BEFU",
+     "author": "影视飓风",
+     "title": "家里的旧光盘，为什么播不出来了？",
+     "t_sec": [
+      482.2,
+      490.2
+     ],
+     "name": "学习平板 UI 微距广告",
+     "trigger": "广告段（7:54 起出镜者手持产品引入）",
+     "what": "学习平板（AI 学习机）界面微距：「知识总结」课程卡、英语分级阅读列表、12:15 处「AI 智能学伴」主界面；画面顶部有「…均为AI数字人形象」合规小字；品牌名未读清〔?〕",
+     "rebuild": "广告段沿用正片字幕与机位，只插入产品 UI 截图卡；UI 卡用大圆角设备框 + 内嵌截图；需按平台要求标注广告",
+     "raw_key": "sponsor_ui_closeup"
+    },
+    {
+     "card_id": "vt-youtube-eNkxTjirY-Q",
+     "author": "Cleo Abram",
+     "title": "The Sun Is Weirder Than You Think（太阳比你以为的更怪）",
+     "t_sec": [
+      1082.6,
+      1094
+     ],
+     "name": "片尾赞助卡",
+     "trigger": "正片结束、报赞助与会员",
+     "what": "左右分栏静态卡：左深绿、右浅灰绿；右栏自上而下 HUGE* logo、「MADE POSSIBLE BY」+ AT&T 标、圆形主持人头像配两侧绿色实心箭头",
+     "rebuild": "纯 HTML/CSS 版式卡；箭头可做左右轻推动画吸引点击（入场方式为推断）；复刻需按平台标注广告",
+     "raw_key": "sponsor_endcard"
+    }
+   ],
+   "instance_count": 4
+  },
+  {
+   "key": "sponsor_disclosure",
+   "name": "广告标识与合规条",
+   "category": "F",
+   "definition": "广告段常驻的 AD 角标，底部带广告进度条；出现 AI 数字人时顶部挂说明小字。",
+   "trigger": "任何商业合作段；使用 AI 生成形象或声音时。",
+   "params": {
+    "AD 角标": "右上角，贯穿广告段（实测：MKBHD 14:16–14:54）",
+    "进度条": "底部细条（实测：MKBHD）",
+    "AI 说明": "顶部一行小字（实测：影视飓风光盘片 8:05）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "固定角标组件加 SVG 进度条；合规小字由模板自动带出，不提供关闭开关。",
+   "portability": "纯动效片完全可做",
+   "caution": "广告须可识别；AI 生成内容须按《人工智能生成合成内容标识办法》标识。",
+   "id": "MR-068",
+   "instances": [
+    {
+     "card_id": "vt-youtube-hdMszZ2ah5Q",
+     "author": "Marques Brownlee",
+     "title": "Macbook PROLED Review: It's Not About That",
+     "t_sec": [
+      856.4,
+      894.4
+     ],
+     "name": "AD 角标 + 底部进度条",
+     "trigger": "进入广告段（14:16–14:54 持续显示）",
+     "what": "左下角白色「AD」角标 + 画面底部一条绿色细进度条；内容为暗场产品镜头与多配色配件网格（品牌不可辨）",
+     "rebuild": "广告段开头叠加左下角固定 chip 与底部约 3px 色条，整段不消失；广告标识属合规要求，复刻广告形态时必须保留并换成本平台要求的标法",
+     "raw_key": "sponsor_disclosure_bar"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "misdirect_then_reveal",
+   "name": "误导再反转",
+   "category": "G",
+   "definition": "先让观众按常识误读画面，再用一句解说反转（在溢洪道上拽绳子像在钓大鱼，其实是在清理水葫芦）。",
+   "trigger": "短视频开头 3–6 秒；画面本身有歧义时。",
+   "params": {
+    "误导时长": "约 5–6 s，然后一句「但其实」反转（实测：好奇万花筒 5.8 s）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑与文案配合；纯动效片可用歧义画面加反转字幕模拟。",
+   "portability": "纯动效片可做替代版",
+   "caution": "反转不能变成标题党，反转后必须给出真实信息。",
+   "id": "MR-069",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      0.1,
+      5.9
+     ],
+     "name": "误导式解说钩子",
+     "trigger": "钩子段",
+     "what": "画面只是人拽绳子，解说先往「捕捞大鱼」误导，5.8 秒用「但其实他是在清理…」反转（句序依据逐句字幕更替归纳）",
+     "rebuild": "文案手法而非动效：分镜上前几秒只给动作局部（手、绳、背影），误导句占满前 5 秒，反转句出现的瞬间切到真实对象全景（水葫芦垫）；HTML 版对应先给悬念大字、再切换卡片内容",
+     "raw_key": "misdirect_then_reveal"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "consequence_chain_cuts",
+   "name": "连锁因果快剪",
+   "category": "G",
+   "definition": "按因果链一镜一个结果地快剪（堆积、污染、资源化），每镜配一句字幕，几十秒内讲完一条论证链。",
+   "trigger": "短视频收尾的论证段；需要压缩讲因果时。",
+   "params": {
+    "单镜": "1–2 s（判断）"
+   },
+   "cost": "需实拍素材",
+   "build": "剪辑完成；字幕逐句跟随。",
+   "portability": "纯动效片可用图标动画序列替代",
+   "caution": "因果关系的表述要有依据。",
+   "id": "MR-070",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      41,
+      49.2
+     ],
+     "name": "堆积-污染-资源化连锁",
+     "trigger": "收尾论证",
+     "what": "下游河道水葫芦堆积镜头约 44.7 秒切入收割机抛洒作业镜头（该镜头更换未被切点检测计入，存在与否为推断），字幕连续给出「堆积→污染→是好的牲畜饲料→利用得当就不破坏」四步论证",
+     "rebuild": "剪辑+文案手法：三四个短镜头各配一句结论字幕，共用同一字幕模板；HTML 版可做成同层文案四连换、背景图对应切换",
+     "raw_key": "consequence_chain_cuts"
+    }
+   ],
+   "instance_count": 1
+  },
+  {
+   "key": "hard_out_on_action",
+   "name": "动作帧硬收",
+   "category": "G",
+   "definition": "在一个动作进行到一半时直接切黑收尾，不淡出，留利落感。",
+   "trigger": "短视频最后一镜。",
+   "params": {
+    "切点": "动作高峰帧（判断）"
+   },
+   "cost": "纯动效可复刻",
+   "build": "最后一帧后直接切黑，不加淡出。",
+   "portability": "纯动效片完全可做",
+   "caution": "无。",
+   "id": "MR-071",
+   "instances": [
+    {
+     "card_id": "vt-bilibili-BV1izumzeEpE",
+     "author": "好奇万花筒",
+     "title": "为什么要清理溢洪道上的水葫芦？ #科普 #解压 #水葫芦 #涨知识",
+     "t_sec": [
+      49.2,
+      51
+     ],
+     "name": "动作帧硬收",
+     "trigger": "结尾",
+     "what": "粉碎的水葫芦碎片抛洒空中的画面上叠结论句「就不会造成环境破坏」，无片尾包装、无互动引导，直接结束",
+     "rebuild": "最后一镜不淡出不加黑场，结论字幕常驻到最后一帧；HTML 版用最后一张图+固定字幕层收尾，时长控制在 1.5–2 秒",
+     "raw_key": "hard_out_on_action"
+    }
+   ],
+   "instance_count": 1
+  }
+ ],
+ "aliases": {
+  "subtitle_burned_in": [
+   "kinetic_subtitle"
+  ],
+  "keyword_pop": [
+   "anime_title_card",
+   "cause_tag_pop"
+  ],
+  "question_text_card": [],
+  "section_title_card": [
+   "glow_section_title",
+   "title_card_en_zh",
+   "chapter_brush_card"
+  ],
+  "neon_title_card": [],
+  "progress_chip": [],
+  "in_frame_annotation": [
+   "photo_frame_overlay",
+   "in_frame_data_annotation",
+   "team_arrow_annotate",
+   "photo_callout_overlay",
+   "protection_label_pins",
+   "thermal_readout_overlay",
+   "filename_segment_tint",
+   "arrow_travel_animation",
+   "on_screen_drawing_demo",
+   "dual_lock_plan_annotate",
+   "salinity_arrow_annotate",
+   "date_stamp_callout",
+   "aerial_tag_annotate",
+   "yellow_arrow_callout",
+   "top_note_annotation",
+   "tilted_label_icon_pop",
+   "stamp_claim_overlay"
+  ],
+  "source_attribution_badge": [
+   "archive_footage_label",
+   "source_watermark_chip",
+   "foreign_caption_kept"
+  ],
+  "vertical_text_banner": [
+   "vertical_char_rise"
+  ],
+  "statement_text_card": [
+   "black_screen_caption",
+   "dark_spotlight_bigchar"
+  ],
+  "end_card": [
+   "endcard_comment_bait",
+   "minimal_endcard",
+   "avatar_endcard",
+   "news_parody_endcard",
+   "synthwave_framed_outro",
+   "credits_over_footage",
+   "crt_ending_card",
+   "credits_bts_window",
+   "reference_card_then_endcard"
+  ],
+  "lyric_subtitle_over_montage": [
+   "lyric_subtitle_cinema"
+  ],
+  "big_number_emphasis": [],
+  "counter_overlay": [
+   "counting_number_card",
+   "milestone_counter_card",
+   "floor_counter_overlay"
+  ],
+  "dark_stat_card": [
+   "black_circle_stat_card"
+  ],
+  "chart_grow": [
+   "donut_chart_grow",
+   "cc_cv_curve_chart",
+   "ac_waveform_overlay",
+   "waveform_overlay",
+   "standby_power_measure_bar"
+  ],
+  "compare_split": [
+   "split_screen",
+   "before_after_compare",
+   "card_row_compare",
+   "table_highlight_compare",
+   "thermal_compare_card",
+   "micro_texture_triptych",
+   "disc_capacity_compare",
+   "zoom_panel_compare",
+   "aspect_ratio_demo",
+   "labeled_compare_chips",
+   "evidence_table_insert"
+  ],
+  "schematic_diagram": [
+   "schematic_callouts",
+   "cutaway_3d_compare",
+   "block_diagram_build",
+   "flat_concept_diagram",
+   "energy_level_diagram",
+   "whiteboard_icons",
+   "pit_texture_diagram",
+   "layered_disc_lineart",
+   "step_flow_diagram",
+   "chip_flow_diagram",
+   "dark_xray_green_nodes",
+   "pixel_grid_click",
+   "random_walk_polyline",
+   "dashed_bubble_diagram",
+   "particle_fusion_chain",
+   "terrain_peel_reveal",
+   "lock_staircase_3d",
+   "chamber_section_3d",
+   "white_diagram_card_sticker",
+   "whiteboard_doodle_card"
+  ],
+  "process_list_card": [
+   "icon_list_overlay",
+   "feature_checklist_card",
+   "keyword_tag_card",
+   "spec_list_reveal",
+   "ceo_grid_seat_fill",
+   "bullet_list_pop_in"
+  ],
+  "timeline_animation": [
+   "timeline_generation_cards"
+  ],
+  "spec_badge_overlay": [
+   "spec_chip_card"
+  ],
+  "quantity_visualization": [
+   "size_compare_label",
+   "you_are_here_label",
+   "host_to_cg_handoff",
+   "label_transfer_compare",
+   "herd_rush_in"
+  ],
+  "evidence_document_insert": [
+   "chat_screenshot_evidence",
+   "price_compare_screenshot",
+   "certificate_insert",
+   "paper_scan_highlight",
+   "warning_label_closeup",
+   "form_scribble_edit"
+  ],
+  "chat_bubble_pop": [
+   "chat_bubble_stack"
+  ],
+  "pip_insert": [
+   "avatar_reaction_pop",
+   "expert_interview_pip"
+  ],
+  "device_mockup_screen": [
+   "device_screen_pip",
+   "nested_screen_cold_open",
+   "screen_in_screen_pullback",
+   "rumor_clip_in_phone_mockup"
+  ],
+  "meme_flash": [
+   "top_caption_meme",
+   "meme_burned_in_caption",
+   "archive_footage_gag",
+   "meme_screencap_insert"
+  ],
+  "archive_footage": [
+   "archive_osd_insert",
+   "archive_homevideo_coldopen"
+  ],
+  "screenshot_insert": [
+   "ui_screenshot_insert",
+   "floating_channel_card",
+   "web_page_screen_record",
+   "ui_touch_demo"
+  ],
+  "stylized_3d_concept": [
+   "glow_chip_render"
+  ],
+  "sketch_wall_collage": [],
+  "jump_cut": [
+   "studio_talking_head_jumpcut"
+  ],
+  "single_take_opener": [
+   "long_take_close_monologue"
+  ],
+  "subsecond_montage": [
+   "rapid_touch_montage",
+   "plume_shock_reveal"
+  ],
+  "flash_transition": [
+   "overexposure_flash_transition",
+   "color_bars_bumper"
+  ],
+  "whip_pan_transition": [],
+  "foreground_wipe": [
+   "ribbon_sweep"
+  ],
+  "freeze_frame_desaturate": [
+   "full_bleed_cold_open"
+  ],
+  "dissolve_montage": [
+   "era_prop_stillscape",
+   "night_storefront_callback"
+  ],
+  "slowmo_macro_insert": [
+   "dark_lid_reveal"
+  ],
+  "chapter_transition_break": [
+   "chapter_rebrand_cut"
+  ],
+  "talking_head_two_shot": [
+   "cold_open_selfie_two_shot",
+   "dual_scene_interview"
+  ],
+  "studio_talking_head": [],
+  "product_beauty_macro": [
+   "iridescent_disc_macro",
+   "macro_cpu_install_insert",
+   "equipment_macro_insert",
+   "product_macro_ui_combo"
+  ],
+  "staged_demo": [
+   "repair_process_sequence",
+   "darkroom_disc_spin_demo",
+   "lights_off_sequence",
+   "handheld_prop_demo"
+  ],
+  "prop_gag": [
+   "anthropomorphic_props",
+   "liquid_letters_gag"
+  ],
+  "cv_detection_overlay": [
+   "lidar_sweep_viz"
+  ],
+  "deadpan_reaction_cut": [],
+  "hand_drawn_writeon": [],
+  "brand_intro_sting": [
+   "brand_glitch_transition",
+   "glitch_loading_intro",
+   "mascot_transition_card",
+   "brand_flash_cards"
+  ],
+  "mindmap_branch_pop": [],
+  "concept_metaphor_animation": [
+   "sun_cutaway_probe_dive",
+   "bitrate_3d_deck",
+   "film_stack_3d",
+   "data_monument_metaphor",
+   "doodle_sticker_metaphor_chain"
+  ],
+  "formula_stepwise": [],
+  "card_fan": [
+   "rumor_chapter_card_fan",
+   "phone_mockup_fan"
+  ],
+  "ui_mockup_card": [
+   "ui_menu_mock_card"
+  ],
+  "avatar_host_card": [
+   "avatar_greeting_card"
+  ],
+  "light_line_set": [
+   "typographic_set_pieces",
+   "light_circle_wall"
+  ],
+  "broll_insert": [
+   "factory_broll_insert",
+   "tool_demo_closeup",
+   "rope_drag_follow"
+  ],
+  "sponsor_block_parity": [
+   "sponsor_visual_parity",
+   "sponsor_feature_card",
+   "sponsor_ui_closeup",
+   "sponsor_endcard"
+  ],
+  "sponsor_disclosure": [
+   "sponsor_disclosure_bar"
+  ],
+  "map_animation": [
+   "route_banner_map",
+   "night_globe_arcs"
+  ],
+  "misdirect_then_reveal": [],
+  "consequence_chain_cuts": [],
+  "hard_out_on_action": [],
+  "cutout_sticker_overlay": [
+   "sticker_color_swap",
+   "big_center_sticker_oxidize",
+   "comic_emphasis_marks",
+   "character_ball_sticker"
+  ],
+  "rank_countdown": [
+   "rank_countdown_cards"
+  ],
+  "wide_pan_infographic": [
+   "chart_pan_timeline"
+  ],
+  "impact_zoom": [
+   "zoom_punch"
+  ],
+  "page_roll_transition": [
+   "scroll_page_roll"
+  ],
+  "gag_prop_insert": [
+   "atm_treasury_gag"
+  ],
+  "silhouette_tone_shift": [
+   "silhouette_night_raid"
+  ],
+  "cover_reveal": [
+   "scroll_burn_reveal"
+  ]
+ },
+ "hook_patterns": [
+  {
+   "id": "H-01",
+   "name": "结果先行（成品就在画面里）",
+   "how": "第一句直接说做成了什么，画面里就是成品本身；先给结论，再回头讲为什么和怎么做。",
+   "example": "何同学：第 0 秒站在堆满垃圾桶的办公室里说「为了让大家不倒垃圾，我们做了 20 个任性的垃圾桶」→ 0:03 霓虹品牌卡 → 0:04–0:15 痛点快剪。",
+   "cards": [
+    "vt-bilibili-BV1JDMQzUEwy"
+   ],
+   "reuse": "项目型、创客型选题；脚本第一句写结果，不写铺垫。"
+  },
+  {
+   "id": "H-02",
+   "name": "对照悬念（手里拿着 A 和 B 抛问）",
+   "how": "把要比较的两个对象同时拿在手里，第一句就是「A 和 B 会有差别吗」，并当场宣布要实测。",
+   "example": "影视飓风折叠：0:00 特写配字幕「既然是折叠屏」→ 白棚全景，手持 0 次与 500 次的两台机抛问 → 12.5 s 地面浮出折叠计数；前 32 秒不切镜头。",
+   "cards": [
+    "vt-bilibili-BV1xrnz6gEVD"
+   ],
+   "reuse": "评测、对比类选题的标准开场；同机位一镜可以撑到 30 秒。"
+  },
+  {
+   "id": "H-03",
+   "name": "反常识提问 + 立即否定",
+   "how": "问观众一个看起来答案很显然的问题，两秒内说「错」，再问一遍再反转；全程不给解释。",
+   "example": "毕导：绿杯「这杯酒是什么颜色」→「错 它是红色」→ 棕杯 →「错 它是绿色」→ 两烧杯并排「这是什么魔法吗?」。",
+   "cards": [
+    "vt-bilibili-BV1JiVb6EEi7"
+   ],
+   "reuse": "「大家都以为…其实…」类选题；反转两次为宜。"
+  },
+  {
+   "id": "H-04",
+   "name": "物证先行（现成影像当案发现场）",
+   "how": "不出人、不出片名，第 0 秒直接播放一段现成影像（老录像、谣言视频、无关的猫），把案发现场摆出来，几秒后才切口播接话。",
+   "example": "影视飓风光盘：2002 年家庭录像（6 岁小孩对镜头说「各位好 我是乐乐」，带 DV 时间码），0:05 抛信息差「我只有这一段」，0:11.5 才切演播室；差评君：3D 手机壳里播放竖屏谣言视频 → 0:04.6 微信群聊气泡逐条弹出 → 0:13.2 绿色气泡「其实不是这样的」；半佛：猫拍鱼池 4 s → 定格黑白 + 大字卡「不割韭菜 做什么保健品？」。",
+   "cards": [
+    "vt-bilibili-BV1ymux6BEFU",
+    "vt-bilibili-BV1nTXaBpEW2",
+    "vt-bilibili-BV1QjhWzmEcC"
+   ],
+   "reuse": "谜题型、辟谣型、观点型选题；物证要真实并标来源。"
+  },
+  {
+   "id": "H-05",
+   "name": "顶流同框 / 名人梗",
+   "how": "第 0 秒把最有名的人、最贵的物或最有梗的事放进画面，用身份本身抓人，再抛出一个具体问题。",
+   "example": "小Lin说：与 MrBeast 自拍同框挥手「哈喽 朋友们…就是全世界最大的网红 MrBeast」→ 0:08 场馆与 500 万美元现金舞台；老石谈芯：「当年王思聪花100万组的电脑」三人围观 → 出镜抛问「你知道用的什么CPU吗」→ 装 CPU 微距 + 浮层卡（6.5 万元 / 64 核 / 2.45GHz）→ 竖排「地表最强」。",
+   "cards": [
+    "vt-bilibili-BV19EEizDEc4",
+    "vt-bilibili-BV1Tt421j7uR"
+   ],
+   "reuse": "人物、产品选题；名人画面须有使用依据并挂来源角标。"
+  },
+  {
+   "id": "H-06",
+   "name": "生活例子现场演示",
+   "how": "不先报观点，先给两个谁都见过的日常变化，把抽象概念变成看得见的画面。",
+   "example": "NOV姐姐：白色球鞋贴图摆在胸前原地变黄「白色的球鞋放久了 是黄色的」→ 切开的苹果贴图果核渐深 → 0:06.5 从物到人 → 0:09.2 彩条测试卡 → 设问链。",
+   "cards": [
+    "vt-bilibili-BV1oQ4y1f7yd"
+   ],
+   "reuse": "竖屏口播；贴图用抠图叠层即可实现，成本极低。"
+  },
+  {
+   "id": "H-07",
+   "name": "主持人一句被打断 + 数量 CG",
+   "how": "主持人刚开口说半句话就被 CG 画面打断，把一个巨大数量直接演出来，再用「多吗？」自问自答继续加码。",
+   "example": "星球研究所：『这里是』→ 5000 吨榴莲从办公楼立面倾泻 → 航拍屋顶铺满 →『如果一天吃一个』『能吃上6000年』→『多吗？』→ 0:09.5 海上货轮；Cleo Abram：出镜 1 s → CG 探针扎进太阳剖面 →「5,500°C」→ 米粒特写标出「FRANCE」→ 0:15「170,000 YEARS」。",
+   "cards": [
+    "vt-bilibili-BV1fYes6xEmq",
+    "vt-youtube-eNkxTjirY-Q"
+   ],
+   "reuse": "科普里的尺度、数量、温度类信息；三连递进：数量 → 换算 → 再加码。"
+  },
+  {
+   "id": "H-08",
+   "name": "屏中屏嵌套揭示",
+   "how": "出镜者不是直接出镜，而是先出现在一块屏幕里说话，镜头拉开才揭示那是样机，随后层层嵌套。",
+   "example": "影视飓风 iPhone 18：出镜者嵌在手机屏里说「其实面对折叠手机…我为什么不买一个好的直板手机，再加上一个平板，而要买它」→ 约 3 s 拉开露出样机 → 平板特写 → 手机屏框 → 约 7 s 壁炉前出镜；MKBHD：黑底红色「Loading」故障字 + logo（0–2.5 s）→ 口播画面逐级缩进 MacBook 屏幕再拉出全机（4.5–7.5 s）。",
+   "cards": [
+    "vt-bilibili-BV1cSec6tEux",
+    "vt-youtube-hdMszZ2ah5Q"
+   ],
+   "reuse": "设备、App、屏幕类选题；HTML/CSS 的嵌套容器即可复刻。"
+  },
+  {
+   "id": "H-09",
+   "name": "仿真界面卡开场",
+   "how": "第 0 秒把一个观众熟悉的界面（清晰度菜单、设置页）复刻成卡片摆出来，高亮有问题的那一项。",
+   "example": "柴知道：深色星空底上两张仿真的视频网站清晰度菜单卡，「蓝光 1080P」高亮，中央「1080P」大字 → 紫色织带斜穿、平台 logo 滑入 → 大字变「蓝光 1080P」→《教父》双帧对比 → 真人出镜 + 提问卡「到底怎么样 才算是蓝光？」。",
+   "cards": [
+    "vt-bilibili-BV1nW4y1V7kR"
+   ],
+   "reuse": "讲 App、平台、功能、条款类选题；界面卡可以与后文的图解共用一套组件。"
+  },
+  {
+   "id": "H-10",
+   "name": "误导解说反转",
+   "how": "画面本身有歧义，解说故意把观众往错误方向带，5–6 秒后一句「但其实」反转。",
+   "example": "好奇万花筒：0.03 s 黄字标题「为什么要清理/溢洪道上的水葫芦?」→ 工人拽绳子，字幕「你可能还以为…是捕捞到了大鱼之类的巨物」→ 5.8 s 反转「其实在清理水葫芦」。",
+   "cards": [
+    "vt-bilibili-BV1izumzeEpE"
+   ],
+   "reuse": "竖屏短视频前 6 秒；反转后必须立刻给真实信息。"
+  },
+  {
+   "id": "H-11",
+   "name": "一图流横移 + 定格问题",
+   "how": "品牌卡之后直接摊开一张宽幅信息图横移，用横移交代全貌，终点定格到一个数字并抛出问题句。",
+   "example": "混知：0–3.4 s 白底品牌卡 → 3.5 s「中国古代国祚对比图」帝王举年数木牌横移 → 12.5 s 放射线爆闪 → 825 木牌 → 13.5 s「那这好好的西周咋就变成东周了呢？」。",
+   "cards": [
+    "vt-bilibili-BV1qV411r7EQ"
+   ],
+   "reuse": "清单、榜单、历史、对比类选题；竖屏尤其合适，横移可以解决竖屏宽度不足。"
+  }
+ ],
+ "hook_observations": [
+  "16 条全部在前 15 秒给了一个看得见的证据（成品、数字、反常画面、名人、界面），先演后讲；其中只有混知（0–3.4 s）与 MKBHD（0–2.5 s）先把品牌卡放在最前面，其余 14 条把品牌元素放在钩子之后或不出现。",
+  "自我介绍不抢第 0 秒：半佛的形象卡放在钩子之后（0:08–0:12），何同学第一句之后才出品牌卡（0:03），Cleo Abram 的品牌卡放到 1:02 冷开场之后。",
+  "开头 15 秒的刀数分两派：多刀快剪（Cleo Abram 8 刀、何同学 8、老石谈芯 5、半佛 5、小Lin说 4、影视飓风光盘 3）用一个接一个的画面抓人；少刀长镜（影视飓风折叠 0、iPhone 18 0、MKBHD 1、毕导 1、差评君 1、好奇万花筒 1）用一句话和一个画面撑住。",
+  "连续动画（柴知道、混知）和 CG 融合的片子（星球研究所）不靠切镜头推进，镜头切点检测在这类片子上会读成很慢甚至漏切，要看各卡的画面内部变化记录。",
+  "以上刀数来自 480p 分析副本上的镜头切点检测（硬切阈值 0.3），是估计值，不是逐帧的剪辑表。"
+ ],
+ "structure_patterns": [
+  {
+   "id": "SP-01",
+   "name": "对照实测评测",
+   "applies": "数码产品评测、任何 A/B 对照",
+   "beats": [
+    "钩子：对照悬念或嵌套揭示（0–30 s）",
+    "第一印象或产品蒙太奇（约 1 分钟）",
+    "分项实测 3–5 章，每项一张数据图，穿插玩梗镜头（占七到八成时长）",
+    "长镜结论，或行业档案与幕后（一到两成）",
+    "片尾"
+   ],
+   "graphics": "图表集中在实测数据章：充电折线、热成像对比、粗糙度曲线、跑分柱状图、风扇转速折线；其余以实拍和屏幕录制为主。",
+   "ads": "多数不中断：MKBHD 放片尾并挂 AD 角标和进度条；影视飓风 iPhone 18 在 0:59–1:17 插抽奖福利段；折叠未见广告段。",
+   "ending": "白底 logo 加「收工」、歌词字幕蒙太奇、挥手。",
+   "pacing": "7.0–17.1 切/分",
+   "cards": [
+    "vt-bilibili-BV1xrnz6gEVD",
+    "vt-bilibili-BV1cSec6tEux",
+    "vt-youtube-hdMszZ2ah5Q"
+   ],
+   "reuse": "脚本按「一节一个可量化的结论加一张图」写；玩梗镜头每两三分钟一个。"
+  },
+  {
+   "id": "SP-02",
+   "name": "谜题排查科普",
+   "applies": "「为什么会这样」类问题、辟谣、老物件与旧技术",
+   "beats": [
+    "把案发现场摆出来（物证或反常现象，0–20 s）",
+    "缘起与亲测复现",
+    "原理讲解（图形密度最高）",
+    "逐个假设排除，或逐条证据（实测、文件、现场）",
+    "真相与机理闭环",
+    "情绪化收尾：表演、静物长段或一句观点"
+   ],
+   "graphics": "原理段用流程图、剖面、能级、曲线；排查段用证据文件插屏和实验数据叠层。",
+   "ads": "影视飓风光盘两段（7:54–8:18、12:03–12:30），都放在情绪段之间；毕导、差评君未见广告段。",
+   "ending": "仿新闻播报、家庭录像快剪、暗房绿字「我们下次再见」。",
+   "pacing": "11.3–20.1 切/分",
+   "cards": [
+    "vt-bilibili-BV1JiVb6EEi7",
+    "vt-bilibili-BV1ymux6BEFU",
+    "vt-bilibili-BV1nTXaBpEW2"
+   ],
+   "reuse": "排查顺序按「最容易被想到的假设先排除」排；每排除一个给一张图或一次实测。"
+  },
+  {
+   "id": "SP-03",
+   "name": "概念课逐层论证",
+   "applies": "讲清一个概念：编码、码率、芯片架构、太阳",
+   "beats": [
+    "一个抓人的数字或反差",
+    "基础概念铺垫（定义卡、比喻）",
+    "3–8 个子问题逐层展开，每个子问题固定一种可视化",
+    "怎么判断、怎么用",
+    "总结或升华"
+   ],
+   "graphics": "全片都是图形：柴知道用比喻、公式分步、对比表；老石谈芯用年表、列表卡、散点图、架构积木；Cleo Abram 用 CG 示意、大数字卡、专家连线。",
+   "ads": "老石谈芯、柴知道未见广告段；Cleo Abram 片尾赞助卡（17:57–18:14）。",
+   "ending": "真人展示整理好的文档加电影混剪、霓虹标题加大字拆解卡、logo 加赞助卡。",
+   "pacing": "2.2–16.7 切/分，取决于用手绘连续动画还是出镜加 CG",
+   "cards": [
+    "vt-bilibili-BV1nW4y1V7kR",
+    "vt-bilibili-BV1Tt421j7uR",
+    "vt-youtube-eNkxTjirY-Q"
+   ],
+   "reuse": "先列子问题再选可视化，一个子问题只配一种图形，避免一节里换三种图。"
+  },
+  {
+   "id": "SP-04",
+   "name": "人物深访章节化",
+   "applies": "人物、公司、事件深度拆解",
+   "beats": [
+    "顶流同框冷开场",
+    "规模混剪与算账（数字卡压阵）",
+    "起家史",
+    "章节化拆解，画面一角常驻章节角标",
+    "中段广告",
+    "分析与方法论（图形密度最高）",
+    "商业与团队",
+    "彩蛋收尾"
+   ],
+   "graphics": "数据卡、里程碑卡、留存率曲线、环形图；章节角标贯穿全片。",
+   "ads": "8:48–9:30 永艺人体工学椅，广告段沿用正片的角标与剪辑节奏。",
+   "ending": "采访画面缩进黄边圆角卡，玩笑收场。",
+   "pacing": "24.9 切/分（本批最快）",
+   "cards": [
+    "vt-bilibili-BV19EEizDEc4"
+   ],
+   "reuse": "长片一定要有章节角标；广告放在第二个大章结束后。"
+  },
+  {
+   "id": "SP-05",
+   "name": "观点片证据链",
+   "applies": "行业评论、品牌故事（常见于商单）",
+   "beats": [
+    "无关素材加定格提问卡",
+    "人设卡自报家门",
+    "行业控诉：梗图快闪",
+    "破局者登场",
+    "证据链：聊天截图、比价、证书、对比表",
+    "透明与售后",
+    "对比收束",
+    "升华与道别"
+   ],
+   "graphics": "以梗图和截图为主，图形少；约 84% 的镜头是梗图快闪。",
+   "ads": "全片即品牌内容（营养工厂，疑似合作，未核验）。",
+   "ending": "回到开场同一张形象卡「我们下期再见」。",
+   "pacing": "14.1 切/分",
+   "cards": [
+    "vt-bilibili-BV1QjhWzmEcC"
+   ],
+   "reuse": "证据链每条一屏，先给文件再给结论；品牌内容必须做广告标识。"
+  },
+  {
+   "id": "SP-06",
+   "name": "创客项目纪实",
+   "applies": "自己做的东西、实验、改造",
+   "beats": [
+    "结果前置",
+    "痛点蒙太奇",
+    "想法可视化（三维小动画）",
+    "两到三轮迭代，每轮一个失败点",
+    "成品高光（灯光置景长段）",
+    "幕后自嘲",
+    "广告",
+    "片尾"
+   ],
+   "graphics": "三维动画、检测框与轨迹线、工程标注图、剖切对比。",
+   "ads": "4:40–4:55 海尔洗衣机，霓虹字与产品美图和正片同一套视觉。",
+   "ending": "霓虹灯管账号卡加 Credits 加评论区梗。",
+   "pacing": "19.3 切/分",
+   "cards": [
+    "vt-bilibili-BV1JDMQzUEwy"
+   ],
+   "reuse": "每一轮迭代都保留失败镜头，失败点是节奏的气口。"
+  },
+  {
+   "id": "SP-07",
+   "name": "工程纪录片式（「最」字章节）",
+   "applies": "工程、地理、大国重器",
+   "beats": [
+    "主持人一句被打断加数量 CG",
+    "运量或尺度转译",
+    "全局数据图（地图、纪念碑式 CG）",
+    "工程本体实拍",
+    "章节一「最大的」、章节二「落差最大的」依次展开",
+    "意义升华（地图放射弧线、日出）",
+    "credits"
+   ],
+   "graphics": "地图动画、三维示意、同标签跨画面对比、航拍画签。",
+   "ads": "无广告段。",
+   "ending": "三页 credits（嵌花絮小窗）加黑底互动致谢卡。",
+   "pacing": "10.6 切/分",
+   "cards": [
+    "vt-bilibili-BV1fYes6xEmq"
+   ],
+   "reuse": "每个「最」字章节都用同一个标签在不同画面对比（土方量 → 120 座金字塔）。"
+  },
+  {
+   "id": "SP-08",
+   "name": "竖屏短科普（单问题，3 分钟内）",
+   "applies": "视频号、抖音竖屏单条",
+   "beats": [
+    "例子钩子或标题闪帧（0–15 s）",
+    "设问链推进",
+    "比喻讲核心概念",
+    "后果或原因",
+    "清单、排行或连载主体",
+    "硬收或模板片尾"
+   ],
+   "graphics": "全部是轻量叠层：抠图贴纸、数字卡、全屏图形卡、卷轴翻页。",
+   "ads": "均未见广告段；片尾是平台三连或自有引流卡。",
+   "ending": "动作帧硬收、参考文献卡加挥手、三连屏加 credits 加引流卡。",
+   "pacing": "1.0–8.2 切/分（连载版靠画面内部变化推进）",
+   "variants": [
+    "实拍解说版：好奇万花筒 52 s，无人出镜，逐句硬字幕，动作帧硬收",
+    "出镜贴图版：NOV姐姐 185 s，单机位中景加抠图贴纸叠层加排行卡，参考文献卡收尾",
+    "漫画连载版：混知 184 s，卷轴容器一条目一梗，全片只有 3 个硬切"
+   ],
+   "cards": [
+    "vt-bilibili-BV1izumzeEpE",
+    "vt-bilibili-BV1oQ4y1f7yd",
+    "vt-bilibili-BV1qV411r7EQ"
+   ],
+   "reuse": "这是最接近视频号和抖音的原生形态；三分钟内只回答一个问题，主体做成清单或连载。"
+  }
+ ],
+ "rhythm_tiers": [
+  {
+   "id": "RT-1",
+   "name": "多刀快剪",
+   "range": "14–25 切/分",
+   "note": "出镜、实拍加资料混剪，切点就是信息点。",
+   "cards": [
+    "vt-bilibili-BV19EEizDEc4",
+    "vt-bilibili-BV1ymux6BEFU",
+    "vt-bilibili-BV1JDMQzUEwy",
+    "vt-bilibili-BV1cSec6tEux",
+    "vt-youtube-eNkxTjirY-Q",
+    "vt-bilibili-BV1xrnz6gEVD",
+    "vt-bilibili-BV1QjhWzmEcC"
+   ]
+  },
+  {
+   "id": "RT-2",
+   "name": "稳态讲解",
+   "range": "7–13 切/分",
+   "note": "口播段落长，靠图解和叠层推进。",
+   "cards": [
+    "vt-bilibili-BV1JiVb6EEi7",
+    "vt-bilibili-BV1nTXaBpEW2",
+    "vt-bilibili-BV1fYes6xEmq",
+    "vt-bilibili-BV1oQ4y1f7yd",
+    "vt-bilibili-BV1Tt421j7uR",
+    "vt-bilibili-BV1izumzeEpE",
+    "vt-youtube-hdMszZ2ah5Q"
+   ]
+  },
+  {
+   "id": "RT-3",
+   "name": "连续动画",
+   "range": "1–2 切/分（画面内部变化 6–8 次/分）",
+   "note": "几乎不切镜头，节奏靠元素逐个出现和容器内翻页。",
+   "cards": [
+    "vt-bilibili-BV1nW4y1V7kR",
+    "vt-bilibili-BV1qV411r7EQ"
+   ]
+  }
+ ],
+ "cards_covered": [
+  "vt-bilibili-BV1JiVb6EEi7",
+  "vt-bilibili-BV1nTXaBpEW2",
+  "vt-bilibili-BV1nW4y1V7kR",
+  "vt-bilibili-BV1JDMQzUEwy",
+  "vt-bilibili-BV1Tt421j7uR",
+  "vt-bilibili-BV19EEizDEc4",
+  "vt-bilibili-BV1fYes6xEmq",
+  "vt-bilibili-BV1ymux6BEFU",
+  "vt-bilibili-BV1cSec6tEux",
+  "vt-bilibili-BV1xrnz6gEVD",
+  "vt-bilibili-BV1QjhWzmEcC",
+  "vt-youtube-eNkxTjirY-Q",
+  "vt-youtube-hdMszZ2ah5Q",
+  "vt-bilibili-BV1izumzeEpE",
+  "vt-bilibili-BV1qV411r7EQ",
+  "vt-bilibili-BV1oQ4y1f7yd"
+ ],
+ "total_instances": 243
+}
