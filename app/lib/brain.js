@@ -14,7 +14,7 @@ import { db, getSetting, setSetting } from './db.js';
 import { nowStamp } from './time.js';
 import { log } from './logger.js';
 import { chat, resolveConfig } from './llm.js';
-import { startTeardownTask, listTasks } from './tasks.js';
+import { startTask, listTasks } from './tasks.js';
 
 const MAX_ROUNDS = 6;
 const MAX_DELEGATES_PER_TURN = 3;
@@ -27,6 +27,21 @@ const BRAIN_AGENTS = {
     kind: 'teardown',
     desc: '贴 B 站链接：平台代下音频（默认只取音频）→ 本地 whisper 转写 → 生成脚本拆解卡（draft，待确认）',
     input: ['url']
+  },
+  '定': {
+    kind: 'topics',
+    desc: '按 wx-topic-scout 方法论产出选题卡写入选题库（可带 brief 侧重）',
+    input: ['brief?']
+  },
+  '写': {
+    kind: 'draft',
+    desc: '为稿件写初稿：需要 article_id（已有稿）或 topic_id（从选题建稿）或 title（新建）',
+    input: ['article_id?|topic_id?|title', 'brief?']
+  },
+  '发': {
+    kind: 'publish',
+    desc: '把稿件推送公众号草稿箱（默认先封面再推送，不会群发）。必须先出确认卡，用户确认后才执行',
+    input: ['article_id', 'cover?(默认 true)']
   }
 };
 
@@ -54,6 +69,39 @@ export function ensureConversation() {
     row = { id: Number(info.lastInsertRowid) };
   }
   return row.id;
+}
+
+function conversationSummary(conversationId) {
+  const row = db.prepare('SELECT summary FROM conversations WHERE id = ?').get(conversationId);
+  return row?.summary || '';
+}
+
+/** 对话摘要压缩（module-plan C2-⑥）：超过 20 条后，把最旧的消息滚动压缩进 conversations.summary。
+    账本不丢（消息都在），只是大脑的上下文用摘要 + 最近 16 条。压缩失败降级为首行拼接，不阻塞对话。 */
+function maybeCompressHistory(conversationId) {
+  const total = db.prepare('SELECT COUNT(*) n FROM messages WHERE conversation_id = ?').get(conversationId).n;
+  if (total <= 20) return;
+  const overflow = db.prepare(
+    'SELECT role, kind, content FROM messages WHERE conversation_id = ? ORDER BY id ASC LIMIT ?'
+  ).all(conversationId, total - 16);
+  if (overflow.length < 4) return;
+  const prev = conversationSummary(conversationId);
+  const digest = overflow.map(m => `${m.role}/${m.kind}: ${String(m.content).slice(0, 120)}`).join('\n');
+  try {
+    assertBudget();
+    const res = chat({ messages: [
+      { role: 'system', content: '把一段工作对话压缩成 ≤200 字的纪要：保留了哪些决定、派了什么任务、还欠什么。只输出纪要正文。' },
+      { role: 'user', content: `已有纪要：${prev || '（无）'}\n\n新消息：\n${digest}` }
+    ], temperature: 0.2, maxTokens: 400 });
+    addTokens((res.usage.prompt_tokens || 0) + (res.usage.completion_tokens || 0));
+    db.prepare('UPDATE conversations SET summary = ? WHERE id = ?').run(String(res.message?.content || '').trim(), conversationId);
+    log.info('conversation compressed', { conversationId, overflow: overflow.length });
+  } catch (err) {
+    // 降级：截断拼接，不阻塞
+    db.prepare('UPDATE conversations SET summary = ? WHERE id = ?')
+      .run((prev + '\n' + digest).slice(-800), conversationId);
+    log.warn('conversation compress fallback', { conversationId, error: err.message });
+  }
 }
 
 export function appendMessage(conversationId, role, kind, content, payload = null, tokens = null) {
@@ -184,13 +232,21 @@ async function dispatchTool(name, args, ctx) {
       if (agent.kind === 'teardown' && !/BV[0-9A-Za-z]{8,12}/.test(String(input.url || ''))) {
         return { ok: false, text: '「拆」需要一条 B 站链接（BV 号），当前输入里没有。请用户补链接' };
       }
+      if (agent.kind === 'draft' && !Number(input.article_id) && !Number(input.topic_id) && !String(input.title || '').trim()) {
+        return { ok: false, text: '「写」需要 article_id / topic_id / title 之一。先问用户要写哪篇（或从哪张选题卡建稿），不要猜' };
+      }
+      if (agent.kind === 'publish' && !Number(input.article_id)) {
+        return { ok: false, text: '「发」需要 article_id。先问用户推哪篇稿件' };
+      }
       ctx.delegates += 1;
-      const { taskId } = startTeardownTask({
-        url: input.url, conversation_id: ctx.conversationId,
-        title: args.title || `拆解：${input.url.slice(0, 60)}`
+      const out = startTask({
+        agent: args.agent, kind: agent.kind,
+        title: args.title || `${args.agent}：${String(input.url || input.title || ('稿件#' + (input.article_id || ''))).slice(0, 50)}`,
+        input, conversation_id: ctx.conversationId
       });
-      ctx.taskIds.push(taskId);
-      return { ok: true, text: `已派给「${args.agent}」（任务 #${taskId}）。链路：收链接 → 取音频 → 转写 → 写卡，预计 2~5 分钟；完成后我会汇报，拆解卡出来后需要用户确认。` };
+      ctx.taskIds.push(out.taskId);
+      const waitNote = out.awaiting ? '已在对话里出确认卡，用户确认后才会执行。' : '完成后我会汇报。';
+      return { ok: true, text: `已派给「${args.agent}」（任务 #${out.taskId}）。${agent.desc}。${waitNote}` };
     }
     case 'check_tasks':
       return { ok: true, text: JSON.stringify(listTasks(8).map(t => ({ id: t.id, agent: t.agent, kind: t.kind, title: t.title, status: t.status, progress: t.progress }))) };
@@ -226,14 +282,16 @@ export async function brainTurn(userText) {
   assertBudget();
   const conversationId = ensureConversation();
   appendMessage(conversationId, 'user', 'text', String(userText).slice(0, 2000));
+  maybeCompressHistory(conversationId);
 
   const ctx = { conversationId, delegates: 0, taskIds: [], decisionIds: [], panel: null };
+  const summary = conversationSummary(conversationId);
   const history = listMessages(conversationId, CONTEXT_MESSAGES)
     .slice(0, -1) // 刚插的用户消息由下面显式带上
     // 部分兼容端点拒绝非开头的 system 消息：system/task/decision 统一映射为 user + [kind] 前缀
     .map(m => ({ role: m.role === 'brain' ? 'assistant' : 'user', content: m.kind === 'text' ? m.content : `[${m.kind}] ${m.content}` }));
   const messages = [
-    { role: 'system', content: `${BRAIN_SYSTEM}\n\n当前台账摘要：${JSON.stringify(ledgerSummary())}` },
+    { role: 'system', content: `${BRAIN_SYSTEM}\n\n当前台账摘要：${JSON.stringify(ledgerSummary())}${summary ? `\n\n此前对话纪要：${summary}` : ''}` },
     ...history,
     { role: 'user', content: String(userText) }
   ];

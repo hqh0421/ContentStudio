@@ -12,6 +12,9 @@ import { log } from './logger.js';
 import { startSampleImport, pollSampleStatus, getSample, saveTeardownCard } from './samples.js';
 import { generateTeardownCard } from './teardown.js';
 import { appendMessage, wakeForTask, addTokens, budgetInfo, ensureConversation } from './brain.js';
+import { runSync, getRun } from './agent.js';
+import { startPipeline, getPipeline } from './pipeline.js';
+import { normTitle as normTitleFn } from './content.js';
 
 const POLL_INTERVAL_MS = 10_000;
 const POLL_TIMEOUT_MS = 20 * 60 * 1000;
@@ -152,6 +155,188 @@ export function startTeardownTask({ url, conversation_id, title }) {
   return { taskId };
 }
 
+/* ---------- C2：定 / 写 / 发 接上大脑（0.4.31）----------
+   复用既有实现：定 = agent.js runSync(topic skill)；写/发 = pipeline.js 的 draft / cover+push 步骤。
+   「发」推草稿箱必须先出确认卡（红线，代码守）：任务停在 awaiting_confirmation，
+   用户在对话里点确认后才执行；取消/忽略即 cancelled。 */
+
+const PIPE_POLL_MS = 5000;
+const PIPE_TIMEOUT_MS = 15 * 60 * 1000;
+
+export function startTask({ agent, kind, title, input, conversation_id }) {
+  const conv = conversation_id || ensureConversation();
+  if (agent === '拆' || kind === 'teardown') {
+    const out = startTeardownTask({ url: input?.url, conversation_id: conv, title });
+    return { taskId: out.taskId ?? out.id, awaiting: false };
+  }
+  if (agent === '定' || kind === 'topics') {
+    const taskId = createTask({ agent: '定', kind: 'topics', title, input: input || {}, conversation_id: conv });
+    runTopicsTask(taskId).catch(err => log.error('topics task crashed', { taskId, error: err.message }));
+    return { taskId, awaiting: false };
+  }
+  if (agent === '写' || kind === 'draft') {
+    const taskId = createTask({ agent: '写', kind: 'draft', title, input: input || {}, conversation_id: conv });
+    runDraftTask(taskId).catch(err => log.error('draft task crashed', { taskId, error: err.message }));
+    return { taskId, awaiting: false };
+  }
+  if (agent === '发' || kind === 'publish') {
+    const articleId = Number(input?.article_id) || 0;
+    if (!articleId) { const e = new Error('「发」需要 article_id'); e.status = 400; throw e; }
+    const row = db.prepare('SELECT id, title FROM articles WHERE id = ?').get(articleId);
+    if (!row) { const e = new Error(`稿件 #${articleId} 不存在`); e.status = 404; throw e; }
+    const taskId = createTask({ agent: '发', kind: 'publish', title: title || `推送稿件 #${articleId}`, input: input || {}, conversation_id: conv });
+    patchTask(taskId, { status: 'awaiting_confirmation', progress: '等待用户确认推送草稿箱' });
+    appendMessage(conv, 'brain', 'decision',
+      `稿件《${row.title}》待推送公众号草稿箱。确认后执行${input?.cover === false ? '推送' : '封面 + 推送'}；不会群发，仅写入草稿箱。`,
+      { task_id: taskId, article_id: articleId, actions: ['确认推送', '取消'] });
+    return { taskId, awaiting: true };
+  }
+  const e = new Error(`没有叫「${agent}」的 agent`); e.status = 400; throw e;
+}
+
+/** 拍板：发布任务在对话确认卡上点确认后才真正执行。 */
+export function confirmTask(id, action) {
+  const t = taskRow(id);
+  if (!t) { const e = new Error('任务不存在'); e.status = 404; throw e; }
+  if (t.status !== 'awaiting_confirmation') { const e = new Error(`任务不在待确认状态（当前 ${t.status}）`); e.status = 400; throw e; }
+  if (action === 'confirm') {
+    patchTask(id, { status: 'queued', progress: '已确认，开始执行' });
+    appendMessage(t.conversation_id || ensureConversation(), 'system', 'text', `任务 #${id} 已确认，开始执行。`);
+    if (t.kind === 'publish') runPublishTask(id).catch(err => log.error('publish task crashed', { taskId: id, error: err.message }));
+    return { ok: true, status: 'queued' };
+  }
+  if (action === 'dismiss') {
+    patchTask(id, { status: 'cancelled', progress: '用户选择暂不执行' });
+    appendMessage(t.conversation_id || ensureConversation(), 'system', 'text', `任务 #${id} 已取消（暂不执行）。`);
+    return { ok: true, status: 'cancelled' };
+  }
+  const e = new Error('action 只支持 confirm / dismiss'); e.status = 400; throw e;
+}
+
+/** 轮询 pipeline 直到 done/failed，把每步进度同步进任务账。 */
+async function pollPipeline(pipelineId, taskId) {
+  const deadline = Date.now() + PIPE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (isCancelled(taskId)) return null;
+    await new Promise(r => setTimeout(r, PIPE_POLL_MS));
+    if (isCancelled(taskId)) return null;
+    const pipe = getPipeline(pipelineId);
+    if (!pipe) throw new Error('流水线记录消失');
+    const okSteps = (pipe.steps || []).filter(x => x.status === 'ok').map(x => x.label);
+    patchTask(taskId, { progress: pipe.current_step ? `执行中：${pipe.current_step}` : `已完成 ${okSteps.length}/${(pipe.steps || []).length} 步` });
+    if (pipe.status === 'done') return pipe;
+    if (pipe.status === 'failed') throw new Error(pipe.error || '流水线失败（详见流水线记录）');
+  }
+  throw new Error('流水线轮询超时（15 分钟）');
+}
+
+function createArticleFromTopic(topic) {
+  const title = String(topic.title || '').trim();
+  if (!title) throw new Error('选题没有标题，无法建稿');
+  const titleNorm = normTitleFn(title);
+  const dup = db.prepare('SELECT id FROM articles WHERE title_norm = ?').get(titleNorm);
+  if (dup) { const e = new Error(`已存在同名文章（#${dup.id}）`); e.status = 409; throw e; }
+  const info = db.prepare(`INSERT INTO articles(title,title_norm,platform,status,content_md,summary,type,topic,industry,source)
+                           VALUES(?,?,?, 'draft','','',?,?, 'manual')`)
+    .run(title, titleNorm, topic.platform || 'wechat', title, topic.angle || '', topic.industry || '');
+  return Number(info.lastInsertRowid);
+}
+
+/** 「定」：跑既有选题 agent（topic skill），产物 = 新增选题卡。 */
+export async function runTopicsTask(taskId) {
+  patchTask(taskId, { status: 'running', progress: '选题调研运行中' });
+  try {
+    const t = taskRow(taskId);
+    const input = JSON.parse(t.input_json || '{}');
+    addStep(taskId, 'run', 'running', '调用选题 agent（含热点/信源检索）');
+    const run = await runSync({
+      skill: 'topic',
+      task: input.brief || '按 wx-topic-scout 方法论，先读本账号已发文章与表现数据，再结合当前热点，产出 3 张可直接开写的选题卡，写入选题库等待拍板。'
+    });
+    const usage = getRun(run.id)?.usage || {};
+    addTokens((usage.prompt || 0) + (usage.completion || 0));
+    const topicIds = (run.artifacts || []).filter(a => a.kind === 'topic').map(a => a.topic_id ?? a.id).filter(Boolean);
+    addStep(taskId, 'run', 'done', `新增 ${topicIds.length} 张选题卡（run ${run.id}）`);
+    patchTask(taskId, {
+      status: 'done',
+      artifact_json: JSON.stringify({ run_id: run.id, topic_ids: topicIds }),
+      tokens_json: JSON.stringify(usage),
+      progress: `完成 · 新增 ${topicIds.length} 张选题卡`
+    });
+    await wakeForTask(taskRow(taskId));
+  } catch (err) {
+    patchTask(taskId, { status: 'error', error: String(err.message || err).slice(0, 400) });
+    addStep(taskId, 'error', 'error', err.message);
+    try { await wakeForTask(taskRow(taskId)); } catch { /* 不掩盖任务错误 */ }
+  }
+}
+
+/** 「写」：定位/新建稿件 → pipeline draft 步（复用 runSync 写稿与落库校验）。 */
+export async function runDraftTask(taskId) {
+  patchTask(taskId, { status: 'running', progress: '定位稿件' });
+  try {
+    const t = taskRow(taskId);
+    const input = JSON.parse(t.input_json || '{}');
+    let articleId = Number(input.article_id) || 0;
+    if (!articleId && input.topic_id) {
+      const topic = db.prepare('SELECT * FROM topics WHERE id = ?').get(Number(input.topic_id));
+      if (!topic) throw new Error(`选题 #${input.topic_id} 不存在`);
+      addStep(taskId, 'article', 'running', `从选题「${topic.title}」建稿`);
+      articleId = createArticleFromTopic(topic);
+      addStep(taskId, 'article', 'done', `稿件 #${articleId}`);
+    }
+    if (!articleId && input.title) {
+      articleId = createArticleFromTopic({ title: input.title, angle: input.brief || '', platform: 'wechat' });
+      addStep(taskId, 'article', 'done', `稿件 #${articleId}`);
+    }
+    if (!articleId) throw new Error('「写」需要 article_id / topic_id / title 之一');
+    const row = db.prepare('SELECT title FROM articles WHERE id = ?').get(articleId);
+    if (!row) throw new Error(`稿件 #${articleId} 不存在`);
+
+    addStep(taskId, 'draft', 'running', '写稿（pipeline draft 步）');
+    const pipe = startPipeline({ article_id: articleId, steps: ['draft'], options: { task: input.brief || '' } });
+    const done = await pollPipeline(pipe.id, taskId);
+    const draftInfo = (done.result || {}).draft || {};
+    addStep(taskId, 'draft', 'done', draftInfo.error || `正文 ${(done.result?.draft || {}).chars || 0} 字`);
+    patchTask(taskId, {
+      status: 'done',
+      artifact_json: JSON.stringify({ article_id: articleId, pipeline_id: pipe.id, chars: draftInfo.chars || null }),
+      progress: '完成 · 初稿已写回，请在创作页查看与确认'
+    });
+    await wakeForTask(taskRow(taskId));
+  } catch (err) {
+    patchTask(taskId, { status: 'error', error: String(err.message || err).slice(0, 400) });
+    addStep(taskId, 'error', 'error', err.message);
+    try { await wakeForTask(taskRow(taskId)); } catch { /* 不掩盖任务错误 */ }
+  }
+}
+
+/** 「发」：确认后执行 封面(可选) + 推草稿箱。确认卡已在 startTask 时出。 */
+export async function runPublishTask(taskId) {
+  patchTask(taskId, { status: 'running', progress: '执行推送' });
+  try {
+    const t = taskRow(taskId);
+    const input = JSON.parse(t.input_json || '{}');
+    const articleId = Number(input.article_id);
+    const steps = input.cover === false ? ['push'] : ['cover', 'push'];
+    addStep(taskId, 'pipeline', 'running', `执行 ${steps.join(' + ')}`);
+    const pipe = startPipeline({ article_id: articleId, steps, options: input.options || {} });
+    const done = await pollPipeline(pipe.id, taskId);
+    const pushInfo = (done.result || {}).push || {};
+    addStep(taskId, 'pipeline', 'done', pushInfo.media_id ? `草稿 media_id ${String(pushInfo.media_id).slice(0, 16)}…` : '推送完成');
+    patchTask(taskId, {
+      status: 'done',
+      artifact_json: JSON.stringify({ article_id: articleId, pipeline_id: pipe.id }),
+      progress: '完成 · 已写入公众号草稿箱（未群发）'
+    });
+    await wakeForTask(taskRow(taskId));
+  } catch (err) {
+    patchTask(taskId, { status: 'error', error: String(err.message || err).slice(0, 400) });
+    addStep(taskId, 'error', 'error', err.message);
+    try { await wakeForTask(taskRow(taskId)); } catch { /* 不掩盖任务错误 */ }
+  }
+}
+
 /** 启动钩子：重启后 queued/running 的任务标记 interrupted（§3.4），对话里会有一条系统消息。 */
 export function markInterruptedTasks() {
   const rows = db.prepare("SELECT id, conversation_id FROM tasks WHERE status IN ('queued', 'running')").all();
@@ -168,7 +353,7 @@ export function markInterruptedTasks() {
 export function cancelTask(id) {
   const t = taskRow(id);
   if (!t) { const e = new Error('任务不存在'); e.status = 404; throw e; }
-  if (!['queued', 'running'].includes(t.status)) {
+  if (!['queued', 'running', 'awaiting_confirmation'].includes(t.status)) {
     const e = new Error(`任务已是 ${t.status}，无需取消`); e.status = 400; throw e;
   }
   patchTask(id, { status: 'cancelled', progress: '已取消' });

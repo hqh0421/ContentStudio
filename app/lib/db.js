@@ -420,6 +420,8 @@ ensureColumn('pipeline_runs', 'trace_id', 'trace_id TEXT');
 ensureColumn('articles', 'url', "url TEXT DEFAULT ''");
 /* 大脑任务账：agent_runs 能追到产生它的那次任务（0.4.30） */
 ensureColumn('agent_runs', 'task_id', 'task_id TEXT');
+/* 对话摘要压缩（C2-⑥ 0.4.31）：滚动纪要存会话行，消息行不删 */
+ensureColumn('conversations', 'summary', 'summary TEXT');
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);

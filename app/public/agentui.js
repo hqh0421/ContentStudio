@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { go } from './nav.js';
 import { esc } from './format.js';
 import { openModal, toast } from './ui.js';
 
@@ -271,4 +272,18 @@ export async function runPipeline({ article_id, steps, options = {}, onDone }) {
       if (onDone) onDone(run);
     }
   });
+}
+
+/**
+ * 面板按钮 = 给大脑发一句预设的话（module-plan §5.3）。
+ * 模型未配置时返回 false，调用方走旧路径兜底——老用法不退化。
+ */
+export async function askBrain(text) {
+  try {
+    const cfg = await api.get('/agent/config');
+    if (!cfg?.config?.ready) return false;
+  } catch { return false; }
+  sessionStorage.setItem('brain-pending', text);
+  go('/chat');
+  return true;
 }

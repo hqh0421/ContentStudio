@@ -24,7 +24,7 @@ import {
   listSamples, getSample, sampleDetail, startSampleImport, pollSampleStatus,
   cleanSampleTranscript, generateSampleCard, setCardStatus, deleteSample
 } from './lib/samples.js';
-import { listTasks, getTask, cancelTask, markInterruptedTasks } from './lib/tasks.js';
+import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
 import { brainTurn, wakeForTask, brainState, ensureConversation, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './lib/teardown.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
@@ -1260,6 +1260,10 @@ app.get('/api/tasks/:id', (req, res) => {
 
 app.post('/api/tasks/:id/cancel', (req, res) => {
   res.json(cancelTask(req.params.id));
+});
+
+app.post('/api/tasks/:id/confirm', (req, res) => {
+  res.json(confirmTask(req.params.id, String((req.body || {}).action || '')));
 });
 
 /* 启动钩子：重启后把 queued/running 的任务标为 interrupted（§3.4） */

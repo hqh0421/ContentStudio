@@ -257,5 +257,13 @@ check('任务详情未知 404', ghostTask.status === 404, ghostTask.data?.error 
 const ghostCancel = await post('/api/tasks/999999/cancel', {});
 check('任务取消未知 404', ghostCancel.status === 404, ghostCancel.data?.error || '');
 
+/* 任务确认流（C2 0.4.31）：发布任务需确认卡；未知任务 404 */
+const ghostConfirm = await post('/api/tasks/999999/confirm', { action: 'confirm' });
+check('任务确认未知 404', ghostConfirm.status === 404, ghostConfirm.data?.error || '');
+const brainState3 = await get('/api/brain/state');
+check('大脑状态含决策与预算', brainState3.status === 200
+  && typeof brainState3.data.budget?.budget === 'number',
+  `预算 ${brainState3.data?.budget?.used ?? 0}/${brainState3.data?.budget?.budget} · 待拍板 ${brainState3.data?.decisions?.length ?? 0}`);
+
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);
