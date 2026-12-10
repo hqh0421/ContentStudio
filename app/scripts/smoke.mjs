@@ -84,7 +84,7 @@ check('阅读来源按最新窗口聚合（非滚动快照平铺）',
 const agentCfg = await get('/api/agent/config');
 check('agent 配置接口', agentCfg.status === 200 && agentCfg.data.config.providers.length >= 4,
   `${agentCfg.data?.config?.label} · ready=${agentCfg.data?.config?.ready}`);
-check('skill 已装载', agentCfg.status === 200 && agentCfg.data.skills.length === 4,
+check('skill 已装载', agentCfg.status === 200 && (agentCfg.data.skills || []).length >= 5 && agentCfg.data.skills.some(s => s.id === 'ops'),
   (agentCfg.data?.skills || []).map(s => s.id).join(', '));
 
 const runs = await get('/api/agent/runs');
@@ -297,6 +297,17 @@ check('新建会话', newConv.status === 200 && !!newConv.data?.id, `#${newConv.
 const convMsgs = await get(`/api/brain/messages?conversation_id=${newConv.data?.id}`);
 check('新会话消息为空', convMsgs.status === 200 && Array.isArray(convMsgs.data.items) && convMsgs.data.items.length === 0,
   `${convMsgs.data?.items?.length ?? '?'} 条 · conversationId=${convMsgs.data?.conversationId}`);
+/* 技能生态（0.4.36）：清单接口 + 平台工具两个抽样 */
+const skillApi = await get('/api/brain/skills');
+check('技能清单接口（含 ops 接线）', skillApi.status === 200 && Array.isArray(skillApi.data.items)
+    && skillApi.data.items.some(s => s.id === 'ops' && s.wired),
+  `${skillApi.data?.items?.length ?? 0} 个技能 · wired ${JSON.stringify(skillApi.data?.wired || [])}`);
+const toolBench = await runTool('benchmark_accounts', {});
+check('benchmark_accounts 工具', toolBench.ok && Array.isArray(toolBench.raw?.items),
+  `${toolBench.raw?.count ?? '?'} 个对标账号`);
+const toolSkillList = await runTool('skill_list', {});
+check('skill_list 工具', toolSkillList.ok && toolSkillList.raw?.count >= 4,
+  `${toolSkillList.raw?.count} 个技能（含用户目录）`);
 if (cfgReady) {
   const brainHello = await post('/api/brain/chat', { text: '你好。只报一下样本库现状，不要派活。' });
   check('大脑对话接口（已配模型）', brainHello.status === 200 && typeof brainHello.data.reply === 'string'

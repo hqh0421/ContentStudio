@@ -178,6 +178,47 @@ export function startTeardownTask({ url, sample_id, conversation_id, title }) {
   return { taskId };
 }
 
+/** 「管」任务链（0.4.36）：平台运营操作走 agent 执行器（ops skill + 工具白名单）。
+    红线不变：发布 / 推草稿箱类操作不在 ops 白名单里，任务只做巡检、刷新与导入。 */
+export function startOpsTask({ brief, conversation_id, title }) {
+  const taskId = createTask({
+    agent: '管', kind: 'ops',
+    title: title || (brief ? String(brief).slice(0, 30) : '平台运营巡检'),
+    input: { brief: String(brief || '') }, conversation_id
+  });
+  runOpsTask(taskId).catch(err => log.error('ops task crashed', { taskId, error: err.message }));
+  return { taskId };
+}
+
+async function runOpsTask(taskId) {
+  patchTask(taskId, { status: 'running', progress: '排队完成，开始执行' });
+  try {
+    const t = taskRow(taskId);
+    const input = JSON.parse(t.input_json || '{}');
+    addStep(taskId, 'run', 'running', '调用平台运营 agent（ops skill）');
+    const brief = String(input.brief || '').trim()
+      || '巡检平台现状并汇报：任务账在跑什么、媒体桥是否在线、热点流新鲜度（刷新一次）、对标账号覆盖。发现异常如实报，不做 brief 之外的操作。';
+    const r = await runSync({ skill: 'ops', task: brief });
+    addTokens((r.usage?.prompt_tokens || 0) + (r.usage?.completion_tokens || 0));
+    addStep(taskId, 'run', 'done', `run #${r.id} · ${r.skill} · 模型 ${r.model || '?'}`);
+    patchTask(taskId, {
+      status: 'done',
+      artifact_json: JSON.stringify({
+        run_id: r.id,
+        summary: String(r.summary ?? r.result ?? '').slice(0, 1500),
+        raw_keys: Object.keys(r)
+      }),
+      progress: '完成'
+    });
+    await wakeForTask(taskRow(taskId));
+  } catch (err) {
+    log.error('ops task failed', { taskId, error: err.message });
+    patchTask(taskId, { status: 'error', error: String(err.message || err).slice(0, 400) });
+    addStep(taskId, 'run', 'error', err.message);
+    try { await wakeForTask(taskRow(taskId)); } catch { /* 唤醒失败不掩盖任务错误 */ }
+  }
+}
+
 /* ---------- C2：定 / 写 / 发 接上大脑（0.4.31）----------
    复用既有实现：定 = agent.js runSync(topic skill)；写/发 = pipeline.js 的 draft / cover+push 步骤。
    「发」推草稿箱必须先出确认卡（红线，代码守）：任务停在 awaiting_confirmation，
@@ -191,6 +232,11 @@ export function startTask({ agent, kind, title, input, conversation_id }) {
   if (agent === '拆' || kind === 'teardown') {
     const out = startTeardownTask({ url: input?.url, sample_id: input?.sample_id, conversation_id: conv, title });
     return { taskId: out.taskId ?? out.id, awaiting: false };
+  }
+  if (agent === '管' || kind === 'ops') {
+    const taskId = createTask({ agent: '管', kind: 'ops', title, input: input || {}, conversation_id: conv });
+    runOpsTask(taskId).catch(err => log.error('ops task crashed', { taskId, error: err.message }));
+    return { taskId, awaiting: false };
   }
   if (agent === '找' || kind === 'discover') {
     const taskId = createTask({ agent: '找', kind: 'discover', title, input: input || {}, conversation_id: conv });

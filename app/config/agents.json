@@ -102,6 +102,26 @@
         "get_performance_summary"
       ],
       "task": "把指定稿件做成可发布的成稿：生成封面、推送公众号草稿箱，并拉取一次运营数据。"
+    },
+    "ops": {
+      "label": "平台运营",
+      "skill_id": "ops",
+      "sections": [],
+      "output": "ops",
+      "tools": [
+        "discover_items",
+        "discover_refresh",
+        "benchmark_accounts",
+        "import_rank_items",
+        "media_status",
+        "skill_list",
+        "task_list",
+        "list_samples",
+        "list_topics",
+        "list_recent_articles",
+        "get_performance_summary"
+      ],
+      "task": "按 ops 手册完成平台运营任务：只做任务与授权范围内的读写，结果如实汇报；不碰发布类操作。"
     }
   }
 }

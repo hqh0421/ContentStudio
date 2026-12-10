@@ -27,9 +27,9 @@ import {
 import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
 import { discoverSources as discoverSourceList, refreshDiscover, listDiscover, importRankItems } from './lib/discover.js';
 import { brainTurn, wakeForTask, brainState, ensureConversation, conversationExists, createConversation, listConversations, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
+import { listSkills, rescanSkills } from './lib/skills.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './lib/teardown.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
-import { listSkills } from './lib/skills.js';
 import { searchIntel, intelSourceList } from './lib/intel.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
@@ -1299,6 +1299,20 @@ app.get('/api/brain/conversations', (req, res) => {
 app.post('/api/brain/conversations', (req, res) => {
   const title = String((req.body || {}).title || '').trim();
   res.json({ ok: true, id: createConversation(title || null) });
+});
+
+/* 技能生态（0.4.36）：内置技能 + 用户导入（app/data/skills/*.md，丢文件即识别）；
+   wired = 已在 agents.json 挂白名单、可被大脑派活的技能 id。重扫接口刷新缓存。 */
+app.get('/api/brain/skills', (req, res) => {
+  let wired = [];
+  try {
+    wired = Object.keys(JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'agents.json'), 'utf8')).skills || {});
+  } catch (err) { log.warn('agents.json 读取失败', { error: String(err.message || err) }); }
+  const items = listSkills().map(s => ({ ...s, wired: wired.includes(s.id) }));
+  res.json({ items, wired });
+});
+app.post('/api/brain/skills/reload', (req, res) => {
+  res.json({ ok: true, items: rescanSkills() });
 });
 
 app.post('/api/brain/chat', wrap(async (req, res) => {

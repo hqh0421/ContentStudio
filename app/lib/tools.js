@@ -7,6 +7,9 @@ import { generateCover, coverHistory } from './image.js';
 import { sampleForAgent, sampleOverlap } from './samples.js';
 import { pushDraft, draftHistory, listRemoteDrafts, syncAll } from './wechat.js';
 import { searchIntel as searchIntelSrc } from './intel.js';
+import { listDiscover, refreshDiscover, importRankItems } from './discover.js';
+import { mediaStatus } from './media.js';
+import { listSkills } from './skills.js';
 
 const SECTIONS = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sections.json'), 'utf8'));
 const SECTION_CODES = SECTIONS.sections.map(s => s.code);
@@ -320,6 +323,55 @@ const DEFINITIONS = [
       description: '列出样本库现状（标题/状态/拆解卡状态），选题时挑可参照的样本用。',
       parameters: { type: 'object', properties: { limit: { type: 'number' } } }
     },
+    {
+      name: 'discover_items',
+      description: '查多源热点流看板（B 站三榜 + AI 订阅流聚合）：标题、来源、互动数、在榜次数 times_seen、透明信号分。找爆款方向用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: '返回条数，默认 20，上限 100' },
+          source: { type: 'string', description: '限定来源 id（如 bilibili-popular / rss-sspai），不传则全部' },
+          sort: { type: 'string', enum: ['score', 'recent'], description: 'score 按信号分（默认），recent 按最新' }
+        }
+      }
+    },
+    {
+      name: 'discover_refresh',
+      description: '刷新多源热点流（拉 B 站公开榜单与 AI 订阅流并按 URL 幂等入库）。返回入库数与失败源清单，失败源如实标注。',
+      parameters: {
+        type: 'object',
+        properties: { sources: { type: 'array', items: { type: 'string' }, description: '限定源 id，不传则全源' } }
+      }
+    },
+    {
+      name: 'benchmark_accounts',
+      description: '查对标账号清单（分组、启用状态、上次拉取时间、样本数）。检查对标覆盖面用。',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'import_rank_items',
+      description: '把第三方榜单数据（手工记录或导出表格）导入热点库：items 数组，每行 {title, url 必填, source?, plays?, likes?, comments?}。URL 幂等，重复导入不产生重复条目。',
+      parameters: {
+        type: 'object',
+        properties: { items: { type: 'array', items: { type: 'object' }, description: '榜单行数组' } },
+        required: ['items']
+      }
+    },
+    {
+      name: 'media_status',
+      description: '查宿主机媒体桥状态：是否在线、是否忙、下载/转写工具是否齐。要拆视频样本前先看这个。',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'skill_list',
+      description: '列出平台已安装的技能（内置 + 用户导入 app/data/skills 的 .md）。回答「有哪些能力/技能」用。',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'task_list',
+      description: '查最近的任务账（任务号、agent、状态、进度）。巡检平台在跑什么用。',
+      parameters: { type: 'object', properties: {} }
+    },
   {
     name: 'save_draft',
     description: '把写完的初稿存成草稿稿件。若任务给了稿件 id，必须传 article_id 写回原稿，不要新建。',
@@ -427,6 +479,30 @@ const HANDLERS = {
       FROM samples s LEFT JOIN teardown_cards c ON c.sample_id = s.id
       ORDER BY s.id DESC LIMIT ?`).all(Math.max(1, Math.min(Number(a?.limit) || 10, 30)));
     return { count: rows.length, items: rows, note: 'confirmed 的样本才能被初稿正式参照；draft 待确认' };
+  },
+  discover_items: (a) => listDiscover({
+    limit: Math.max(1, Math.min(Number(a?.limit) || 20, 100)),
+    source: String(a?.source || ''),
+    sort: a?.sort === 'recent' ? 'recent' : 'score'
+  }),
+  discover_refresh: async (a) => refreshDiscover(Array.isArray(a?.sources) ? a.sources : null),
+  benchmark_accounts: () => {
+    const rows = db.prepare(`
+      SELECT b.id, b.name, b.group_name, b.enabled, b.last_pull_at,
+             (SELECT COUNT(*) FROM benchmark_articles ba WHERE ba.account_id = b.id) AS articles
+      FROM benchmark_accounts b ORDER BY b.id`).all();
+    return { count: rows.length, items: rows };
+  },
+  import_rank_items: (a) => {
+    const rows = Array.isArray(a?.items) ? a.items : [];
+    if (!rows.length) throw new Error('import_rank_items 需要 items 数组（每行 title/url 必填）');
+    return importRankItems(rows);
+  },
+  media_status: () => mediaStatus(),
+  skill_list: () => ({ count: listSkills().length, items: listSkills() }),
+  task_list: () => {
+    const rows = db.prepare('SELECT id, agent, kind, title, status, progress FROM tasks ORDER BY id DESC LIMIT 8').all();
+    return { count: rows.length, items: rows };
   },
   save_draft: saveDraft,
   get_article: getArticle,

@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SKILL_DIR = path.join(process.cwd(), 'config', 'skills');
+// 用户导入的技能目录（共享卷，重建镜像不丢）：丢 .md 进 app/data/skills/ 即被识别，可覆盖同名内置技能
+const USER_SKILL_DIR = path.join(process.env.DATA_DIR || path.join(process.cwd(), 'data'), 'skills');
 const cache = new Map();
 
 function parseFrontmatter(raw) {
@@ -33,8 +35,9 @@ function splitSections(body) {
 
 export function loadSkill(skillId) {
   if (cache.has(skillId)) return cache.get(skillId);
-  const file = path.join(SKILL_DIR, `${skillId}.md`);
-  if (!fs.existsSync(file)) return null;
+  const candidates = [path.join(USER_SKILL_DIR, `${skillId}.md`), path.join(SKILL_DIR, `${skillId}.md`)];
+  const file = candidates.find((f) => fs.existsSync(f));
+  if (!file) return null;
   const raw = fs.readFileSync(file, 'utf8');
   const { meta, body } = parseFrontmatter(raw);
   const skill = {
@@ -43,11 +46,15 @@ export function loadSkill(skillId) {
     description: meta.description || '',
     body,
     sections: splitSections(body),
-    path: file
+    path: file,
+    source: file.startsWith(USER_SKILL_DIR) ? 'user' : 'built-in'
   };
   cache.set(skillId, skill);
   return skill;
 }
+
+/** 重新扫描技能目录（导入新 .md 后调用；不改白名单——接线仍走 agents.json） */
+export function rescanSkills() { cache.clear(); return listSkills(); }
 
 /**
  * 按小节标题前缀取内容；filters 为空则返回全文。
@@ -63,12 +70,17 @@ export function buildSkillText(skillId, filters = []) {
 }
 
 export function listSkills() {
-  if (!fs.existsSync(SKILL_DIR)) return [];
-  return fs.readdirSync(SKILL_DIR)
-    .filter(f => f.endsWith('.md'))
-    .map(f => {
-      const s = loadSkill(f.replace(/\.md$/, ''));
-      return s ? { id: s.id, name: s.name, description: s.description, chars: s.body.length } : null;
-    })
-    .filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const [dir, source] of [[USER_SKILL_DIR, 'user'], [SKILL_DIR, 'built-in']]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.md'))) {
+      const id = f.replace(/\.md$/, '');
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const s = loadSkill(id);
+      if (s) out.push({ id: s.id, name: s.name, description: s.description, chars: s.body.length, source });
+    }
+  }
+  return out;
 }
