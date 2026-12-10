@@ -25,9 +25,14 @@ import {
   cleanSampleTranscript, generateSampleCard, setCardStatus, deleteSample
 } from './lib/samples.js';
 import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
-import { discoverSources as discoverSourceList, refreshDiscover, listDiscover, importRankItems } from './lib/discover.js';
-import { brainTurn, wakeForTask, brainState, ensureConversation, conversationExists, createConversation, deleteConversation, listConversations, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
+import {
+  discoverSources as discoverSourceList, refreshDiscover, listDiscover, importRankItems,
+  backfillTrack, discoverCounts, trackKeywords, noiseKeywords
+} from './lib/discover.js';
+import { brainTurn, wakeForTask, brainState, delegateDirect, ensureConversation, conversationExists, createConversation, deleteConversation, listConversations, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
 import { listSkills, rescanSkills } from './lib/skills.js';
+import { runGate, assertGate, publicGateConfig } from './lib/gate.js';
+import { dailyBrief } from './lib/brief.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './lib/teardown.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
 import { searchIntel, intelSourceList } from './lib/intel.js';
@@ -82,6 +87,7 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, version: APP_VERSION, articles: n, uptime: Math.round(process.uptime()) });
 });
 
+
 app.use((req, res, next) => {
   if (!AUTH_PASS || req.path === '/api/health') return next();
   const header = req.headers.authorization || '';
@@ -92,6 +98,46 @@ app.use((req, res, next) => {
   }
   res.setHeader('WWW-Authenticate', 'Basic realm="ContentStudio"');
   res.status(401).send('Authentication required');
+});
+
+/* 运维自检用（0.4.41，scripts/doctor.mjs 读）：只如实报数，不改任何东西。
+   库被服务进程独占（Windows 容器卷上外部进程打不开），所以库内状态只能由这里代读。 */
+const STARTED_AT = nowStamp();
+app.get('/api/system/status', (req, res) => {
+  const dbBytes = ['contentstudio.db', 'contentstudio.db-wal', 'contentstudio.db-shm']
+    .map(f => path.join(DATA_DIR, f)).filter(f => fs.existsSync(f))
+    .reduce((s, f) => s + fs.statSync(f).size, 0);
+  const backups = path.join(DATA_DIR, 'backups');
+  const lastBackup = fs.existsSync(backups) ? fs.readdirSync(backups).sort().at(-1) : '';
+  const count = sql => db.prepare(sql).get().n;
+  const setting = k => getSetting(k, '') || '';
+  res.json({
+    version: APP_VERSION,
+    started_at: STARTED_AT,
+    uptime_s: Math.round(process.uptime()),
+    node: process.version,
+    in_docker: Boolean(process.env.CS_IN_DOCKER),
+    tz: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    data_dir: DATA_DIR,
+    db_bytes: dbBytes,
+    last_backup: lastBackup,
+    running: {
+      tasks: count("SELECT COUNT(*) AS n FROM tasks WHERE status IN ('queued','running')"),
+      awaiting: count("SELECT COUNT(*) AS n FROM tasks WHERE status = 'awaiting_confirmation'"),
+      agent_runs: count("SELECT COUNT(*) AS n FROM agent_runs WHERE status = 'running'"),
+      pipeline_runs: count("SELECT COUNT(*) AS n FROM pipeline_runs WHERE status = 'running'"),
+      oldest_at: db.prepare("SELECT MIN(created_at) AS at FROM agent_runs WHERE status = 'running'").get().at
+        || db.prepare("SELECT MIN(created_at) AS at FROM pipeline_runs WHERE status = 'running'").get().at
+        || ''
+    },
+    jobs: {
+      sync: { time: setting('sync.auto_time') || '09:30', last_date: setting('sync.auto_last_date'), last_result: setting('sync.auto_last_result') },
+      discover: { time: setting('discover.auto_time') || '08:50', last_date: setting('discover.auto_last_date'), last_result: setting('discover.auto_last_result') },
+      media_sweep: { time: setting('media.sweep_time') || '04:30', last_date: setting('media.sweep_last_date') }
+    },
+    discover: discoverCounts(),
+    budget: budgetInfo()
+  });
 });
 
 /* 在线备份必须由持有连接的服务进程执行：
@@ -228,17 +274,24 @@ app.post('/api/articles/:id/publish', (req, res) => {
   const id = Number(req.params.id);
   const row = db.prepare('SELECT * FROM articles WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: '文章不存在' });
-  const { gate_verdict = '', manual_confirm = false, url = '', published_at = today() } = req.body || {};
-  if (gate_verdict !== 'PASS') return res.status(400).json({ error: 'D-1 闸门未 PASS，不能登记发布' });
-  if (manual_confirm !== true) return res.status(400).json({ error: '请先确认已完成人工检查' });
+  const b = req.body || {};
+  // 闸门由服务端重算（0.4.41）：不再信前端传来的 gate_verdict；要人工确认的项逐项核对
+  const gate = assertGate(id, Array.isArray(b.manual_confirmed) ? b.manual_confirmed : []);
+  const published_at = String(b.published_at || today()).slice(0, 10);
+  const url = String(b.url || '').trim().slice(0, 500);
   transaction(() => {
     db.prepare("UPDATE articles SET status='published', published_at=?, updated_at=datetime('now','localtime') WHERE id=?")
       .run(published_at, id);
-    db.prepare(`INSERT INTO publications(article_id,platform,url,published_at,gate_verdict,manual_publish)
-                VALUES(?,?,?,?,?,'confirmed_by_user')`)
-      .run(id, row.platform, url, published_at, gate_verdict);
+    db.prepare(`INSERT INTO publications(article_id,platform,url,published_at,gate_verdict,manual_publish,gate_json)
+                VALUES(?,?,?,?,?,'confirmed_by_user',?)`)
+      .run(id, row.platform, url, published_at, 'PASS', JSON.stringify(gate));
   });
   res.json(articleDetail(db.prepare('SELECT * FROM articles WHERE id = ?').get(id)));
+});
+
+/* D-1 闸门逐项判定：发布登记弹层打开时拉一次，让用户看到脚本项结果与内链建议 */
+app.get('/api/gate/check/:id', (req, res) => {
+  res.json(runGate(req.params.id));
 });
 
 app.post('/api/articles/:id/archive', (req, res) => {
@@ -275,9 +328,12 @@ app.get('/api/overview', (req, res) => {
       FROM articles WHERE status='published' AND reads IS NOT NULL ORDER BY reads DESC LIMIT 5`).all();
   const pendingTopics = db.prepare("SELECT COUNT(*) AS n FROM topics WHERE status='undecided'").get().n;
   const pendingDrafts = db.prepare("SELECT COUNT(*) AS n FROM articles WHERE status IN ('draft','scheduled')").get().n;
+  // 最近一篇在写的稿：总览的「继续创作」指向它（此前指向的是最新已发布稿，进去是只读）
+  const latestDraft = db.prepare(`SELECT id,title,updated_at FROM articles WHERE status IN ('draft','scheduled')
+      ORDER BY updated_at DESC, id DESC LIMIT 1`).get() || null;
   res.json({
     totals: { ...t, avg, shareRate: t.reads ? +(t.shares / t.reads * 100).toFixed(2) : 0 },
-    latest, top, pendingTopics, pendingDrafts,
+    latest, top, pendingTopics, pendingDrafts, latestDraft,
     coverage: t.published ? +(t.measured / t.published * 100).toFixed(1) : 0,
     lastImport: getSetting('last_import_at'),
     sourceRange: getSetting('source_range')
@@ -530,7 +586,8 @@ app.get('/api/sources', (req, res) => {
       withMetrics: db.prepare('SELECT COUNT(*) AS n FROM articles WHERE reads IS NOT NULL').get().n,
       covers: db.prepare('SELECT COUNT(*) AS n FROM articles WHERE cover_path IS NOT NULL').get().n
     },
-    lastImport: getSetting('last_import_at')
+    lastImport: getSetting('last_import_at'),
+    nickname: String(getSetting('wechat.nickname', '') || '').trim()
   });
 });
 
@@ -575,7 +632,8 @@ const SETTING_KEYS = new Set([
   'net.proxy_enabled', 'net.proxy_url', 'net.proxy_hosts',
   'image.provider', 'image.model', 'image.api_key',
   'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push', 'wechat.nickname',
-  'sync.auto_time'
+  'sync.auto_time', 'discover.auto_time', 'discover.track_keywords', 'discover.noise_keywords',
+  'gate.banned_words', 'gate.digest_max', 'gate.overlap_fail', 'gate.overlap_warn'
 ]);
 
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -602,7 +660,25 @@ function connections() {
       files: discoverSources(IMPORT_DIR).length,
       lastImport: getSetting('last_csv_import_at') || ''
     },
-    pipeline: { steps: ALL_STEPS.map(k => ({ key: k, label: STEP_LABELS[k] })) }
+    pipeline: { steps: ALL_STEPS.map(k => ({ key: k, label: STEP_LABELS[k] })) },
+    gate: publicGateConfig(),
+    discover: publicDiscover()
+  };
+}
+
+/** 赛道口径的公开部分（设置面板「⑥ 今天写什么」用）：两张词表是否用了默认、看板两个 chip 上的数、上次刷新结果。 */
+function publicDiscover() {
+  const custom = String(getSetting('discover.track_keywords', '') || '').trim();
+  const noiseCustom = String(getSetting('discover.noise_keywords', '') || '').trim();
+  return {
+    custom,
+    noiseCustom,
+    keywords: trackKeywords().map(k => k.word),
+    noise: noiseKeywords(),
+    auto_time: getSetting('discover.auto_time', '08:50'),
+    auto_last_date: getSetting('discover.auto_last_date', '') || '',
+    auto_last_result: getSetting('discover.auto_last_result', '') || '',
+    counts: discoverCounts()
   };
 }
 
@@ -617,6 +693,8 @@ app.post('/api/settings', (req, res) => {
     else setSetting(k, String(v ?? ''));
     changed += 1;
   }
+  // 赛道词表（关键词 / 噪音词）改了：已有条目的赛道相关度按新词表重算（同步，几百条，瞬间完成）
+  if (Object.keys(body).some(k => k === 'discover.track_keywords' || k === 'discover.noise_keywords')) backfillTrack();
   res.json({ ok: true, changed, connections: connections() });
 });
 
@@ -1156,6 +1234,30 @@ setInterval(() => {
   }
 }, 60_000);
 
+/** 每日热点流刷新（0.4.41）：每天 discover.auto_time（默认 08:50）拉一次多源榜单，
+    给「今天写什么」的每日候选备料。只读公开榜单与订阅流，不碰桥、不碰公众号后台。
+    结果如实记在 discover.auto_last_result；失败不重试刷屏，面板上手动刷新即可。 */
+let discoverBusy = false;
+async function autoDailyDiscover() {
+  if (discoverBusy) return;
+  discoverBusy = true;
+  try {
+    setSetting('discover.auto_last_date', nowStamp().slice(0, 10));   // 先占位，防同日重入
+    const out = await refreshDiscover();
+    setSetting('discover.auto_last_result', `${nowStamp()} 入库 ${out.imported} 条`
+      + (out.errors.length ? ` · 失败源：${out.errors.map(e => e.source).join('、')}` : ''));
+  } catch (err) {
+    setSetting('discover.auto_last_result', `${nowStamp()} 未完成：${String(err.message || err).slice(0, 120)}`);
+  } finally {
+    discoverBusy = false;
+  }
+}
+setInterval(() => {
+  if (nowStamp().slice(11, 16) < getSetting('discover.auto_time', '08:50')) return;
+  if (getSetting('discover.auto_last_date', '') === nowStamp().slice(0, 10)) return;
+  autoDailyDiscover();
+}, 60_000);
+
 app.post('/api/articles/sync-from-wechat', (req, res) => {
   const nickname = String((req.body || {}).nickname
     || getSetting('wechat.nickname', '') || process.env.WECHAT_NICKNAME || '').trim();
@@ -1260,7 +1362,9 @@ app.get('/api/discover/items', (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100);
   const source = String(req.query.source || '');
   const sort = req.query.sort === 'recent' ? 'recent' : 'score';
-  res.json({ items: listDiscover({ limit, source, sort }) });
+  // 默认只看赛道内（0.4.41）；?track=0 看全部。counts 给「只看赛道 / 全部」两个 chip 标数
+  const track = req.query.track !== '0';
+  res.json({ items: listDiscover({ limit, source, sort, track }), track, counts: discoverCounts() });
 });
 
 app.post('/api/discover/refresh', wrap(async (req, res) => {
@@ -1360,7 +1464,24 @@ app.post('/api/brain/asr', (req, res) => {
 });
 
 app.get('/api/brain/state', (req, res) => {
-  res.json(brainState());
+  res.json(brainState(Number(req.query.conversation_id) || null));
+});
+
+/* 今天写什么（0.4.41）：赛道内热点聚成的候选方向 + 账号类型表现，纯规则统计、不调模型。 */
+app.get('/api/brain/brief', (req, res) => {
+  res.json(dailyBrief(Math.min(Math.max(Number(req.query.limit) || 3, 1), 8)));
+});
+
+/* 面板按钮直接派活（0.4.41）：不绕模型，入参校验、任务账、确认卡与 delegate 工具同一套。
+   模型未配置而这件事需要模型 → 400，如实告诉用户，不留注定失败的任务。 */
+app.post('/api/brain/delegate', (req, res) => {
+  const b = req.body || {};
+  res.json(delegateDirect({
+    agent: String(b.agent || ''),
+    input: b.input && typeof b.input === 'object' ? b.input : {},
+    title: b.title ? String(b.title).slice(0, 80) : '',
+    conversation_id: Number(b.conversation_id) || null
+  }));
 });
 
 app.get('/api/tasks', (req, res) => {
@@ -1383,6 +1504,20 @@ app.post('/api/tasks/:id/confirm', (req, res) => {
 
 /* 启动钩子：重启后把 queued/running 的任务标为 interrupted（§3.4） */
 markInterruptedTasks();
+
+/* 启动钩子（0.4.41 补）：面板按钮走的旧执行器（agent_runs / pipeline_runs）重启后同样会留下
+   running，此前没人清理——真实库里有两条从 2026-11-17 一直挂到评审当天。 */
+function markStaleRuns() {
+  const note = '平台重启时任务还在运行，已中断；需要的话重新发起';
+  const stamp = nowStamp();
+  const a = db.prepare("UPDATE agent_runs SET status = 'failed', error = ?, finished_at = ? WHERE status = 'running'").run(note, stamp).changes;
+  const p = db.prepare("UPDATE pipeline_runs SET status = 'failed', error = ?, finished_at = ? WHERE status = 'running'").run(note, stamp).changes;
+  if (a || p) log.warn('stale runs interrupted on boot', { agent_runs: a, pipeline_runs: p });
+  return { agent_runs: a, pipeline_runs: p };
+}
+markStaleRuns();
+// 启动钩子（0.4.41）：赛道关键词可能改过（设置面板在别的进程里改、或上次改完还没重算），启动时统一重算一遍
+try { backfillTrack(); } catch (err) { log.warn('backfill track failed', { error: String(err.message || err) }); }
 
 /** 删除稿件（物理移除）：已发布稿件不可删（保数据完整），仅限草稿/未命名测试稿。 */
 app.delete('/api/articles/:id', (req, res) => {
@@ -1542,7 +1677,8 @@ app.use((err, req, res, next) => {
     error: err.message || String(err),
     stack: status >= 500 && err.stack ? String(err.stack).split('\n').slice(0, 6).join(' | ') : undefined
   });
-  res.status(status).json({ error: err.message || '服务器错误' });
+  // 带上闸门逐项结果（发布登记被拦时，前端能直接指出是哪几项）
+  res.status(status).json({ error: err.message || '服务器错误', ...(err.gate ? { gate: err.gate } : {}) });
 });
 
 const server = app.listen(PORT, () => {
@@ -1556,3 +1692,5 @@ const server = app.listen(PORT, () => {
 
 process.on('SIGTERM', () => server.close(() => db.close()));
 process.on('SIGINT', () => server.close(() => db.close()));
+// 由隔离冒烟脚本带着 ipc 通道拉起时：脚本进程没了，服务跟着退出，不留孤儿占端口
+process.on('disconnect', () => process.exit(0));

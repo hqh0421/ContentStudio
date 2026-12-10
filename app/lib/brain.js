@@ -2,19 +2,22 @@
  * 对话大脑（C1-③ 0.4.30）——统一入口，只做三件事：听懂、派活、汇报。
  *
  * 权限边界（module-plan §3.3，红线由代码守）：
- * - 工具只有五个：delegate / check_tasks / read_ledger / request_decision / open_panel；
+ * - 工具只有六个：delegate / check_tasks / read_ledger / request_decision / open_panel / daily_brief（后五个只读或只出卡）；
  * - 大脑没有直接写业务数据的工具，派活是唯一产生工作的方式；
  * - 一轮最多派 3 件事；循环上限沿用薄执行器思路（这里 6 轮）；
  * - 日 token 预算（settings: brain.daily_budget，默认 200k），超了如实拒绝；
  * - 大脑只看摘要与最近消息（16 条），全文留在各 agent 自己的运行里。
  *
- * C1 的内嵌 agent 只有「拆」；找/定/写/做/发/盘 按 C2/C3 排期接入。
+ * 内嵌 agent 七个：拆 / 找 / 定 / 写 / 发 / 管 / 数（见 BRAIN_AGENTS）。
+ * 派活有两个入口、一套校验：对话里的 delegate 工具，和面板按钮的 delegateDirect（0.4.41）——
+ * 后者不绕模型，但任务账、确认卡、模型未配置时的拒绝都走同一条路。
  */
 import { db, getSetting, setSetting, transaction } from './db.js';
 import { nowStamp } from './time.js';
 import { log } from './logger.js';
 import { chat, resolveConfig } from './llm.js';
 import { startTask, listTasks } from './tasks.js';
+import { dailyBrief } from './brief.js';
 
 const MAX_ROUNDS = 6;
 const MAX_DELEGATES_PER_TURN = 3;
@@ -79,7 +82,9 @@ ${Object.entries(BRAIN_AGENTS).map(([name, a]) => `- 「${name}」：${a.desc}�
    - 热点流 / 对标账号覆盖 / 榜单导入（B 站榜与第三方榜）→ 「管」；
    - **公众号数据一切问题（概览 / 单篇明细 / 完读率 / 来源分布 / 发表记录 / 评论 / 触发全量取数 / CSV 导入）→ 只能派「数」，永远不要派给「管」**；
    - 用户要的东西在两个 agent 都沾边时，按需求关键词里更具体的一方派，并在派活 brief 里只写该 agent 职责内的事，不要自行加需求。
-7. 回复用简体中文，短句、有判断、不堆术语；面板按钮是给用户的兜底，你在回复里可以提醒对应面板入口。`;
+8. 用户问「今天写什么 / 有什么值得写 / 有什么热点」→ 先调 daily_brief（只读、纯规则统计），按候选方向逐条给一句话理由
+   （命中了哪些赛道词、是否跨源同现、播放量），并带上账号类型表现那句建议。要出选题卡必须等用户点头，再派「定」并在 brief 里写明用户选的那条。
+9. 回复用简体中文，短句、有判断、不堆术语；面板按钮是给用户的兜底，你在回复里可以提醒对应面板入口。`;
 
 /* ---------- 会话与消息 ---------- */
 
@@ -217,6 +222,51 @@ function ledgerSummary() {
   })) };
 }
 
+/* ---------- 派活：大脑的 delegate 工具与面板按钮共用同一套校验 ---------- */
+
+function badInput(text) { const e = new Error(text); e.status = 400; throw e; }
+
+/** 要模型才能干的活：模型没配就不建任务（建了也只会失败，白占任务账、白跑一趟媒体桥）。 */
+const NEEDS_MODEL = new Set(['teardown', 'topics', 'draft', 'ops', 'data']);
+
+export function launchTask(agentName, input, title, conversationId) {
+  const agent = BRAIN_AGENTS[agentName];
+  if (!agent) badInput(`没有叫「${agentName}」的 agent。可用：${Object.keys(BRAIN_AGENTS).join('、')}`);
+  const params = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  if (agent.kind === 'teardown' && !Number(params.sample_id) && !/BV[0-9A-Za-z]{8,12}/.test(String(params.url || ''))) {
+    badInput('「拆」需要 B 站链接（BV 号）或已有样本编号（sample_id）');
+  }
+  if (agent.kind === 'draft' && !Number(params.article_id) && !Number(params.topic_id) && !String(params.title || '').trim()) {
+    badInput('「写」需要 article_id / topic_id / title 之一');
+  }
+  if (agent.kind === 'publish' && !Number(params.article_id)) badInput('「发」需要 article_id');
+  return startTask({
+    agent: agentName, kind: agent.kind,
+    title: title || `${agentName}：${String(params.url || params.title || ('稿件#' + (params.article_id || ''))).slice(0, 50)}`,
+    input: params, conversation_id: conversationId
+  });
+}
+
+/** 面板按钮直接派活（0.4.41）：不绕模型，但校验、任务账、确认卡与 delegate 工具是同一套。
+    - 需要模型的 agent 在模型未配置时如实拒绝（400），不留注定失败的任务；
+    - 「发」照旧先出确认卡——按钮也绕不过发布确认；
+    - 在对话里落一条带任务卡的记录，任务汇报与确认卡才有地方出现。 */
+export function delegateDirect({ agent, input, title, conversation_id } = {}) {
+  const meta = BRAIN_AGENTS[agent];
+  if (!meta) badInput(`没有叫「${agent}」的 agent。可用：${Object.keys(BRAIN_AGENTS).join('、')}`);
+  if (NEEDS_MODEL.has(meta.kind) && !resolveConfig().ready) {
+    badInput('模型未配置：先在设置里填写 Base URL、模型名与 API Key，再派这件事');
+  }
+  const cid = (conversation_id && conversationExists(conversation_id)) ? Number(conversation_id) : ensureConversation();
+  const out = launchTask(agent, input, title, cid);
+  const said = `已从面板派出「${agent}」：${out.title}${out.awaiting ? '。需要你确认后才会执行' : '。完成后在这里汇报'}`;
+  const messageId = appendMessage(cid, 'brain', 'text', said, { tasks: [out.taskId], via: 'panel' });
+  // 会话还没有标题（面板先进来的）时补一个，对话历史里认得出
+  db.prepare("UPDATE conversations SET title = ? WHERE id = ? AND (title IS NULL OR title = '')")
+    .run(`面板：${agent} ${String(title || '').slice(0, 18)}`, cid);
+  return { taskId: out.taskId, awaiting: Boolean(out.awaiting), conversationId: cid, messageId, said };
+}
+
 /* ---------- 大脑的五个工具 ---------- */
 
 const TOOLS = [
@@ -265,35 +315,37 @@ const TOOLS = [
         required: ['kind', 'id']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daily_brief',
+      description: '「今天写什么」的候选方向（只读）：赛道内热点聚成的方向 + 账号类型表现。用户问今天写什么、有什么值得写时先调它，不要凭记忆编热点。',
+      parameters: { type: 'object', properties: {} }
+    }
   }
 ];
+
+const TOOL_NAMES = TOOLS.map(t => t.function.name).join(' / ');
 
 /* ---------- 一个回合 ---------- */
 
 async function dispatchTool(name, args, ctx) {
   switch (name) {
     case 'delegate': {
-      const agent = BRAIN_AGENTS[args?.agent];
-      if (!agent) return { ok: false, text: `没有叫「${args?.agent}」的 agent。可用：${Object.keys(BRAIN_AGENTS).join('、')}` };
+      if (!BRAIN_AGENTS[args?.agent]) return { ok: false, text: `没有叫「${args?.agent}」的 agent。可用：${Object.keys(BRAIN_AGENTS).join('、')}` };
       if (ctx.delegates >= MAX_DELEGATES_PER_TURN) {
         return { ok: false, text: `本轮已派满 ${MAX_DELEGATES_PER_TURN} 件事，这件事等下一轮再说` };
       }
-      const input = args.input || {};
-      if (agent.kind === 'teardown' && !Number(input.sample_id) && !/BV[0-9A-Za-z]{8,12}/.test(String(input.url || ''))) {
-        return { ok: false, text: '「拆」需要 B 站链接（BV 号）或已有样本编号（sample_id）。当前输入里都没有，请用户补一个' };
+      let out;
+      try { out = launchTask(args.agent, args.input, args.title, ctx.conversationId); }
+      catch (err) {
+        // 入参不全：告诉模型缺什么、该问用户什么，不消耗本轮的派活名额
+        const ask = { teardown: '请用户补一个', draft: '先问用户要写哪篇（或从哪张选题卡建稿），不要猜', publish: '先问用户推哪篇稿件' }[BRAIN_AGENTS[args.agent].kind];
+        return { ok: false, text: ask ? `${err.message}。${ask}` : err.message };
       }
-      if (agent.kind === 'draft' && !Number(input.article_id) && !Number(input.topic_id) && !String(input.title || '').trim()) {
-        return { ok: false, text: '「写」需要 article_id / topic_id / title 之一。先问用户要写哪篇（或从哪张选题卡建稿），不要猜' };
-      }
-      if (agent.kind === 'publish' && !Number(input.article_id)) {
-        return { ok: false, text: '「发」需要 article_id。先问用户推哪篇稿件' };
-      }
+      const agent = BRAIN_AGENTS[args.agent];
       ctx.delegates += 1;
-      const out = startTask({
-        agent: args.agent, kind: agent.kind,
-        title: args.title || `${args.agent}：${String(input.url || input.title || ('稿件#' + (input.article_id || ''))).slice(0, 50)}`,
-        input, conversation_id: ctx.conversationId
-      });
       ctx.taskIds.push(out.taskId);
       const waitNote = out.awaiting ? '已在对话里出确认卡，用户确认后才会执行。' : '完成后我会汇报。';
       return { ok: true, text: `已派给「${args.agent}」（任务 #${out.taskId}）。${agent.desc}。${waitNote}` };
@@ -314,8 +366,22 @@ async function dispatchTool(name, args, ctx) {
       ctx.panel = { kind, id: Number(args.id) };
       return { ok: true, text: `界面将打开样本 #${args.id} 的详情。` };
     }
+    case 'daily_brief': {
+      const b = dailyBrief(3);
+      return { ok: true, text: JSON.stringify({
+        候选: b.candidates.map(c => ({
+          标题: c.title, 链接: c.url, 来源: c.source, 信号分: c.score,
+          命中赛道词: c.matched, 跨源同现: c.cross, 同现条目: c.twins.map(t => `${t.source}：${t.title}`),
+          播放: c.metrics.plays
+        })),
+        账号类型表现: b.types.slice(0, 6),
+        建议角度: b.angle.text,
+        热点流: b.fresh.stale ? `已 ${b.fresh.age_days ?? '?'} 天没刷新，候选可能过时` : `最近一次刷新 ${b.fresh.last_seen_at}`,
+        与站内已有题目重复而剔除: b.excluded
+      }) };
+    }
     default:
-      return { ok: false, text: `未知工具 ${name}。可用：delegate / check_tasks / read_ledger / request_decision / open_panel` };
+      return { ok: false, text: `未知工具 ${name}。可用：${TOOL_NAMES}` };
   }
 }
 
@@ -426,14 +492,17 @@ export async function wakeForTask(task) {
 
 /* ---------- 状态接口 ---------- */
 
-export function brainState() {
-  const conversationId = ensureConversation();
+export function brainState(conversationId = null) {
+  const cid = (conversationId && conversationExists(conversationId)) ? Number(conversationId) : ensureConversation();
+  // 会话里最新一条消息的编号：前端轮询靠它发现新消息（任务汇报、确认卡、系统提示）
+  const last = db.prepare('SELECT id FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1').get(cid);
   const decisions = db.prepare(`
     SELECT s.id AS sample_id, s.title, c.id AS card_id, c.created_at
     FROM samples s JOIN teardown_cards c ON c.sample_id = s.id
     WHERE c.status = 'draft' ORDER BY c.id DESC LIMIT 10`).all();
   return {
-    conversationId,
+    conversationId: cid,
+    lastMessageId: last ? last.id : 0,
     tasks: listTasks(8).map(t => ({ id: t.id, agent: t.agent, kind: t.kind, title: t.title, status: t.status, progress: t.progress, error: t.error })),
     decisions,
     budget: budgetInfo()

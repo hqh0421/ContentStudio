@@ -1,9 +1,22 @@
 import { api } from '../api.js';
 import { esc, fmt, pct, shortDate, statusLabel, statusTone, platformLabel } from '../format.js';
 import { card, stat, badge, empty, spinner } from '../ui.js';
+import { loadBrief, briefBlock, bindBrief } from './brief.js';
+
+/** 本周的周数与起止日期（本地时间）。此前这里写死「第 46 周」。 */
+function weekLabel(d = new Date()) {
+  const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  // ISO 周数：周四所在的年份 + 与当年 1 月 4 日的整周差
+  const thursday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3);
+  const jan4 = new Date(thursday.getFullYear(), 0, 4);
+  const week = 1 + Math.round(((thursday - jan4) / 86400000 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
+  const md = x => `${x.getMonth() + 1} 月 ${x.getDate()} 日`;
+  return { week, range: `${md(monday)}–${md(sunday)}` };
+}
 
 export async function render(root, params, ctx) {
-  const [ov, ins] = await Promise.all([api.get('/overview'), api.get('/insights')]);
+  const [ov, ins, brief] = await Promise.all([api.get('/overview'), api.get('/insights'), loadBrief()]);
   const t = ov.totals;
   const latest = ov.latest[0];
   ctx.setContext(`已发布 ${t.published} 篇 · 阅读 ${fmt(t.reads)}`);
@@ -16,19 +29,21 @@ export async function render(root, params, ctx) {
 
   const adopted = ins.items.filter(i => i.status === 'adopted').length;
   const undecided = ins.items.filter(i => i.status === 'undecided').length;
+  const wk = weekLabel();
+  const draft = ov.latestDraft;
 
   root.innerHTML = `
   <div class="hero">
     <div>
-      <div class="hero-eyebrow">本周焦点 · 第 46 周</div>
+      <div class="hero-eyebrow">本周 · 第 ${wk.week} 周（${wk.range}）</div>
       <div class="hero-title sm">${latest ? esc(latest.title) : '从一篇旧文开始，拆出下一轮选题'}</div>
       <div class="hero-meta">
-        ${latest ? `<span class="pill">${platformLabel(latest.platform)} · ${esc(statusLabel(latest.status))}</span>` : ''}
+        ${latest ? `<span class="pill">最近发布 · ${esc(shortDate(latest.published_at))}</span>` : ''}
         <span class="pill">阅读 ${latest ? fmt(latest.reads) : '—'}</span>
         <span class="pill">指标覆盖 ${pct(ov.coverage)}</span>
       </div>
       <div class="hero-actions">
-        ${latest ? `<a class="btn btn-primary" href="#/create?id=${latest.id}">继续创作</a>` : ''}
+        ${draft ? `<a class="btn btn-primary" href="#/create?id=${draft.id}">继续创作</a>` : '<a class="btn btn-primary" href="#/create">去创作</a>'}
         <a class="btn" href="#/topics">去选题</a>
         <a class="btn" href="#/ops">看数据</a>
       </div>
@@ -39,6 +54,8 @@ export async function render(root, params, ctx) {
       <div class="hero-stat"><b>${ov.pendingTopics}</b><span>张选题待拍板</span></div>
     </div>
   </div>
+
+  ${brief ? card('今天写什么', `${brief.date.slice(5).replace('-', ' 月 ')} 日 · 赛道内热点聚成 ${brief.directions} 个方向 · 已去掉与站内同题的`, briefBlock(brief), `<a class="btn btn-sm" href="#/assets">全部热点</a>`) : ''}
 
   <div class="stat-row">
     ${stat({ label: '累计阅读', num: fmt(t.reads), foot: `${t.measured} 篇已登记指标`, tone: 't-peach', icon: '阅读' })}
@@ -109,4 +126,5 @@ export async function render(root, params, ctx) {
   root.querySelectorAll('[data-go]').forEach(el => {
     el.addEventListener('click', () => { location.hash = '#/' + el.dataset.go; });
   });
+  bindBrief(root, brief, () => render(root, params, ctx));
 }

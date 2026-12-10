@@ -199,6 +199,7 @@ async function runOpsTask(taskId) {
     const brief = String(input.brief || '').trim()
       || '巡检平台现状并汇报：任务账在跑什么、媒体桥是否在线、热点流新鲜度（刷新一次）、对标账号覆盖。发现异常如实报，不做 brief 之外的操作。';
     const r = await runSync({ skill: 'ops', task: brief });
+    if (isCancelled(taskId)) return; // 取消了就保持 cancelled：模型那次调用收不回来，但任务账不再改写
     addTokens((r.usage?.prompt_tokens || 0) + (r.usage?.completion_tokens || 0));
     addStep(taskId, 'run', 'done', `run #${r.id} · ${r.skill} · 模型 ${r.model || '?'}`);
     patchTask(taskId, {
@@ -239,6 +240,7 @@ async function runDataTask(taskId) {
     const brief = String(input.brief || '').trim()
       || '查询公众号数据现状并汇报：账号概览（近 30 天）、最近发表记录、最近评论几条。只查询不拉取；用户明确要更新数据时才触发 wechat_sync_data 并跟踪进度。';
     const r = await runSync({ skill: 'data', task: brief });
+    if (isCancelled(taskId)) return;
     addTokens((r.usage?.prompt_tokens || 0) + (r.usage?.completion_tokens || 0));
     addStep(taskId, 'run', 'done', `run #${r.id} · ${r.skill} · 模型 ${r.model || '?'}`);
     patchTask(taskId, {
@@ -428,9 +430,14 @@ export async function runDraftTask(taskId) {
     addStep(taskId, 'draft', 'running', '写稿（pipeline draft 步）');
     const pipe = startPipeline({ article_id: articleId, steps: ['draft'], options: { task: input.brief || '' } });
     const done = await pollPipeline(pipe.id, taskId);
+    if (!done) return; // 任务已取消：保持 cancelled，不再往下走
     const draftInfo = (done.result || {}).draft || {};
     const sampleIds = (done.result?.draft || {}).sample_ids || [];
     addStep(taskId, 'draft', 'done', draftInfo.error || `正文 ${(done.result?.draft || {}).chars || 0} 字`);
+
+    // 写稿那次调用是整条链里最贵的，必须计入日预算（此前只记了出标题候选的那一次）
+    const draftUsage = draftInfo.run_id ? getRun(draftInfo.run_id)?.usage : null;
+    if (draftUsage) addTokens((draftUsage.prompt || 0) + (draftUsage.completion || 0));
 
     // M-B2：重合检查（确定性，Dice 大字符组，与选题查重同一实现）
     let overlap = [];
@@ -492,6 +499,7 @@ export async function runPublishTask(taskId) {
     addStep(taskId, 'pipeline', 'running', `执行 ${steps.join(' + ')}`);
     const pipe = startPipeline({ article_id: articleId, steps, options: input.options || {} });
     const done = await pollPipeline(pipe.id, taskId);
+    if (!done) return; // 任务已取消：保持 cancelled，不再往下走
     const pushInfo = (done.result || {}).push || {};
     addStep(taskId, 'pipeline', 'done', pushInfo.media_id ? `草稿 media_id ${String(pushInfo.media_id).slice(0, 16)}…` : '推送完成');
     patchTask(taskId, {
@@ -515,6 +523,7 @@ export async function runDiscoverTask(taskId) {
     const input = JSON.parse(t.input_json || '{}');
     addStep(taskId, 'refresh', 'running', '拉取榜单与订阅流');
     const out = await refreshDiscover(input.sources || null);
+    if (isCancelled(taskId)) return;
     addStep(taskId, 'refresh', out.errors.length ? 'done' : 'done',
       `入库 ${out.imported} 条 · 失败源 ${out.errors.length} 个${out.errors.length ? '：' + out.errors.map(e => e.source).join('、') : ''}`);
     const top = out.items.slice(0, 5).map(x => ({

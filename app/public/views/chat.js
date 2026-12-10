@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { esc } from '../format.js';
 import { badge, toast } from '../ui.js';
 import { openSampleDetail } from './assets.js';
+import { loadBrief, briefBlock, briefRail, bindBrief } from './brief.js';
 
 /* 对话（C1-③ 0.4.30 建；0.4.38 极简高级风重排）：
    居中会话列、助手文档式排版、悬浮输入卡；大脑只做听懂/派活/汇报。 */
@@ -9,6 +10,8 @@ import { openSampleDetail } from './assets.js';
 let pollTimer = null;
 let sending = false;
 let pendingAtts = []; // 已上传待随消息发出的附件 {id, name, bytes}
+let pollSig = ''; // 右栏轮询上次看到的状态签名：变了才重绘对话流（任务卡、汇报、确认卡跟着更新）
+let stickBottom = true; // 用户往上翻历史时，后台刷新不把对话流拽回底部
 
 const CONV_KEY = 'cs.chat.conversation_id';
 function storedConversation() { const n = Number(localStorage.getItem(CONV_KEY) || 0); return n || null; }
@@ -103,10 +106,19 @@ function renderMsg(m, tasksById) {
 
 const HERO_CHIPS = [
   '拆这条视频：https://www.bilibili.com/video/BV…',
-  '让管 agent 巡检一下平台',
+  '让「管」巡检一下平台',
   '查公众号近 30 天概览',
-  '给样本 #4 出三版脚本骨架'
+  '看看今天有什么值得写的'
 ];
+
+/** 轮询签名：任务状态、待拍板、该会话最新一条消息。任一变化都说明对话流需要重绘。 */
+function pollSignature(s) {
+  return JSON.stringify([
+    (s.tasks || []).map(t => [t.id, t.status]),
+    (s.decisions || []).map(d => d.sample_id),
+    s.lastMessageId || 0
+  ]);
+}
 
 function railTasks(state) {
   const rows = state.tasks.slice(0, 6).map(t => `
@@ -152,25 +164,34 @@ export async function render(root, params, ctx) {
   const keepInput = root.querySelector('#chat-input')?.value || '';
 
   const storedId = storedConversation();
-  const [msgs, state, convs, cfg] = await Promise.all([
+  const [msgs, state, convs, cfg, brief] = await Promise.all([
     api.get('/brain/messages' + (storedId ? `?conversation_id=${storedId}` : '')),
-    api.get('/brain/state'),
+    api.get('/brain/state' + (storedId ? `?conversation_id=${storedId}` : '')),
     api.get('/brain/conversations'),
-    api.get('/agent/config').catch(() => ({ data: { config: {} } }))
+    api.get('/agent/config').catch(() => ({ data: { config: {} } })),
+    loadBrief()
   ]);
   const activeId = (storedId && convs.items.some(c => c.id === storedId)) ? storedId : (msgs.conversationId || null);
   localStorage.setItem(CONV_KEY, String(activeId || ''));
   const modelName = cfg.data?.config?.model || '';
   const tasksById = new Map(state.tasks.map(t => [t.id, t]));
 
+  // 空会话：欢迎语 + 今天写什么（完整块）；有消息的会话：候选放右栏紧凑卡，不挤对话流
   const feed = msgs.items.length
     ? msgs.items.map(m => renderMsg(m, tasksById)).join('')
     : `<div class="chat-hero">
         <div class="chat-hero-mark">CS</div>
-        <h3>今天拆什么？</h3>
+        <h3>今天写什么？</h3>
         <p>贴一条 B 站链接说「拆这条」，或者让「管」巡检平台、「数」查公众号数据——发完我来派活与汇报。</p>
         <div class="chat-chips">${HERO_CHIPS.map(p => `<button class="chat-chip" data-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
+        ${briefBlock(brief)}
       </div>`;
+
+  // 重绘前记下输入框是否有焦点、对话流滚在哪，重绘后还原（后台刷新不打断正在输入的人）
+  const prevFeed = root.querySelector('#chat-feed');
+  if (!prevFeed) stickBottom = true; // 刚进对话页（别的页跳过来、或面板按钮刚派了活）：从最新一条看起
+  const prevTop = prevFeed ? prevFeed.scrollTop : 0;
+  const hadFocus = prevFeed && document.activeElement?.id === 'chat-input';
 
   root.innerHTML = `
     <div class="chat-layout">
@@ -196,6 +217,7 @@ export async function render(root, params, ctx) {
         </div>
       </section>
       <aside class="chat-rail">
+        ${msgs.items.length ? briefRail(brief) : ''}
         ${railConversations(convs, activeId)}
         ${railTasks(state)}
         ${railDecisions(state)}
@@ -204,15 +226,25 @@ export async function render(root, params, ctx) {
     </div>`;
 
   const feedEl = root.querySelector('#chat-feed');
-  feedEl.scrollTop = feedEl.scrollHeight;
+  feedEl.scrollTop = stickBottom ? feedEl.scrollHeight : prevTop;
+  // 往上翻历史后不再自动贴底；滚回底部附近恢复跟随
+  feedEl.addEventListener('scroll', () => {
+    stickBottom = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 80;
+  }, { passive: true });
+  pollSig = pollSignature(state);
 
   const refresh = () => render(root, params, ctx);
+  bindBrief(root, brief, refresh);
 
   const inputEl = root.querySelector('#chat-input');
   const sendBtn = root.querySelector('#chat-send');
   const autoSize = () => { if (!inputEl) return; inputEl.style.height = 'auto'; inputEl.style.height = Math.min(inputEl.scrollHeight, 180) + 'px'; };
   const syncSend = () => { if (sendBtn) sendBtn.disabled = sending || (!(inputEl?.value || '').trim() && !pendingAtts.length); };
-  if (inputEl) { autoSize(); syncSend(); inputEl.addEventListener('input', () => { autoSize(); syncSend(); }); }
+  if (inputEl) {
+    autoSize(); syncSend();
+    inputEl.addEventListener('input', () => { autoSize(); syncSend(); });
+    if (hadFocus) { inputEl.focus(); inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); }
+  }
 
   // ---- 附件：＋ 选择、Ctrl+V 粘贴（截图 / 文件）、chips 移除；上传后随下一条消息发出 ----
   async function uploadAttachment(file) {
@@ -265,6 +297,7 @@ export async function render(root, params, ctx) {
     const text = (inputEl?.value || '').trim();
     if ((!text && !pendingAtts.length) || sending) return;
     sending = true;
+    stickBottom = true;
     if (sendBtn) sendBtn.disabled = true;
     // 思考中的临时气泡：刷新后由真实回复替换
     const think = document.createElement('div');
@@ -305,42 +338,43 @@ export async function render(root, params, ctx) {
     try {
       const r = await api.post('/brain/conversations', {});
       localStorage.setItem(CONV_KEY, String(r.id));
+      stickBottom = true;
       toast(`已开新对话 #${r.id}，上下文从零开始`);
       refresh();
     } catch (err) { toast(err.message, 'err'); }
   });
-  root.querySelectorAll('[data-conv]').forEach(el => el.addEventListener('click', () => {
-    localStorage.setItem(CONV_KEY, el.dataset.conv);
-    refresh();
-  }));
 
-  root.querySelectorAll('[data-open-sample]').forEach(el => el.addEventListener('click', () => {
-    openSampleDetail(el.dataset.openSample, refresh);
-  }));
-  root.querySelectorAll('[data-confirm-card]').forEach(el => el.addEventListener('click', async () => {
+  // 事件委托：右栏每 6 秒被整块换掉，绑在按钮上的监听会随旧元素一起失效，所以统一挂在布局容器上
+  root.querySelector('.chat-layout').addEventListener('click', async (e) => {
+    const el = e.target.closest('[data-task-cancel],[data-open-sample],[data-confirm-card],[data-dismiss-card],[data-conv]');
+    if (!el) return;
     try {
-      await api.post(`/samples/${el.dataset.confirmCard}/card`, { action: 'confirm' });
-      toast('拆解卡已确认，可被选题与初稿引用');
-      await api.post('/brain/chat', { text: `我已确认样本 #${el.dataset.confirmCard} 的拆解卡。`, conversation_id: storedConversation() || undefined }).catch(() => {});
-      refresh();
+      if (el.hasAttribute('data-task-cancel')) {
+        await api.post(`/tasks/${el.dataset.taskCancel}/cancel`, {});
+        toast('任务已取消'); refresh();
+      } else if (el.hasAttribute('data-open-sample')) {
+        await openSampleDetail(el.dataset.openSample, refresh);
+      } else if (el.hasAttribute('data-confirm-card')) {
+        await api.post(`/samples/${el.dataset.confirmCard}/card`, { action: 'confirm' });
+        toast('拆解卡已确认，可被选题与初稿引用');
+        // 告诉大脑一声（它的回话会随轮询自动出现在对话流里），不阻塞界面
+        api.post('/brain/chat', { text: `我已确认样本 #${el.dataset.confirmCard} 的拆解卡。`, conversation_id: storedConversation() || undefined }).catch(() => {});
+        refresh();
+      } else if (el.hasAttribute('data-dismiss-card')) {
+        await api.post(`/samples/${el.dataset.dismissCard}/card`, { action: 'dismiss' });
+        toast('已标为改完再确认'); refresh();
+      } else if (el.hasAttribute('data-conv')) {
+        localStorage.setItem(CONV_KEY, el.dataset.conv);
+        stickBottom = true;
+        refresh();
+      }
     } catch (err) { toast(err.message, 'err'); }
-  }));
-  root.querySelectorAll('[data-dismiss-card]').forEach(el => el.addEventListener('click', async () => {
-    try {
-      await api.post(`/samples/${el.dataset.dismissCard}/card`, { action: 'dismiss' });
-      toast('已标为改完再确认'); refresh();
-    } catch (err) { toast(err.message, 'err'); }
-  }));
-  root.querySelectorAll('[data-task-cancel]').forEach(el => el.addEventListener('click', async () => {
-    try {
-      await api.post(`/tasks/${el.dataset.taskCancel}/cancel`, {});
-      toast('任务已取消'); refresh();
-    } catch (err) { toast(err.message, 'err'); }
-  }));
+  });
 
   pollTimer = setInterval(async () => {
     try {
-      const s = await api.get('/brain/state');
+      const cid = storedConversation();
+      const s = await api.get('/brain/state' + (cid ? `?conversation_id=${cid}` : ''));
       const anchor = root.querySelector('#rail-tasks');
       if (!anchor) { stopPoll(); return; }
       anchor.outerHTML = railTasks(s);
@@ -348,6 +382,12 @@ export async function render(root, params, ctx) {
       if (d) d.outerHTML = railDecisions(s);
       const b = root.querySelector('#rail-budget');
       if (b) b.outerHTML = railBudget(s);
+      // 任务状态变了，或服务端写进了新消息（任务汇报 / 确认卡 / 系统提示）→ 重绘对话流。
+      // 发送进行中不重绘，等回话回来由发送逻辑自己刷新。
+      const sig = pollSignature(s);
+      const fresh = sig !== pollSig;
+      pollSig = sig;
+      if (fresh && !sending) refresh();
     } catch { /* 轮询失败静默 */ }
   }, 6000);
 }

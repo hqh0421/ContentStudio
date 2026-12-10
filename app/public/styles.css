@@ -534,3 +534,31 @@ body.theme-studio .hr-text{color:#A3937F}
 .rail-budget-sub{font-size:11.5px;color:var(--text-2);margin:2px 0 8px}
 .rail-budget .bar i{display:block;height:100%;background:var(--primary);border-radius:99px}
 @media(max-width:1100px){.chat-layout{grid-template-columns:1fr}.chat-main{height:auto;padding:0 4px}.chat-feed{height:52vh;min-height:300px}}
+
+/* 今天写什么（0.4.41）：对话空状态 / 总览页用完整块，对话右栏用紧凑卡；同一份数据两种密度 */
+.rail-link{font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--primary)}
+.brief{width:100%;margin-top:20px;text-align:left;border:1px solid var(--line);border-radius:16px;padding:16px 18px 14px;background:#fff}
+.brief-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px;font-size:14px}
+.brief-head .muted{font-size:11.5px}
+.brief-cand{display:flex;align-items:flex-start;gap:14px;padding:11px 0;border-bottom:1px solid var(--line-soft)}
+.brief-cand:first-child{padding-top:2px}
+.brief-main{flex:1;min-width:0}
+.brief-title{display:block;font-size:14px;font-weight:650;line-height:1.55;color:var(--text)}
+.brief-title:hover{color:var(--primary-dark)}
+.brief-why{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px}
+.brief-twins{margin-top:4px;line-height:1.6}
+.brief-foot{padding-top:12px}
+.brief-types{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.brief-rail-row{align-items:flex-start;padding:8px 4px}
+.brief-rail-row .grow{white-space:normal}
+.brief-rail-title{font-size:12.5px;font-weight:600;line-height:1.5;color:var(--text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.brief-rail-meta{font-size:10.5px;margin-top:2px}
+.brief-rail-row .btn{flex:0 0 auto;margin-top:2px}
+.card .brief{margin-top:0}
+/* D-1 闸门确认清单（发布登记弹层、设置里的勾选行）：此前 .checkline 没有任何样式 */
+.gate-list{display:flex;flex-direction:column;gap:2px}
+.checkline{display:flex;align-items:flex-start;gap:9px;padding:7px 8px;border-radius:var(--radius-sm);font-size:12.5px;line-height:1.6;cursor:pointer}
+.checkline:hover{background:var(--surface-3)}
+.checkline input{margin-top:3px;flex:0 0 auto}
+.checkline:has(input:disabled){cursor:default;color:var(--text-2)}
+.checkline b{font-weight:650}

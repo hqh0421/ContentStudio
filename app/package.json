@@ -1,12 +1,17 @@
 {
   "name": "contentstudio",
-  "version": "0.4.0",
+  "version": "0.4.41",
   "private": true,
   "type": "module",
   "description": "ContentStudio · 自媒体运营创作工作台",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "check": "node scripts/check-modules.mjs",
+    "smoke": "node scripts/smoke-isolated.mjs",
+    "smoke:docker": "node scripts/smoke-isolated.mjs --docker",
+    "browser-check": "node scripts/browser-check.mjs",
+    "doctor": "node scripts/doctor.mjs",
     "import": "node scripts/import-wechat.mjs",
     "backup": "node scripts/backup.mjs"
   },

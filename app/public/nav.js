@@ -8,7 +8,8 @@ export function go(path) {
 }
 
 export function route() {
-  const raw = location.hash.replace(/^#\/?/, '') || 'overview';
+  // 默认进对话：大脑是统一入口（module-plan C1「打开就是一段对话」）；0.4.41 之前默认落在总览
+  const raw = location.hash.replace(/^#\/?/, '') || 'chat';
   const [name, query = ''] = raw.split('?');
-  return { name: name || 'overview', params: new URLSearchParams(query) };
+  return { name: name || 'chat', params: new URLSearchParams(query) };
 }

@@ -265,9 +265,21 @@ export function startRun(input) {
   return { id: r.id, model: r.model, skill: SKILLS[r.skillKey].skill_id };
 }
 
-/** 流水线内部同步等待一次 skill 执行，拿到产物再走下一步。 */
+const SLOT_WAIT_MS = 10 * 60 * 1000;
+
+/** 流水线 / 任务链内部同步等待一次 skill 执行，拿到产物再走下一步。
+    执行器占满时排队等位置（最多 10 分钟），不直接失败——大脑派的「定」「写」不该因为
+    「已有任务在跑」就报错。面板直接发起的 startRun 仍维持 429 语义。 */
 export async function runSync(input) {
-  const r = createRun(input, 'draft');
+  const deadline = Date.now() + SLOT_WAIT_MS;
+  let r;
+  for (;;) {
+    try { r = createRun(input, 'draft'); break; }
+    catch (err) {
+      if (err.status !== 429 || Date.now() > deadline) throw err;
+      await new Promise(res => setTimeout(res, 500));
+    }
+  }
   ACTIVE.set(r.id, true);
   try {
     const result = await execute(r.id, r.skillKey, r.task, r.params);

@@ -52,11 +52,11 @@ let rendering = false;
 
 async function render() {
   const { name, params } = route();
-  const key = routes[name] ? name : 'overview';
+  const key = routes[name] ? name : 'chat';
   activeNav(key);
   const [t, sub] = titles[key];
   ctx.setTitle(t, sub);
-  if (!routes[key]) { go('/overview'); return; }
+  if (!routes[key]) { go('/chat'); return; }
   rendering = true;
   viewEl.innerHTML = '<div class="app-loading">加载中…</div>';
   try {
@@ -79,7 +79,7 @@ async function boot() {
     contextEl.textContent = `已导入 ${imp.articles} 篇 · ${imp.withMetrics} 篇有指标`;
     noteEl.textContent = info.lastImport ? `上次导入 ${info.lastImport}` : '尚未导入数据';
     document.getElementById('side-note').innerHTML =
-      `<b>数据源</b><br>千智启源公众号本地导出<br><span id="side-import">${info.lastImport ? '上次导入 ' + esc(info.lastImport) : '尚未导入数据'}</span>`;
+      `<b>数据源</b><br>${info.nickname ? esc(info.nickname) + ' · 本地数据' : '公众号本地数据'}<br><span id="side-import">${info.lastImport ? '上次导入 ' + esc(info.lastImport) : '尚未导入数据'}</span>`;
   } catch (err) {
     contextEl.textContent = '数据未就绪';
     noteEl.textContent = err.message;

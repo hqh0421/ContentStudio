@@ -1,4 +1,4 @@
-# 部署与运维（0.4.12）
+# 部署与运维（0.4.41）
 
 ## 1. 前置
 
@@ -19,28 +19,51 @@ node scripts/import-wechat.mjs
 node scripts/backup.mjs
 cd ..
 
-# 2) 构建镜像（显式版本）
-docker build -f docker/Dockerfile -t contentstudio:0.4.0 .
+# 2) 构建镜像（版本号取自 docker/docker-compose.yml，与根目录 VERSION 一致）
+docker compose -f docker/docker-compose.yml build
 
 # 3) 启动
 docker compose -f docker/docker-compose.yml up -d
 docker compose -f docker/docker-compose.yml ps
 curl http://127.0.0.1:8787/api/health
 
-# 4) 冒烟
-cd app && node scripts/smoke.mjs
+# 4) 冒烟（不要直接对着真实实例跑，见下）：在镜像的临时容器里跑，跑完自动清理
+cd app && npm run smoke:docker && cd ..
 ```
 
 打开 <http://127.0.0.1:8787>。
 
-## 2.5 一键启动（日常，0.4.24 起）
+> **冒烟只能在这两种地方跑**：镜像的临时容器里（`cd app && npm run smoke:docker`，测的就是要发的镜像），或宿主机的临时副本（`cd app && npm run smoke`）。冒烟会经接口写库（新建会话、刷新热点流、建临时稿），**不要**对着真实实例直接 `node scripts/smoke.mjs`——0.4.41 之前是「隔离实例挂真实数据卷」跑的，测试会话、热点条目都落进过生产库，新副本起来后 60 秒内还可能被定时任务带起一次全量取数。
+>
+> `npm run smoke`（`scripts/smoke-isolated.mjs`）做的事：拷一份真实库到临时目录 → 起服务前关掉定时任务（否则新副本 60 秒内会自己跑全量取数）→ 桥指向死端口、环境里的密钥不传 → 开跑前先过静态检查 → 跑完 `smoke.mjs` → 停服务并删临时目录。一个如实的边界：在设置面板里存过的凭据在库里，副本里也就有，所以桥一律指向死端口，冒烟用例也不触发推送和取数。
 
-双击 `scripts/start-contentstudio.cmd`，按顺序拉起 **Docker daemon → 容器 → 宿主机桥**，幂等（已运行的组件自动跳过），最后自动打开工作台。适用于日常开机后恢复服务。所有启动/运维类 `.cmd` 统一放在仓库根目录的 `scripts/`；应用内部 `.mjs`（`npm run import/backup/smoke` 等）仍在 `app/scripts/`。
+## 2.5 一键启动（日常，0.4.24 起；0.4.41 改为四步）
 
+双击 `scripts/start-contentstudio.cmd`，按顺序拉起 **Docker daemon → 构建镜像 → 容器 → 宿主机桥**，幂等（已运行的组件自动跳过），最后自动打开工作台。适用于日常开机后恢复服务。所有启动/运维类 `.cmd` 统一放在仓库根目录的 `scripts/`；应用内部 `.mjs`（`npm run import/backup/smoke/check/doctor` 等）仍在 `app/scripts/`。
+
+- **每次都构建镜像**（0.4.41 起）。构建上下文不含 `app/data` 和 `node_modules`，没改代码时走缓存只要几秒；改了就自动重建。此前只在镜像不存在时才构建，代码更新而版本号没动时容器会一直跑旧镜像。
+- **媒体桥只在装了媒体工具的机器上启动**：脚本先找 `MEDIA_TOOLS_DIR`（默认 `D:\AI\cs-tools`），找不到就跳过并说明「这台机器做不了拆」。公众号桥两台机器都起。
 - 桥无法容器化（依赖宿主机 opencli / Chrome 扩展登录态 / 网盘路径），只能与容器并列启动，故脚本把两者串在一起。
-- 脚本为纯 ASCII 输出：cmd.exe 会按 ANSI 代码页预读 `.cmd`，中文提示即使 `chcp 65001` 也会乱码。
-- 页面运营页红条「后台会话服务未启动/不可达」指的就是这座桥；桥起来后若仍提示未登录，是 Chrome 扩展会话问题——启动 Chrome + 扩展，在运营页点登录扫码即可（见 §13.3）。
+- 脚本为纯 ASCII、CRLF 行尾：cmd.exe 会按 ANSI 代码页预读 `.cmd`，中文提示即使 `chcp 65001` 也会乱码；`.gitattributes` 已把 `*.cmd` 固定为 CRLF，`app/scripts/check-modules.mjs` 会检查编码、行尾，以及注释行里有没有 `< > | &`（注释里的重定向符照样会被执行）。
+- 页面运营页红条「后台会话服务未启动/不可达」指的就是公众号桥；桥起来后若仍提示未登录，是 Chrome 扩展会话问题——启动 Chrome + 扩展，在运营页点登录扫码即可（见 §13.3）。
 - 停止容器仍用 `docker compose -f docker/docker-compose.yml down`。
+
+## 2.6 自检（0.4.41 起）
+
+两台机器的环境不一样——一台有 Docker Desktop、公众号桥和媒体工具，另一台只有代码。出问题时先跑体检，不要靠猜：
+
+```bat
+scripts\doctor.cmd                :: 逐项打印，每条带「怎么修」；双击运行窗口会停住
+scripts\doctor.cmd --json         :: 机器可读
+cd app && npm run check           :: 只做静态检查：模块图、版本号、脚本编码、技能白名单
+```
+
+`doctor` 查：代码（静态检查、未提交改动、版本标签）→ Docker（daemon、镜像是否存在、是否比代码旧、容器状态）→ 平台（在跑的版本、运行方式、库大小、最近备份、残留任务、每日任务上次结果、模型 / 公众号 / 封面 / 禁字表 / 赛道词表）→ 宿主机桥（公众号桥、媒体桥及其工具）→ 凭据（`.env` 只看键名，不打印值）→ 本机代理 → 开机自启项。
+
+- **只读**：不改配置、不启停任何进程。
+- **严重级别分场景**：「这台机器没配桥 / 没装媒体工具」是已知差异，报 WARN；平台不在线、镜像缺失、容器用的不是当前版本才是 FAIL。退出码：有 FAIL 为 1。
+- 平台没在跑时库内状态查不了（库被服务进程独占），如实标 SKIP，启动后重跑。
+- 库内状态来自 `GET /api/system/status`（0.4.41 新增，需登录口令时同样要口令）。
 
 ## 3. 数据卷
 
@@ -121,15 +144,19 @@ node scripts/backup.mjs      # 调 /api/admin/backup；DB 在线备份 + media �
 
 ## 7. 发布与回滚
 
-版本映射见 `release-map.md`。每次发版：
+版本映射与版本号口径见 `release-map.md`。每次发版：
 
-1. 改 `VERSION` 与 `docker/docker-compose.yml` 的 `APP_VERSION` / `image`；
-2. 在 `release-map.md` 登记；
-3. `docker build -f docker/Dockerfile -t contentstudio:<版本> .`；
-4. `docker compose -f docker/docker-compose.yml up -d`；
-5. 健康检查 + `smoke.mjs`。
+1. 六处版本号一起改成新版本：根目录 `VERSION`、`app/package.json`、`app/package-lock.json`、`docker/Dockerfile` 的 `APP_VERSION`、`docker/docker-compose.yml` 的 `image` 与 `APP_VERSION`；
+2. `cd app && npm run check`——静态检查会核对六处是否一致；
+3. 在 `release-map.md` 登记；
+4. `docker compose -f docker/docker-compose.yml build`；
+5. 镜像里冒烟：`cd app && npm run smoke:docker`——库副本挂进这个镜像的临时容器，在容器里跑完自动清理。**不要** `docker exec` 进正式容器跑冒烟：正式容器挂的是真实数据卷，冒烟会直接写生产库；
+6. `docker compose -f docker/docker-compose.yml up -d`，健康检查（`/api/health` 的版本应是新版本号）+ `scripts\doctor.cmd`；
+7. 提交后打 annotated tag：`git tag -a v<版本> -m "说明"`。
 
 回滚镜像到上一 tag；数据回滚用备份。禁止用 `latest` 覆盖发布。
+
+**两台机器协作时**：镜像只在构建它的那台机器上，不随 git 同步。另一台 `git pull` 之后必须重新构建（一键启动脚本每次都会构建），否则容器里跑的还是旧代码——`doctor` 的「平台在跑的版本与代码不一致」「镜像比代码旧」两条就是查这个的。
 
 ## 8. 已知缺口
 
@@ -188,6 +215,13 @@ node scripts/fetch-wechat-metrics.mjs --recent --days=14      # 刷新最近 14 
 | 48001 数据接口未授权 | 该 AppID 是未认证的个人主体订阅号，微信不向个人主体开放数据统计 / 发布 / 评论接口（个人主体无法微信认证，详见 §12.3）。草稿箱 / 素材不受影响；运营数据走后台导出 CSV，流水线自动降级 |
 | OpenAI 接口超时 | 确认宿主机 7892 代理在运行；容器内走 `host.docker.internal:7892` |
 | 草稿箱丢图 | 正文图片会经 `media/uploadimg` 换成微信域名；本地 `/media` 外链在微信里不显示 |
+| 拉了代码，页面还是旧的 | 容器里的镜像没重建。`docker compose -f docker/docker-compose.yml up -d --build`；一键启动脚本每次都会构建。`scripts\doctor.cmd` 会直接报「平台在跑的版本与代码不一致」 |
+| 任务一直停在「进行中」 | 多半是平台重启时任务还在跑留下的残留。重启容器会自动标为「已中断」（0.4.41 起）；`doctor` 会报出挂了多久 |
+| 每日自动取数没跑完 | 多半是公众号桥没在跑或登录态过期。运营页手动点一次「一键更新数据」看报错；需要时重新扫码。`doctor` 会带上次的结果原文 |
+| 点「拆这条 / 转选题」提示模型未配置 | 这两个动作需要模型。右上角「设置 → ① 写作模型」填好再点；容器方式也可以用 `.env` 的 `GLM_API_KEY`，改完要重启容器 |
+| 「拆」任务失败，提示媒体桥不可达 | 这台机器没装媒体工具（yt-dlp / whisper / ffmpeg）或媒体桥没起。到装了工具的那台机器上做，或 `scripts\start-media-bridge.cmd` |
+| 页面打不开，提示「页面没能加载」 | 多半是某个模块的 import 写错了。`cd app && npm run check` 会指出是哪个文件、缺哪个导出 |
+| `node server.js` 直跑时桥连不上 | 直跑不读 `.env`，桥地址默认是容器里的 `host.docker.internal`。启动前 `set MP_BRIDGE_URL=http://127.0.0.1:19826` 与 `set MEDIA_BRIDGE_URL=http://127.0.0.1:19827` |
 
 ## 12. 外部通道与一键成稿（0.3.0）
 

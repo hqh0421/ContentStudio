@@ -33,6 +33,8 @@ export async function openSettings(afterSave) {
   const net = conn.net || {};
   const image = conn.image || {};
   const wx = conn.wechat || {};
+  const gate = conn.gate || {};
+  const disc = conn.discover || {};
   const opts = cfg.providers.map(p =>
     `<option value="${esc(p.id)}" ${p.id === cfg.provider ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
   const preset = cfg.providers.find(p => p.id === cfg.provider) || {};
@@ -79,12 +81,30 @@ export async function openSettings(afterSave) {
       <div class="field"><label>公众号昵称（「从微信同步文章」按它定位账号）</label><input type="text" id="w-nickname" autocomplete="off" value="${esc(wx.nickname || '')}" placeholder="后台显示的账号名，如：做AI落地的Hassan"></div>
     </div>
 
+    <div class="settings-group">
+      <div class="settings-h"><b>⑤ D-1 闸门口径</b>${statusLine(!!gate.banned_words, gate.banned_words ? `禁字表已配置（${gate.banned_words.split(/[\n,，、;；]+/).filter(s => s.trim()).length} 个词）` : '未配置禁字表，「禁字扫描」转人工确认')}</div>
+      <div class="field"><label>禁字表（换行或逗号分隔）</label><textarea id="g-banned" rows="4" placeholder="平台禁词、行业敏感词、自己不用的词；留空则「禁字扫描」每次转人工确认">${esc(gate.banned_words || '')}</textarea></div>
+      <div class="field"><label>摘要字数上限（公众号）</label><input type="number" id="g-digest" min="1" max="300" value="${Number(gate.digest_max) || 120}"></div>
+      <div class="field"><label>与旧文重合率：达到多少不放行 / 多少起提示</label><input type="text" id="g-overlap" value="${gate.overlap_fail ?? 0.15} / ${gate.overlap_warn ?? 0.05}" placeholder="0.15 / 0.05">
+        <div class="hint">填两个 0–1 之间的数，用 / 隔开；0.15 表示稿件的字符三元组有 15% 能在某一篇旧文里找到。两个阈值都是平台默认值，按你的 SOP 口径改。</div></div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-h"><b>⑥ 今天写什么</b>${statusLine((disc.counts?.relevant || 0) > 0, disc.custom ? `自定义赛道词表（${disc.keywords.length} 个词）· 赛道内 ${disc.counts?.relevant ?? 0} 条` : `默认 AI 赛道词表（${disc.keywords.length} 个词）· 赛道内 ${disc.counts?.relevant ?? 0} 条`)}</div>
+      <div class="field"><label>赛道关键词（换行或逗号分隔）</label><textarea id="d-keywords" rows="4" placeholder="留空用默认的 AI 赛道词表：AI、人工智能、大模型、智能体、GPT …">${esc(disc.custom || '')}</textarea>
+        <div class="hint">「发现爆款」默认只显示标题命中这些词、或来自 AI 订阅流的条目；保存后按新词表把已有条目重算一遍。英文词按整词匹配。</div></div>
+      <div class="field"><label>噪音词（命中就不算赛道内）</label><textarea id="d-noise" rows="3" placeholder="留空用默认表：AI动画、AI翻唱、AI影视、AI制作人 …">${esc(disc.noiseCustom || '')}</textarea>
+        <div class="hint">B 站的 AI 动画、AI 翻唱这类娱乐内容标题里也有「AI」，不剔掉的话每日候选前几条全是它们。</div></div>
+      <div class="field"><label>每天几点自动刷新热点流（HH:MM）</label><input type="text" id="d-time" value="${esc(disc.auto_time || '08:50')}" placeholder="08:50">
+        <div class="hint">只读公开榜单与订阅流，不碰桥和公众号后台。${disc.auto_last_result ? `上次：${esc(disc.auto_last_result)}` : '还没自动刷新过。'}</div></div>
+    </div>
+
     <div class="conn-test"><button class="btn btn-sm" type="button" id="conn-test">检测全部连接</button><span id="conn-result" class="view-note"></span></div>
   `;
 
   const modal = openModal({
     title: '连接设置',
-    sub: '写作、封面、草稿箱、数据四条链路都在这里配。改完立即生效，不用重启。',
+    sub: '写作、封面、草稿箱、数据、闸门口径、每日候选都在这里配。改完立即生效，不用重启。',
     okText: '保存设置',
     width: 620,
     body,
@@ -114,7 +134,20 @@ export async function openSettings(afterSave) {
       if (iKey) settings['image.api_key'] = iKey;
       if (wAppid) settings['wechat.appid'] = wAppid;
       if (wSecret) settings['wechat.appsecret'] = wSecret;
+      settings['gate.banned_words'] = wrap.querySelector('#g-banned').value.trim();
+      const digestMax = Number(wrap.querySelector('#g-digest').value);
+      if (Number.isInteger(digestMax) && digestMax > 0) settings['gate.digest_max'] = String(digestMax);
+      const [failAt, warnAt] = wrap.querySelector('#g-overlap').value.split('/').map(s => Number(s.trim()));
+      if (failAt > 0 && failAt < 1 && warnAt > 0 && warnAt < 1 && failAt > warnAt) {
+        settings['gate.overlap_fail'] = String(failAt);
+        settings['gate.overlap_warn'] = String(warnAt);
+      }
+      settings['discover.track_keywords'] = wrap.querySelector('#d-keywords').value.trim();
+      settings['discover.noise_keywords'] = wrap.querySelector('#d-noise').value.trim();
+      const hm = wrap.querySelector('#d-time').value.trim();
+      if (/^([01]\d|2[0-3]):[0-5]\d$/.test(hm)) settings['discover.auto_time'] = hm;
       await api.post('/settings', settings);
+      window.dispatchEvent(new CustomEvent('cs:settings-saved')); // 赛道词表可能变了：「今天写什么」的缓存作废
       toast('设置已保存');
       if (afterSave) afterSave();
     }
@@ -275,15 +308,18 @@ export async function runPipeline({ article_id, steps, options = {}, onDone }) {
 }
 
 /**
- * 面板按钮 = 给大脑发一句预设的话（module-plan §5.3）。
- * 模型未配置时返回 false，调用方走旧路径兜底——老用法不退化。
+ * 面板按钮 = 直接给任务账派活（0.4.41 改；此前是往对话页塞一句预设话术，0.4.38 重写对话页后没人读它，
+ * 模型没配时更是静默无反应）。现在不绕模型：入参校验、任务账、确认卡与对话里派活是同一套（服务端 delegateDirect）。
+ * 成功后跳到对话页（任务卡在那里跟踪）；失败如实 toast，返回 false。
  */
-export async function askBrain(text) {
+export async function dispatchToBrain({ agent, input = {}, title = '' }) {
   try {
-    const cfg = await api.get('/agent/config');
-    if (!cfg?.config?.ready) return false;
-  } catch { return false; }
-  sessionStorage.setItem('brain-pending', text);
+    const r = await api.post('/brain/delegate', {
+      agent, input, title,
+      conversation_id: Number(localStorage.getItem('cs.chat.conversation_id') || 0) || undefined
+    });
+    toast(`已派「${agent}」（任务 #${r.taskId}）${r.awaiting ? ' · 等你在对话里确认' : ''}`);
+  } catch (err) { toast(err.message, 'err'); return false; }
   go('/chat');
   return true;
 }

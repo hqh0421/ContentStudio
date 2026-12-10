@@ -1,7 +1,7 @@
 @echo off
 rem ================================================================
 rem ContentStudio host media bridge - daemon mode (0.4.29)
-rem Bilibili link -> audio -> whisper transcript for the platform.
+rem Bilibili link to audio to whisper transcript for the platform.
 rem Tools live in D:/AI/cs-tools (yt-dlp, whisper.cpp) and
 rem D:/AI/ffmpeg/bin (ffmpeg/ffprobe); none of them are in the repo.
 rem Auto-start: copy a shortcut of this file into the Startup folder

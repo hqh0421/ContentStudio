@@ -5,7 +5,78 @@ import { runTask, runPipeline } from '../agentui.js';
 
 const previewPayload = md => ({ markdown: md, format: S.detail?.platform === 'wechat' ? 'wechat' : '' });
 
-const S = { items: [], detail: null, edit: false, platform: 'all', previewHtml: '', gate: { checks: [], manual: [] } };
+const S = { items: [], detail: null, edit: false, platform: 'all', previewHtml: '', gate: { checks: [], manual: [] }, dirty: false };
+let saveTimer = null; // 自动保存的防抖句柄
+let saving = null;    // 进行中的保存
+let saveSeq = 0;      // 每次输入 +1；保存回来时编号没变才算存干净
+
+/** 把编辑区当前内容同步进内存。之后不管编辑区还在不在（切了视图、切了预览），保存都读得到。 */
+function syncFromDom(root) {
+  if (!S.detail) return false;
+  const title = root.querySelector('#ed-title');
+  const md = root.querySelector('#ed-md');
+  let changed = false;
+  if (title && title.value !== (S.detail.title || '')) { S.detail.title = title.value; changed = true; }
+  if (md && md.value !== (S.detail.content_md || '')) { S.detail.content_md = md.value; changed = true; }
+  return changed;
+}
+
+function setSaveState(root, text, bad = false) {
+  const el = root && root.querySelector('#save-state');
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = bad ? 'var(--rose)' : '';
+}
+
+/** 输入即记脏，停手 1.2 秒后自动保存（0.4.41 修：此前未保存的修改切页即丢）。 */
+function noteInput(root) {
+  if (!S.edit || !syncFromDom(root)) return;
+  S.dirty = true;
+  saveSeq += 1;
+  setSaveState(root, '有未保存的修改…');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { saveEdits(root).catch(() => { /* 失败原因已写在编辑区状态里 */ }); }, 1200);
+}
+
+/** 把内存里的修改写到服务端。进行中又有新输入不算存完，防抖会再存一次。 */
+function saveEdits(root = null) {
+  if (saving) return saving;
+  if (!S.detail || !S.dirty) return Promise.resolve();
+  const id = S.detail.id;
+  const seq = saveSeq;
+  const payload = { title: String(S.detail.title || '').trim(), content_md: S.detail.content_md || '' };
+  if (!payload.title) {
+    setSaveState(root, '标题是空的，暂不能保存', true);
+    return Promise.reject(new Error('标题不能为空'));
+  }
+  saving = (async () => {
+    const saved = await api.patch('/articles/' + id, payload);
+    if (saveSeq === seq) S.dirty = false;
+    const idx = S.items.findIndex(a => a.id === id);
+    if (idx >= 0) S.items[idx] = { ...S.items[idx], title: saved.title };
+    const rowTitle = root && root.querySelector(`.draft[data-id="${id}"] .draft-title`);
+    if (rowTitle) rowTitle.textContent = saved.title;
+    setSaveState(root, S.dirty ? '还有新的修改没保存…' : `已自动保存 ${new Date().toTimeString().slice(0, 8)}`);
+    return saved;
+  })().catch(err => {
+    setSaveState(root, `保存失败：${err.message}（点「保存」重试）`, true);
+    throw err;
+  }).finally(() => { saving = null; });
+  return saving;
+}
+
+/** 做别的操作之前先把修改存掉；存不住就停在编辑区，返回 false。 */
+async function flushEdits(root) {
+  if (!S.dirty) return true;
+  clearTimeout(saveTimer);
+  try { await saveEdits(root); return true; }
+  catch (err) { toast(`这篇还有修改没保存成功：${err.message}`, 'err'); return false; }
+}
+
+// 切到别的视图时编辑区已经不在页面上了：保存读的是内存里的内容，照常发出
+window.addEventListener('hashchange', () => { if (S.dirty) saveEdits().catch(() => {}); });
+// 关页或刷新前还有没存下的修改：让浏览器弹一次确认
+window.addEventListener('beforeunload', (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
 function visibleItems() {
   const rank = s => (s === 'draft' ? 0 : s === 'scheduled' ? 1 : 2);
@@ -74,7 +145,7 @@ function mainHtml() {
 
   const body = canEdit && S.edit
     ? `<textarea class="md-area" id="ed-md" placeholder="# 标题&#10;&#10;正文支持 Markdown，图片用 ![](/media/...)">${esc(d.content_md || '')}</textarea>
-       <div class="editor-foot"><span class="view-note">Markdown · 图片沿用 /media 路径 · 保存后可在预览里看排版</span>
+       <div class="editor-foot"><span id="save-state" class="view-note">${S.dirty ? '有未保存的修改…' : '修改会自动保存'}</span>
        <button class="btn btn-sm" id="preview-now">刷新预览</button></div>`
     : readerHtml(d, S.previewHtml || d.html);
 
@@ -113,17 +184,22 @@ async function openArticle(id, root) {
 }
 
 function bind(root) {
-  root.querySelectorAll('.draft').forEach(el => el.addEventListener('click', () => openArticle(el.dataset.id, root)));
+  root.querySelectorAll('.draft').forEach(el => el.addEventListener('click', async () => {
+    // 这一篇还有没存下的修改：先存再切，存不住就留在编辑区
+    if (!(await flushEdits(root))) return;
+    openArticle(el.dataset.id, root);
+  }));
   root.querySelectorAll('[data-platform]').forEach(el => el.addEventListener('click', () => {
     S.platform = el.dataset.platform; paint(root);
   }));
+  root.querySelector('#ed-title')?.addEventListener('input', () => noteInput(root));
+  root.querySelector('#ed-md')?.addEventListener('input', () => noteInput(root));
   root.querySelectorAll('[data-mode]').forEach(el => el.addEventListener('click', async () => {
     if (el.dataset.mode === 'edit' && S.edit) return;
     if (el.dataset.mode === 'preview' && S.edit) {
-      const title = root.querySelector('#ed-title')?.value ?? S.detail.title;
-      const md = root.querySelector('#ed-md')?.value ?? S.detail.content_md;
-      S.detail.title = title;
-      S.detail.content_md = md;
+      noteInput(root);
+      const md = S.detail.content_md;
+      saveEdits(root).catch(() => {});
       try {
         const r = await api.post('/render', previewPayload(md));
         S.previewHtml = r.html;
@@ -136,7 +212,9 @@ function bind(root) {
   }));
   const previewNow = root.querySelector('#preview-now');
   if (previewNow) previewNow.addEventListener('click', async () => {
-    const md = root.querySelector('#ed-md').value;
+    noteInput(root);
+    const md = S.detail.content_md;
+    saveEdits(root).catch(() => {});
     const r = await api.post('/render', previewPayload(md));
     S.previewHtml = r.html;
     S.edit = false;
@@ -174,6 +252,7 @@ function bind(root) {
       onOk: async (wrap) => {
         const steps = [...wrap.querySelectorAll('[data-step]')].filter(x => x.checked).map(x => x.dataset.step);
         if (!steps.length) { toast('至少选一个步骤', 'err'); return false; }
+        if (!(await flushEdits(root))) return false;
         await runPipeline({
           article_id: d.id,
           steps,
@@ -215,10 +294,11 @@ function bind(root) {
         <div class="view-note">已推送过的稿件会更新同一条草稿，不会重复新建。</div>
         <div id="push-err" class="run-fail" style="display:none;margin-top:10px"></div>`,
       onOk: async (wrap) => {
+        if (!(await flushEdits(root))) return false;
         try {
-          const r = await api.post('/wechat/push-draft', { article_id: d.id });
+          await api.post('/wechat/push-draft', { article_id: d.id });
           await refresh();
-          toast(`已推送草稿箱 · ${String(r.media_id).slice(0, 12)}…`);
+          toast('已推送到公众号草稿箱，到后台草稿箱里预览并手工发布');
         } catch (err) {
           const box = wrap.querySelector('#push-err');
           box.textContent = err.message;
@@ -231,8 +311,9 @@ function bind(root) {
   });
 
   const genDraft = root.querySelector('#gen-draft');
-  if (genDraft) genDraft.addEventListener('click', () => {
+  if (genDraft) genDraft.addEventListener('click', async () => {
     const d = S.detail;
+    if (!(await flushEdits(root))) return;
     runTask({
       skill: 'draft',
       task: `为稿件 #${d.id}「${d.title}」写一篇公众号初稿。调用 save_draft 时必须传 article_id=${d.id} 写回这篇，不要新建稿件。角度参考：${d.summary || '按标题自行判断'}。`,
@@ -251,15 +332,19 @@ function bind(root) {
 
   const save = root.querySelector('#save');
   if (save) save.addEventListener('click', async () => {
-    const title = root.querySelector('#ed-title').value.trim();
-    const md = root.querySelector('#ed-md').value;
+    clearTimeout(saveTimer);
+    noteInput(root);
     try {
-      S.detail = await api.patch('/articles/' + S.detail.id, { title, content_md: md });
-      const idx = S.items.findIndex(a => a.id === S.detail.id);
-      if (idx >= 0) S.items[idx] = { ...S.items[idx], title: S.detail.title };
-      S.edit = false; S.previewHtml = '';
-      toast('已保存');
-      paint(root);
+      await saveEdits(root);
+      toast(S.dirty ? '已保存；之后的修改会继续自动保存' : '已保存');
+      if (!S.dirty) {
+        const fresh = await api.get('/articles/' + S.detail.id);
+        S.detail = fresh;
+        const idx = S.items.findIndex(a => a.id === fresh.id);
+        if (idx >= 0) S.items[idx] = { ...S.items[idx], title: fresh.title };
+        S.edit = false; S.previewHtml = fresh.html || '';
+        paint(root);
+      }
     } catch (err) { toast(err.message, 'err'); }
   });
   const delBtn = root.querySelector('#del-article');
@@ -283,25 +368,40 @@ function bind(root) {
     });
   });
   const pub = root.querySelector('#publish');
-  if (pub) pub.addEventListener('click', () => {
-    openModal({
+  if (pub) pub.addEventListener('click', async () => {
+    const d = S.detail;
+    if (!(await flushEdits(root))) return;
+    let gate;
+    try { gate = await api.get(`/gate/check/${d.id}`); }
+    catch (err) { toast(err.message, 'err'); return; }
+    const tone = s => s === 'pass' ? 'b-green' : s === 'fail' ? 'b-rose' : 'b-amber';
+    const label = s => s === 'pass' ? '通过' : s === 'fail' ? '未通过' : '需确认';
+    // 平台判定通过的脚本项不用勾；没通过的改完再来；需确认的项与人工项逐项勾
+    const line = c => `<label class="checkline"><input type="checkbox" data-confirm="${c.key}" ${(c.status === 'pass' || c.status === 'fail') ? 'disabled' : ''}><span><b>${esc(c.name)}</b> ${badge(label(c.status), tone(c.status))}<span class="view-note"> · ${esc(c.detail || c.hint)}</span></span></label>`;
+    const auto = gate.items.filter(c => c.mode === 'auto');
+    const manual = gate.items.filter(c => c.mode !== 'auto');
+    const d0 = new Date();
+    const today = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}-${String(d0.getDate()).padStart(2, '0')}`;
+    const modal = openModal({
       title: '登记发布',
-      sub: '发布动作在公众号后台手工完成；这里只登记结果。闸门 10 项与 3 项人工确认全部勾选才可登记。',
+      sub: gate.failing.length
+        ? `有 ${gate.failing.length} 项脚本检查没通过，先改稿再来。发布动作仍在公众号后台手工完成，这里只登记结果。`
+        : '脚本检查由平台判定；需确认的项和人工项勾齐后才能登记。发布动作在公众号后台手工完成，这里只登记结果。',
       okText: '登记为已发布',
-      width: 620,
-      body: `<div class="view-note" style="margin-bottom:8px">D-1 脚本检查（逐项确认）</div>
-        <div class="gate-list">${S.gate.checks.map((c, i) => `<label class="checkline"><input type="checkbox" data-gate="${i}"><span><b>${esc(c.name)}</b><span class="view-note"> · ${esc(c.hint)}</span></span></label>`).join('')}</div>
+      width: 660,
+      body: `<div class="view-note" style="margin-bottom:8px">脚本检查（平台已判定）</div>
+        <div class="gate-list">${auto.map(line).join('')}</div>
         <div class="view-note" style="margin:12px 0 4px">人工确认</div>
-        <div class="gate-list">${S.gate.manual.map((m, i) => `<label class="checkline"><input type="checkbox" data-manual="${i}"><span><b>${esc(m.name)}</b><span class="view-note"> · ${esc(m.check)}</span></span></label>`).join('')}</div>
-        <div class="field" style="margin-top:10px"><label>发布日期</label><input type="date" id="p-date" value="${new Date().toISOString().slice(0, 10)}"></div>
+        <div class="gate-list">${manual.map(line).join('')}</div>
+        <div class="field" style="margin-top:10px"><label>发布日期</label><input type="date" id="p-date" value="${today}"></div>
         <div class="field"><label>文章链接（可选）</label><input type="text" id="p-url" placeholder="https://mp.weixin.qq.com/s/..."></div>`,
       onOk: async (wrap) => {
-        const gate = [...wrap.querySelectorAll('[data-gate]')];
-        const manual = [...wrap.querySelectorAll('[data-manual]')];
-        const missing = gate.filter(x => !x.checked).length + manual.filter(x => !x.checked).length;
-        if (missing) { toast(`还有 ${missing} 项未确认`, 'err'); return false; }
-        const updated = await api.post(`/articles/${S.detail.id}/publish`, {
-          gate_verdict: 'PASS', manual_confirm: true,
+        const need = new Set(gate.needConfirm);
+        const done = [...wrap.querySelectorAll('[data-confirm]')].filter(x => x.checked).map(x => x.dataset.confirm);
+        const missing = [...need].filter(k => !done.includes(k));
+        if (missing.length) { toast(`还有 ${missing.length} 项没确认`, 'err'); return false; }
+        const updated = await api.post(`/articles/${d.id}/publish`, {
+          manual_confirmed: done,
           published_at: wrap.querySelector('#p-date').value,
           url: wrap.querySelector('#p-url').value.trim()
         });
@@ -312,6 +412,10 @@ function bind(root) {
         paint(root);
       }
     });
+    if (gate.failing.length) {
+      const ok = modal.wrap.querySelector('[data-ok]');
+      if (ok) ok.disabled = true;
+    }
   });
   const newDraft = root.querySelector('#new-draft');
   if (newDraft) newDraft.addEventListener('click', async () => {

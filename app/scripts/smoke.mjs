@@ -371,5 +371,102 @@ check('textSimilarity 实现', textSimilarity('同一句测试文本', '同一�
   check('get_sample 未知 404 语义', !gs.ok && /不存在/.test(gs.error || ''), gs.error || '');
 }
 
+/* D-1 闸门服务端真跑（0.4.41）：脚本项由服务端判定；只传 gate_verdict 不再放行；
+   人工确认项缺一项也拦；与旧文大段重复不放行。
+   只测拦截路径，用临时稿验证后删除——不在库里留「已发布」的测试稿（成功登记那条走隔离实例的浏览器回归）。 */
+{
+  const stamp = Date.now().toString(36);
+  const mkGate = (title, content_md) => post('/api/articles', { title, platform: 'wechat', content_md });
+  const g1 = await mkGate('闸门冒烟稿-' + stamp, `## 小节\n\n${'这是一段用来验证闸门的原创正文，不与任何旧文重复。'.repeat(12)}\n\n临时标记 ${stamp}。`);
+  const gid = g1.data?.id;
+  const gc = await get(`/api/gate/check/${gid}`);
+  const items = gc.data?.items || [];
+  const autoCount = items.filter(c => c.mode === 'auto').length;
+  check('闸门逐项判定接口', gc.status === 200 && items.length === 13 && autoCount >= 6 && Array.isArray(gc.data?.needConfirm),
+    `脚本项 ${autoCount} 个 · 不放行 ${(gc.data?.failing || []).length} 项 · 需确认 ${(gc.data?.needConfirm || []).length} 项`);
+  const blind = await post(`/api/articles/${gid}/publish`, { gate_verdict: 'PASS', manual_confirm: true });
+  check('闸门：只传 PASS 不再放行', blind.status === 400, `HTTP ${blind.status} · ${String(blind.data?.error || '').slice(0, 40)}`);
+  const half = await post(`/api/articles/${gid}/publish`, { manual_confirmed: (gc.data?.needConfirm || []).slice(0, 1) });
+  check('闸门：人工确认项缺一项也拦', half.status === 400, `HTTP ${half.status}`);
+  if ((gc.data?.failing || []).length) {
+    const blocked = await post(`/api/articles/${gid}/publish`, { manual_confirmed: gc.data.needConfirm });
+    check('闸门：脚本项不过不放行', blocked.status === 409 && Array.isArray(blocked.data?.gate?.items),
+      String(blocked.data?.error || '').slice(0, 60));
+  } else {
+    console.log('SKIP 闸门：脚本项不过不放行 — 这篇临时稿脚本项全过（未触发拦截，不算失败）');
+  }
+  // 与旧文大段重复：直接拿一篇已发稿的正文当新稿
+  const g2 = await mkGate('闸门重复稿-' + stamp, detail.data?.content_md || '');
+  const gc2 = await get(`/api/gate/check/${g2.data?.id}`);
+  const dup = (gc2.data?.items || []).find(c => c.name === '历史 3-gram 重合率');
+  check('闸门：与旧文大段重复判为不放行', dup?.status === 'fail' && (gc2.data?.failing || []).includes('历史 3-gram 重合率'),
+    String(dup?.detail || '').slice(0, 70));
+  for (const id of [gid, g2.data?.id]) await fetch(`${BASE}/api/articles/${id}`, { method: 'DELETE' });
+  check('闸门：临时稿已清理', (await get('/api/articles/' + gid)).status === 404, `稿 #${gid}`);
+}
+
+/* 0.4.41 新接口：运行状态、赛道筛、每日候选、面板按钮直接派活。
+   只走不需要模型的路径；「模型未配置时拒绝」那条在模型已配置的库上不成立，届时标 SKIP，不白花 token。 */
+{
+  const sys = await get('/api/system/status');
+  check('运行状态接口', sys.status === 200 && sys.data.version === health.data?.version && 'db_bytes' in sys.data && 'running' in sys.data,
+    `库 ${(sys.data?.db_bytes / 1048576).toFixed(1)} MB · 残留检查 agent_runs=${sys.data?.running?.agent_runs} pipeline_runs=${sys.data?.running?.pipeline_runs}`);
+
+  const inTrack = await get('/api/discover/items?limit=100');
+  const allDv = await get('/api/discover/items?limit=300&track=0');
+  check('发现爆款默认只看赛道', inTrack.status === 200 && inTrack.data.track === true && (inTrack.data.items || []).every(x => x.relevant === 1 && Array.isArray(x.matched)),
+    `赛道内 ${inTrack.data?.counts?.relevant}/${inTrack.data?.counts?.total} · 列出 ${inTrack.data?.items?.length} 条`);
+  const aiFeed = new Set(['rss-openai', 'rss-google-ai']);
+  const leaks = (allDv.data?.items || []).filter(x => x.relevant === 1 && !aiFeed.has(x.source) && !(x.matched || []).length);
+  check('赛道内条目都命中有据（关键词或行业订阅流）', leaks.length === 0, leaks.length ? `无据 ${leaks.length} 条` : `全部视图 ${allDv.data?.items?.length} 条`);
+
+  const brief = await get('/api/brain/brief');
+  const cands = brief.data?.candidates || [];
+  check('今天写什么：候选与口径', brief.status === 200 && cands.length <= 3
+    && cands.every(c => typeof c.topic_brief === 'string' && c.topic_brief.length > 20 && c.url && c.score >= 0)
+    && Array.isArray(brief.data?.types) && typeof brief.data?.angle?.text === 'string' && typeof brief.data?.fresh?.stale === 'boolean',
+    `${cands.length} 个方向 · 剔除同题 ${brief.data?.excluded} · ${brief.data?.angle?.text?.slice(0, 30)}`);
+  const smallOk = (brief.data?.types || []).every((t, i, a) => t.small === (t.n < 2) && (t.small || i === 0 || a[i - 1].small || a[i - 1].median_reads >= t.median_reads));
+  check('今天写什么：账号类型表现', smallOk && (brief.data?.types || []).length > 0, (brief.data?.types || []).slice(0, 4).map(t => `${t.type} 中位${t.median_reads}/${t.n}篇${t.small ? '(小)' : ''}`).join(' · '));
+
+  const dBad = await post('/api/brain/delegate', { agent: '没有这个', input: {} });
+  check('直接派活：不认识的 agent 400', dBad.status === 400, String(dBad.data?.error || '').slice(0, 40));
+  const dTear = await post('/api/brain/delegate', { agent: '拆', input: { title: '没有链接' } });
+  check('直接派活：「拆」缺 BV 链接不放行', dTear.status === 400, String(dTear.data?.error || '').slice(0, 40));
+  const dPub = await post('/api/brain/delegate', { agent: '发', input: {} });
+  const dPub404 = await post('/api/brain/delegate', { agent: '发', input: { article_id: 99999999 } });
+  check('直接派活：「发」缺稿件 400、稿件不存在 404', dPub.status === 400 && dPub404.status === 404, `HTTP ${dPub.status} / ${dPub404.status}`);
+  if (!agentCfg.data?.config?.ready) {
+    const dModel = await post('/api/brain/delegate', { agent: '定', input: { brief: '冒烟' } });
+    check('直接派活：需要模型的活，模型没配就拒绝并说明原因', dModel.status === 400 && /模型未配置/.test(dModel.data?.error || ''), String(dModel.data?.error || '').slice(0, 40));
+  } else {
+    console.log('SKIP 直接派活：需要模型的活，模型没配就拒绝 — 这个库里模型已配置，不成立也不去白花 token');
+  }
+
+  const dFind = await post('/api/brain/delegate', { agent: '找', input: {}, title: '冒烟：找一次' });
+  const tid = dFind.data?.taskId;
+  const msgs = await get(`/api/brain/messages?conversation_id=${dFind.data?.conversationId}`);
+  const mine = (msgs.data?.items || []).find(m => m.id === dFind.data?.messageId);
+  check('直接派活：「找」不需模型，落任务账并在对话里出任务卡', dFind.status === 200 && tid > 0 && dFind.data.awaiting === false && mine?.payload?.tasks?.[0] === tid,
+    `任务 #${tid} · 会话 #${dFind.data?.conversationId}`);
+  const cancel = await post(`/api/tasks/${tid}/cancel`, {});
+  const cancelAgain = await post(`/api/tasks/${tid}/cancel`, {});
+  check('任务取消：成功且不可重复', cancel.status === 200 && cancel.data?.status === 'cancelled' && cancelAgain.status === 400, `HTTP ${cancel.status} / ${cancelAgain.status}`);
+  // 取消要被尊重：刷新跑完之后任务账不能又被改回 done（最多等 30 秒，网络慢就标 SKIP）
+  let task = null;
+  for (let i = 0; i < 15; i += 1) {
+    await new Promise(r => setTimeout(r, 2000));
+    task = (await get(`/api/tasks/${tid}`)).data;
+    if (task.status !== 'cancelled' || (task.steps || []).some(s => s.step === 'refresh')) break;
+  }
+  if (task?.status === 'cancelled' && (task.steps || []).some(s => s.step === 'refresh')) {
+    check('任务取消：刷新跑完也没被改回 done', true, '状态仍是 cancelled');
+  } else if (task?.status === 'cancelled') {
+    console.log('SKIP 任务取消：刷新跑完也没被改回 done — 30 秒内刷新还没结束');
+  } else {
+    check('任务取消：刷新跑完也没被改回 done', false, `状态变成了 ${task?.status}`);
+  }
+}
+
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

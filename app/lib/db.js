@@ -456,6 +456,11 @@ ensureColumn('benchmark_accounts', 'group_name', "group_name TEXT DEFAULT ''");
 /* 新内容追踪：每次拉取先把该账号旧标记清零，本次新入库的行标 is_new=1 */
 ensureColumn('benchmark_articles', 'is_new', 'is_new INTEGER NOT NULL DEFAULT 0');
 ensureColumn('benchmark_articles', 'first_seen_at', 'first_seen_at TEXT');
+/* D-1 闸门服务端真跑（0.4.41）：登记发布时把逐项判定结果与人工确认清单存在发布记录上 */
+ensureColumn('publications', 'gate_json', 'gate_json TEXT');
+/* 赛道相关度（0.4.41）：发现爆款看板默认只看赛道内；matched 是命中的关键词（JSON 数组） */
+ensureColumn('discover_items', 'relevant', 'relevant INTEGER NOT NULL DEFAULT 0');
+ensureColumn('discover_items', 'matched', "matched TEXT NOT NULL DEFAULT '[]'");
 
 /* 发现爆款表（C3 0.4.32）建在上方建表段内 */
 

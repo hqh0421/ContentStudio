@@ -12,26 +12,26 @@
 >
 > **v1.5 变更（2026-12-08 立项，待拍板）**：视频动效创作能力——完成 Vibe Motion 开源选型调研（`docs/research/`），产出独立模块 PRD（`docs/product/prd/content-studio-video-2026-12-08-v1.0.md`），拟把内容类型从图文扩展到视频号 / 抖音 / 小红书视频。内容形态、首期范围、PRD 章节三项已提问待答复；「是否安装 skill」已确认——HyperFrames 核心 6 个 skill 与讲解导演 skill 已装到用户级 skills 目录并验证到抽帧截图；ffprobe 已于 2026-12-09 补装，标准 render 仍未验证（记录见模块 PRD 附录 D）。PRD 附录 B 另列公司规模与对外交付、配音供应商等待确认项；本轮只做调研、PRD 与 skill 安装，不写产品代码。同日完成 16 条头部 UP 主视频的动效拆解，产出可进素材库的**文字配方库**（`docs/research/motion-teardown/`，不含任何画面素材）。
 
-## 已落地：0.2.0 运行版（2026-11-15）
+## 已落地：运行版 0.4.41（2026-12-10）
 
-在 0.1.0 的读写闭环上，接入了 **Agent 执行器**：把已有的 `SKILL.md` 方法论接上本产品真实数据，界面上给按钮直接跑。
+版本号以根目录 `VERSION` 为准；逐版变更见 `docs/ops/release-map.md`。
 
-- **代码**：`app/`（Node 22 + Express 5 + SQLite + 原生 SPA），无前端构建链。
-- **访问**：`http://127.0.0.1:8787`（Docker 容器 `contentstudio:0.2.0`，数据卷 `app/data`）。
-- **真实数据**：千智启源公众号 78 条发表记录、78 篇全文、76 张封面、49 条累计指标、90 行单篇明细、阅读来源与关注来源 CSV；累计阅读 22,036。
-- **Agent 能力**：选题页「生成选题」（读历史文章 + 算表现 + 抓热搜 → 写 3 张可拍板选题卡）、创作页「写初稿」（按稿件 id 写回原稿）。模型走 OpenAI 兼容协议，DeepSeek / GLM / OpenAI / Kimi 可换，右上角「设置」里配。
-- **可写闭环**：新建/编辑草稿 → 站内预览 → 10+3 项 D-1 闸门逐项确认 → 发布登记 → 数据结论采纳。
-- **运维**：`docs/ops/deploy.md`（部署 / 备份 / 更新 / 认证 / 模型配置 / 回滚）、`docs/ops/release-map.md`（版本映射）。
-- **验收**：`docs/qa/test-report-0.2.0.md`（17 项冒烟全过 + Agent 10 个用例）、`docs/qa/code-review-0.1.0.md`。
-- **设计说明**：`docs/architecture/03-Agent执行器设计.md`（为什么是薄执行器、ZCode / Codex / Claude 的对比与取舍）。
+- **代码**：`app/`（Node 22 + Express 5 + SQLite + 原生 ES 模块单页应用，无前端构建链）。
+- **访问**：`http://127.0.0.1:8787`（Docker 容器 `contentstudio:<版本>`，数据卷 `app/data`，默认只绑本机）。
+- **打开就是对话**：对话大脑（`app/lib/brain.js`）是统一入口——贴 B 站链接说「拆这条」、问公众号数据、问「今天写什么」，它把活派给七个内嵌 agent（拆 / 找 / 定 / 写 / 发 / 管 / 数），在任务账里跟踪进度并汇报。大脑自己不写业务数据；发布类动作必须出确认卡，由你点确认才执行。设计见 `docs/architecture/05-对话大脑与任务账.md`。
+- **每天的开场**：「今天写什么」——赛道内热点聚成的候选方向 + 账号类型表现（样本小的类不下结论），一键转选题；对话页空状态、右栏、总览页都有。
+- **真实数据**：公众号文章 / 指标 / 发布记录 / 评论（后台导出 CSV 导入，或经宿主机桥走后台会话取数）；B 站公开榜单与 AI 订阅流热点。口径：不补 0、不覆盖、不编数。
+- **可写闭环**：新建 / 编辑草稿（自动保存）→ 站内预览 → D-1 闸门（六项脚本检查由服务端判定，人工项逐项确认）→ 发布登记 → 数据结论采纳。
+- **两台机器**：代码靠 git 同步，`app/data` 各机独立；一台有 Docker Desktop、公众号桥和媒体工具，另一台只有代码。`scripts\doctor.cmd` 逐项体检并给出修复命令。
 
-```bash
-cd D:\AI\ContentStudio
-docker compose -f docker/docker-compose.yml up -d
-curl http://127.0.0.1:8787/api/health
+```bat
+cd /d D:\AI\ContentStudio
+scripts\start-contentstudio.cmd          一键：Docker → 构建镜像 → 起容器 → 起宿主机桥 → 打开浏览器
+scripts\doctor.cmd                       体检：代码 / 镜像 / 容器 / 平台 / 桥 / 工具 / 凭据 / 自启
+cd app && npm run check && npm run smoke  改代码后：静态检查 + 在真实数据的临时副本上冒烟（不碰 app/data）
 ```
 
-**本版边界**：真实模型尚未实测（需先填 API Key），选题与初稿质量待验证；35 篇文章缺阅读指标（其中 31 篇有日期，脚本已就绪，等公众号 IP 白名单放行）、3 篇缺发布日期；站外平台未接真实 API；默认无认证，仅本机使用。
+**本版边界**：真实模型下「今天写什么 → 转选题 → 写 → 发」全链还没有在平台上走完过（等 3 篇真稿验收）；媒体工具（代下 / 转写）只在其中一台机器上；站外平台除公开榜单与订阅流外未接真实 API。
 
 ## 一句话结论
 
@@ -64,8 +64,10 @@ GEO-Scope ──down 缺席问题句──▶ ContentStudio ──up 已发布�
 | **原型** | **`docs/product/prototypes/content-studio.html`** | **5 大模块、高保真视觉、成稿双端预览、素材拆解、20 个数据源、交接单真实导出/导入** |
 | **运行版应用** | **`app/`** | **Express + SQLite + 原生 SPA；真实文章/指标、草稿编辑、10+3 闸门、发布登记、结论采纳、Agent 执行器** |
 | **Agent 执行器** | **`app/lib/agent.js`**、`llm.js`、`tools.js`、`skills.js`；`app/config/agents.json`、`app/config/skills/` | OpenAI 兼容多轮循环、工具白名单、SKILL.md 按小节注入、任务与用量落库 |
+| **对话大脑 + 任务账** | **`app/lib/brain.js`**、`tasks.js`、`brief.js`；设计见 `docs/architecture/05-对话大脑与任务账.md` | 统一入口：听懂 → 派活（七个内嵌 agent）→ 汇报；确认卡、日 token 预算、每日候选「今天写什么」 |
 | **执行器设计** | **`docs/architecture/03-Agent执行器设计.md`** | 为什么不自研引擎、ZCode/Codex/Claude 对比、工具表、注入策略、边界 |
-| **运行版验收** | **`docs/qa/test-report-0.2.0.md`** | 17 项冒烟、Agent 10 个用例、4 个已修缺陷、数据缺口清单 |
+| **运行版验收** | **`docs/qa/test-report-0.4.41.md`**（历史报告同目录） | 静态检查、镜像内冒烟、隔离冒烟、浏览器回归、未验清单 |
+| **自检工具** | **`app/scripts/check-modules.mjs`**、`doctor.mjs`、`smoke-isolated.mjs`；入口 `scripts\doctor.cmd` | 模块图 / 版本 / 脚本编码检查；环境体检带修复命令；临时副本冒烟 |
 | **部署运维** | **`docs/ops/deploy.md`**、`docs/ops/release-map.md` | 导入 / 构建 / 认证 / 备份 / 更新 / 回滚 |
 | **视觉设计** | **`docs/product/prototypes/design/`** | design tokens / 组件清单与状态 / 前端交付说明（v1.4） |
 | **对标研究** | **`docs/product/competitive-analysis/自媒体创作运营产品对标-2026-11-14.md`** | 7 个对标产品、对比矩阵、差距与 5 条落地决策（含来源 URL / 置信度） |

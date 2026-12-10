@@ -1,8 +1,9 @@
 import { api } from '../api.js';
 import { esc, fmt, shortDate } from '../format.js';
 import { card, badge, srcTile, empty, openModal, toast } from '../ui.js';
+import { dispatchToBrain } from '../agentui.js';
 
-const state = { tab: 'discover', limit: 24, bm: { accountId: 0, group: '' }, dv: { source: '', sort: 'score' } };
+const state = { tab: 'discover', limit: 24, bm: { accountId: 0, group: '' }, dv: { source: '', sort: 'score', track: true } };
 const COVER_BATCH = 24;
 let samplesPollTimer = null;
 
@@ -231,30 +232,37 @@ function fmtCount(n) {
   return String(n);
 }
 
-function discoverBoard(items, errors) {
-  const errNote = errors.length ? `<div class="notice" style="margin-bottom:10px">部分源失败（如实标注）：${esc(errors.map(e => e.source).join('、'))} · 单源失败不影响其它源</div>` : '';
-  const rows = items.map(x => {
+function discoverBoard(list, counts) {
+  const rows = list.map(x => {
     const m = x.metrics || {};
     const cross = x.cross_source ? badge(`同现×${1 + x.cross_source.length}`, 'b-amber') : '';
+    // 赛道列：命中的关键词（「全部」视图下不相关的标 —，说明它只是不属于这个赛道，不是不火）
+    const trackCell = x.relevant
+      ? (x.matched || []).map(k => badge(k, 'b-neutral')).join(' ')
+      : '<span class="muted" title="标题没有命中赛道关键词：不属于这个赛道，不代表不火">—</span>';
     return `
     <tr>
       <td class="title-cell"><span>${esc(x.title)}</span>
         <div class="muted" style="font-size:11px">${esc(x.author || '—')} · ${esc(x.source)} · 见榜 ${x.times_seen} 次</div></td>
+      <td>${trackCell}</td>
       <td>${cross}</td>
       <td class="mono">${fmtCount(m.plays)}</td>
       <td class="mono">${fmtCount(m.likes)} / ${fmtCount(m.comments)}</td>
       <td><span class="mono" style="font-weight:700">${x.score}</span></td>
       <td class="btn-row">
-        ${x.platform === 'bilibili' ? `<button class="btn btn-primary btn-sm" data-dv-tear="${esc(x.url)}">拆这条</button>` : ''}
-        <button class="btn btn-sm" data-dv-topic="${esc(x.title)}">转选题</button>
+        ${x.platform === 'bilibili' ? `<button class="btn btn-primary btn-sm" data-dv-tear="${esc(x.url)}" data-dv-title="${esc(x.title.slice(0, 30))}">拆这条</button>` : ''}
+        <button class="btn btn-sm" data-dv-topic="${esc(x.title.slice(0, 40))}" data-dv-url="${esc(x.url)}">转选题</button>
         <a class="btn btn-sm" href="${esc(x.url)}" target="_blank" rel="noopener">原文</a>
       </td>
     </tr>`;
   }).join('');
-  return card('发现爆款 · 多源热点流', `看板 ${items.length} 条 · 信号分 = 互动率(60 封顶) + 新近度(40) · 纯规则统计可复算`, `
+  return card('发现爆款 · 多源热点流', `看板 ${list.length} 条 · 信号分 = 互动率(60 封顶) + 新近度(40) · 纯规则统计可复算`, `
     <div class="toolbar" style="margin-bottom:10px">
       <div class="toolbar-left">
         <div class="chips">
+          <button class="chip ${state.dv.track ? 'active' : ''}" data-dv-track="1">只看赛道 <span class="n">${counts.relevant}</span></button>
+          <button class="chip ${!state.dv.track ? 'active' : ''}" data-dv-track="0">全部 <span class="n">${counts.total}</span></button>
+          <span class="muted" style="font-size:11px;margin:0 2px">来源</span>
           <button class="chip ${state.dv.source === '' ? 'active' : ''}" data-dv-src="">全部</button>
           ${[['bilibili-popular', 'B 站热门'], ['bilibili-rank', 'B 站全站榜'], ['bilibili-rank-knowledge', 'B 站知识区'], ['rss-sspai', '少数派'], ['rss-openai', 'OpenAI'], ['rss-google-ai', 'Google AI']].map(([k, v]) =>
             `<button class="chip ${state.dv.source === k ? 'active' : ''}" data-dv-src="${k}">${v}</button>`).join('')}
@@ -267,16 +275,19 @@ function discoverBoard(items, errors) {
     </div>
     <div class="view-note" style="margin-bottom:10px">
       数据 = 公开榜单与订阅流的可见计数快照（B 站三榜 + AI 订阅流），不含第三方采购数据；「同现」= 相近标题跨源出现，越交叉越值得关注。
+      「只看赛道」= 标题命中赛道关键词，或来自 AI 订阅流（关键词在设置里改）；B 站全站热门多为赛道外噪音，所以默认不显示。
       实测单 IP 可读性每天可能波动，失败源如实标红不伪造。
     </div>
-    ${errNote}
     <div class="scroll-x"><table class="ops-table">
-      <thead><tr><th>标题</th><th>同现</th><th>播放</th><th>赞/评</th><th>信号分</th><th>操作</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="6">${empty('看板还是空的。点「刷新热点流」拉一次多源榜单，或导入第三方榜单文件。')}</td></tr>`}</tbody>
+      <thead><tr><th>标题</th><th>赛道</th><th>同现</th><th>播放</th><th>赞/评</th><th>信号分</th><th>操作</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="7">${empty(state.dv.track ? '赛道内还没有条目。点「刷新热点流」拉一次，或切到「全部」看赛道外的。' : '看板还是空的。点「刷新热点流」拉一次多源榜单，或导入第三方榜单文件。')}</td></tr>`}</tbody>
     </table></div>`);
 }
 
 function bindDiscover(root, refresh) {
+  root.querySelectorAll('[data-dv-track]').forEach(el => el.addEventListener('click', () => {
+    state.dv.track = el.dataset.dvTrack === '1'; refresh();
+  }));
   root.querySelectorAll('[data-dv-src]').forEach(el => el.addEventListener('click', () => {
     state.dv.source = el.dataset.dvSrc; refresh();
   }));
@@ -314,15 +325,16 @@ function bindDiscover(root, refresh) {
     setTimeout(() => modal.wrap.querySelector('#dv-json')?.focus(), 50);
   });
 
-  root.querySelectorAll('[data-dv-tear]').forEach(el => el.addEventListener('click', async () => {
-    const handed = await askBrain(`拆这条 ${el.dataset.dvTear}`);
-    if (handed) toast('已在对话页派出「拆」，任务卡可见');
-  }));
+  // 两个按钮直接派任务（不绕模型）。模型没配时服务端会 400 并说明原因，这里如实 toast，不再静默无反应
+  root.querySelectorAll('[data-dv-tear]').forEach(el => el.addEventListener('click', () => dispatchToBrain({
+    agent: '拆', input: { url: el.dataset.dvTear }, title: `拆爆款：${el.dataset.dvTitle}`
+  })));
 
-  root.querySelectorAll('[data-dv-topic]').forEach(el => el.addEventListener('click', async () => {
-    const handed = await askBrain(`从这条爆款出 3 张选题卡（借鉴钩子与结构，换壳成我们账号的题材）：${el.dataset.dvTopic}`);
-    if (handed) toast('已在对话页派出「定」');
-  }));
+  root.querySelectorAll('[data-dv-topic]').forEach(el => el.addEventListener('click', () => dispatchToBrain({
+    agent: '定',
+    input: { brief: `从这条爆款出 3 张选题卡（借鉴钩子与结构，换壳成我们账号的题材）：《${el.dataset.dvTopic}》 ${el.dataset.dvUrl}` },
+    title: `从爆款出选题：${el.dataset.dvTopic.slice(0, 24)}`
+  })));
 }
 
 /* ---------- 对标账号板块 ---------- */
@@ -483,18 +495,16 @@ export async function render(root, params, ctx) {
   let body = '';
   if (state.tab === 'discover') {
     stopSamplePoll();
-    const [items, srcCfg] = await Promise.all([
-      api.get('/discover/items?limit=40' + (state.dv.source ? `&source=${encodeURIComponent(state.dv.source)}` : '')),
-      api.get('/discover/sources')
-    ]);
-    body = discoverBoard(items.items, []);
+    const board = await api.get(`/discover/items?limit=40&track=${state.dv.track ? 1 : 0}`
+      + (state.dv.source ? `&source=${encodeURIComponent(state.dv.source)}` : ''));
+    body = discoverBoard(board.items, board.counts);
     root.innerHTML = `${tabs}${body}`;
     const refresh = () => render(root, params, ctx);
     root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => {
       state.tab = el.dataset.tab; render(root, params, ctx);
     }));
     bindDiscover(root, refresh);
-    ctx.setContext(`${items.items.length} 条候选 · ${items.items.filter(x => x.cross_source).length} 条跨源同现`);
+    ctx.setContext(`${board.items.length} 条候选 · 赛道内 ${board.counts.relevant}/${board.counts.total} · ${board.items.filter(x => x.cross_source).length} 条跨源同现`);
     return;
   }
   if (state.tab === 'samples') {

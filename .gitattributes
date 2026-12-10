@@ -1,0 +1,5 @@
+# Windows batch files must keep CRLF line endings on every machine:
+# cmd.exe mis-reads labels in LF-only .cmd files (goto / call can skip characters
+# once the file is larger than 512 bytes), and the launchers rely on goto.
+*.cmd text eol=crlf
+*.bat text eol=crlf

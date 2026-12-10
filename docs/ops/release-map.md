@@ -1,7 +1,10 @@
 # 发布版本映射
 
 > 规则见 `omc/references/release-versioning.md`；本项目只登记自己的映射，不复述规则。
-> 发布动作：先登记本表 → 确认 `VERSION` → `docker build -f docker/Dockerfile -t contentstudio:<版本> .` → `docker compose -f docker/docker-compose.yml up -d` → 健康检查。
+> 发布动作：先登记本表 → 确认 `VERSION`（六处版本号由 `app/scripts/check-modules.mjs` 核对）→ `docker compose -f docker/docker-compose.yml build` → **在镜像里跑一遍冒烟**（`cd app && npm run smoke:docker`：库副本挂进临时容器，跑完自动清理；不要进正式容器跑，那里挂的是真实数据卷）→ `up -d` → 健康检查 → `scripts\doctor.cmd` → 打 annotated tag `v<版本>` 指向发版提交。
+>
+> **本项目的版本号口径（与 omc 通用规则的一处差异，在此写明）**：每次发版 PATCH 加一（0.4.40 → 0.4.41），不区分修补与新功能——单机自用、每次发布都是一整个镜像，没有并行分支，细分 MINOR 没有信息量。跳过的号不补（0.4.26 / 0.4.27 在 git 历史里没有对应提交）。
+> **版本标签欠账**：0.4.40 及之前一次 tag 都没打过；从 `v0.4.41` 起每个发版补一个 annotated tag，旧版本不追溯。
 
 | 需求 / 产品版本 | 应用版本 | 镜像标签 | 日期 | 主要变更 | 验收 |
 |:--|:--|:--|:--|:--|:--|
@@ -51,6 +54,7 @@
 | 草稿删除按钮 + 版本同步修复 | 0.4.28 | `contentstudio:0.4.28` | 2026-11-20 | 创作页草稿编辑工具栏加「删除」按钮（仅草稿可见，确认弹层，已发布稿件 400 拒删保数据完整）；版本号三处同步修复（Dockerfile/compose/VERSION 此前漂移各不相同） | 冒烟 ALL PASS + 健康检查 0.4.28 |
 | ChatGPT 封面走 opencli 会话 | 0.4.11 | `contentstudio:0.4.11` | 2026-11-17 | 用户拍板「能走 opencli 的就不走 API（无 OpenAI token）」。封面通道新增第三选项 `chatgpt`：桥 `POST /chatgpt-image` 驱动 Chrome 已登录的 chatgpt.com 会话（临时会话不进历史）→ 等 web 端出图 → 下载落平台数据卷 → 复用既有封面管线（media 落盘 + cover_generations 留痕）。设置面板「封面通道」新增选项；无需任何 OpenAI Key。边界：chatgpt.com 为非官方契约接口（改版需核对 XHR）；web 出图常为方图，公众号首图 2.35:1 裁切由前端预览呈现；生成耗时 30~120 秒 | 冒烟 + 构建部署 + 设置面板选项验收；真实出图需 Chrome 登录 ChatGPT（用户动作） |
 | 文章同步封面幂等（一键更新复跑验收修复） | 0.4.24 | `contentstudio:0.4.24` | 2026-11-17 | 一键更新连跑两轮发现「补封面 47 篇」每轮都报：`runWechatArticleSync` 的稿件查询 `SELECT id, published_at, status` **没取 cover_path**，判断条件 `!a.cover_path` 恒为真，于是每轮把 47 张封面重新下载并新写一个 `cover-<ts>-<rand>.<ext>`（同步一次约 47 次 CDN 请求 + 47 个孤儿文件）。修法：查询补 `cover_path`；新增 `coverReady(p)` 判定——远程 URL 视为可用，`/media/<id>/<file>` 校验落盘文件存在（换机/清缓存丢了才重下），仍走 `MEDIA_DIR` 前缀校验防目录穿越 | 复跑一键更新 7/7 步全绿、`coverFilled` 47 → **0**；`recordDateFixes` 34 属预期（CSV 发表日 vs list_ex 实际刊出时刻，导入后校正，最终状态正确）；冒烟 ALL PASS；无头浏览器确认运营页工具栏 2 个按钮、下拉 7 项、进度四态 |
+| **产品评审整改：先修承诺 + 每日候选 + 工具链** | 0.4.41 | `contentstudio:0.4.41` | 2026-12-10 | **先修（评审实测缺陷）**：对话页右栏按钮改事件委托（轮询整块换 DOM 后「取消 / 去确认」不再 6 秒失效）；轮询签名带上会话最新消息号（任务汇报与确认卡自动出现）；编辑区 1.2 秒自动保存 + 切稿前落盘 + 离开页面前保存（未保存改动不再丢）；默认页改对话、总览周数按真实日期算、「继续创作」指向草稿；素材页「拆这条 / 转选题」改**直接派任务**（`POST /api/brain/delegate`，与大脑 delegate 工具共用一套校验与任务账，模型未配置时如实提示——旧实现往对话页塞的预设话术自 0.4.38 重写后没人读，点了没反应）。**做实**：D-1 闸门服务端真跑（`lib/gate.js`：禁字 / 摘要长度 / 标题数字 / 插图 / 历史 3-gram 重合率 / 内链建议六项脚本化，发布登记前 `assertGate` 重算、不再信前端传的 `gate_verdict`，弹层逐项勾选）；发现爆款按赛道筛（行业订阅流 + 赛道关键词 + 噪音词三条规则，两张词表设置里可改；顺带修掉订阅流发布时间解析失败致新近度恒为 0 的 0.4.32 旧 bug）；冒烟改临时副本库（`smoke-isolated.mjs`：桥指死端口、环境密钥不传、定时任务起服务前先关）；重启时 agent_runs / pipeline_runs 残留 running 标为中断；写稿 token 计入日预算；并发满时排队；「找 / 管 / 数」任务取消后被改回 done 的旧 bug。**每日候选「今天写什么」**：`lib/brief.js` 纯规则统计（赛道内热点聚成方向 + 去掉与站内同题 + 账号类型中位阅读，不足 2 篇的类标样本小不下结论），对话空状态完整块 / 右栏紧凑卡 / 总览卡共用一份渲染，一键转选题派「定」；大脑新增只读工具 `daily_brief`（问「今天写什么」拿真候选，不凭印象编）；每日 08:50 自动刷新热点流。**工具链**：`check-modules.mjs`（V8 模块链接器查 import / export，另查版本一致、.cmd 编码与行尾、技能白名单三方对齐）；`doctor.mjs` + `scripts\doctor.cmd`（代码 / 镜像 / 容器 / 平台 / 桥 / 工具 / 凭据 / 自启逐项体检，每条带修复命令，按机器区分「已知差异」与故障）；一键启动脚本每次 build、按机器决定是否起媒体桥；`.gitattributes` 固定 .cmd 为 CRLF；版本号六处统一；首个版本标签 `v0.4.41` | 静态检查 ALL PASS（53 模块）；**镜像内冒烟 OK 91 / FAIL 0 / SKIP 2**（Node 22.23.4 alpine）；宿主机隔离冒烟 ALL PASS；浏览器回归 38 项全过（`npm run browser-check`，含发布登记弹层成功路径）；`scripts\doctor.cmd` 平台在线 / 不在线两场景试跑。**未验**：真实模型下「今天写什么 → 转选题 → 写 → 发」全链与候选的实际选题质量，等 3 篇真稿验收（见 `docs/qa/test-report-0.4.41.md`） |
 
 > **同名版本冲突记录（2026-11-17 合并时发现）**：两台机器各自发布了 `0.4.1`（本机=三板块重构、远端=取数链路统一）且都登记了映射行。合并时按「全部能力并集、版本号只增不减」处理：统一以 **0.4.3** 发版（跳过 0.4.2 避免与本机已构建镜像混淆），两行 0.4.1 均保留并标注【本机】/【远端】。**教训**：多机协作时发版前先 `git pull --rebase` 确认无未推送的同名版本；版本号以共享的 release-map 为唯一事实源。
 
@@ -58,11 +62,14 @@
 
 ## 拒绝版本倒退
 
-部署脚本/手动发布时先读 `VERSION`，若镜像 tag 已存在且小于当前版本，停止发布。当前 `0.4.3`，保留 `0.4.2`（本机） / `0.4.1`（本机 + 远端同名） / `0.4.0` / `0.3.2` / `0.3.1` / `0.3.0` / `0.2.0` / `0.1.0` 镜像可回滚。
+部署时先读 `VERSION`：要用的镜像标签如果小于 `VERSION`，说明是回滚或有机器落后，确认是有意的再继续。当前 `0.4.41`。
+
+镜像是否还在以各机器的 `docker images contentstudio` 为准——镜像只在构建它的那台机器上，不随 git 同步（这正是 `scripts\doctor.cmd` 要查「镜像是否存在、是否比代码旧」的原因）。0.4.41 之前本机留存的旧镜像只有 `0.4.24`，更早的版本回滚需要按对应提交重新构建。
 
 ## 回滚
 
 1. `docker compose -f docker/docker-compose.yml down`
-2. 将 `VERSION` 改回上一版并 `docker compose -f docker/docker-compose.yml up -d`（使用上一版镜像标签）。
+2. 把 `VERSION`、`docker/docker-compose.yml`（镜像标签与 `APP_VERSION`）、`docker/Dockerfile` 的 `APP_VERSION` 一起改回上一版，`docker compose -f docker/docker-compose.yml up -d --build`（或直接用仍在的上一版镜像标签）。
 3. 数据卷不随镜像回滚；如需回滚数据，用 `app/data/backups/<时间戳>` 覆盖 `contentstudio.db` 与 `media/`。
 4. 0.2.0 → 0.1.0 回滚时，`agent_runs` 表与 `topics.origin/run_id` 列会保留但不再被使用，不影响旧版读取；`settings` 里的模型密钥可手动删除。
+5. 0.4.41 新增的列（`discover_items.relevant / matched`、`publications.gate_json`）与表都是「只增不改」，旧版本读到会忽略，回滚不需要改库。
