@@ -12,6 +12,7 @@ import { nowStamp } from './time.js';
 import { log } from './logger.js';
 import { mediaStatus, mediaExtract, mediaJob } from './media.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './teardown.js';
+import { textSimilarity } from './content.js';
 
 const SAMPLE_VIEW = `
   SELECT s.*, t.clean_text IS NOT NULL AS cleaned, t.raw_text IS NOT NULL AS has_transcript,
@@ -193,4 +194,51 @@ export function deleteSample(id) {
     db.prepare('DELETE FROM samples WHERE id = ?').run(id);
   });
   tx();
+}
+
+/** 给「写」agent 的样本上下文：元数据 + 拆解卡要点 + 转写稿（截断）。sample 不存在抛 404。 */
+export function sampleForAgent(sampleId) {
+  const detail = sampleDetail(sampleId);
+  if (!detail) { const e = new Error(`样本 #${sampleId} 不存在`); e.status = 404; throw e; }
+  const { sample, transcript, card } = detail;
+  const c = card?.card || null;
+  return {
+    sample_id: sample.id,
+    title: sample.title,
+    uploader: sample.uploader,
+    duration_sec: sample.duration_sec,
+    url: sample.url,
+    card_status: card?.status || null,
+    teardown: c ? {
+      summary: c.summary,
+      hook: c.hook,
+      structure: c.structure,
+      signature_phrases: c.signature_phrases,
+      title_formula: c.title_formula,
+      ending: c.ending,
+      borrow: c.borrow,
+      re_shell: c.re_shell
+    } : null,
+    transcript_excerpt: String(transcript?.clean_text || transcript?.raw_text || '').slice(0, 2400)
+  };
+}
+
+/** 初稿与样本的重合检查：字符二元组 Dice（与选题查重同一实现）。
+    口径如实：这是文本重合度不是抄袭判定，≥0.5 提示换壳，<0.2 提示关联太弱。 */
+export function sampleOverlap(articleText, sampleId) {
+  const detail = sampleDetail(sampleId);
+  if (!detail) { const e = new Error(`样本 #${sampleId} 不存在`); e.status = 404; throw e; }
+  const sampleText = detail.transcript?.clean_text || detail.transcript?.raw_text || '';
+  const score = sampleText ? textSimilarity(articleText, sampleText) : 0;
+  const verdict = score >= 0.5 ? '重合偏高：结构与句式贴得太近，必须换壳再发'
+    : score >= 0.2 ? '重合适中：借鉴了骨架，表达已是自己的'
+    : '关联较弱：几乎看不出参照了这条样本';
+  return {
+    sample_id: sampleId,
+    sample_title: detail.sample.title,
+    sample_url: detail.sample.url,
+    score: +score.toFixed(3),
+    verdict,
+    re_shell: detail.card?.card?.re_shell || null
+  };
 }

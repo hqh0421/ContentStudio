@@ -4,6 +4,7 @@ import path from 'node:path';
 import { db } from './db.js';
 import { LIMITS } from './llm.js';
 import { generateCover, coverHistory } from './image.js';
+import { sampleForAgent, sampleOverlap } from './samples.js';
 import { pushDraft, draftHistory, listRemoteDrafts, syncAll } from './wechat.js';
 import { searchIntel as searchIntelSrc } from './intel.js';
 
@@ -298,6 +299,28 @@ const DEFINITIONS = [
     }
   },
   {
+    name: 'get_sample',
+      description: '读取一条爆款样本：元数据、脚本拆解卡（钩子/结构/金句/标题公式/借鉴与换壳）、转写稿节选。写初稿前参照样本时用。',
+      parameters: { type: 'object', properties: { sample_id: { type: 'number' } }, required: ['sample_id'] }
+    },
+    {
+      name: 'similarity_check',
+      description: '初稿与样本的重合检查（字符二元组相似度，0~1）。写完初稿后自查一次，重合偏高必须换壳。',
+      parameters: {
+        type: 'object',
+        properties: {
+          article_id: { type: 'number', description: '初稿稿件 id（与 sample_id 二选一必填）' },
+          sample_id: { type: 'number', description: '参照样本 id' },
+          text: { type: 'string', description: '或直接给要检查的文本' }
+        }
+      }
+    },
+    {
+      name: 'list_samples',
+      description: '列出样本库现状（标题/状态/拆解卡状态），选题时挑可参照的样本用。',
+      parameters: { type: 'object', properties: { limit: { type: 'number' } } }
+    },
+  {
     name: 'save_draft',
     description: '把写完的初稿存成草稿稿件。若任务给了稿件 id，必须传 article_id 写回原稿，不要新建。',
     parameters: {
@@ -385,6 +408,26 @@ const HANDLERS = {
   search_intel: searchIntel,
   list_benchmark_articles: listBenchmarkArticles,
   save_topic: saveTopic,
+  get_sample: (a) => sampleForAgent(Number(a?.sample_id)),
+  similarity_check: (a) => {
+    const sampleId = Number(a?.sample_id) || 0;
+    if (!sampleId) throw new Error('similarity_check 需要 sample_id');
+    let text = String(a?.text || '');
+    if (!text && a?.article_id) {
+      const row = db.prepare('SELECT content_md FROM articles WHERE id = ?').get(Number(a.article_id));
+      if (!row) throw new Error(`稿件 #${a.article_id} 不存在`);
+      text = String(row.content_md || '');
+    }
+    if (!text) throw new Error('similarity_check 需要 article_id 或 text');
+    return sampleOverlap(text, sampleId);
+  },
+  list_samples: (a) => {
+    const rows = db.prepare(`
+      SELECT s.id, s.title, s.uploader, s.status, c.status AS card_status
+      FROM samples s LEFT JOIN teardown_cards c ON c.sample_id = s.id
+      ORDER BY s.id DESC LIMIT ?`).all(Math.max(1, Math.min(Number(a?.limit) || 10, 30)));
+    return { count: rows.length, items: rows, note: 'confirmed 的样本才能被初稿正式参照；draft 待确认' };
+  },
   save_draft: saveDraft,
   get_article: getArticle,
   generate_cover: generateCoverTool,

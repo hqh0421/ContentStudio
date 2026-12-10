@@ -14,6 +14,8 @@ import { generateTeardownCard } from './teardown.js';
 import { appendMessage, wakeForTask, addTokens, budgetInfo, ensureConversation } from './brain.js';
 import { runSync, getRun } from './agent.js';
 import { startPipeline, getPipeline } from './pipeline.js';
+import { chat } from './llm.js';
+import { sampleOverlap, sampleForAgent } from './samples.js';
 import { refreshDiscover } from './discover.js';
 import { normTitle as normTitleFn } from './content.js';
 
@@ -262,12 +264,25 @@ export async function runTopicsTask(taskId) {
     const usage = getRun(run.id)?.usage || {};
     addTokens((usage.prompt || 0) + (usage.completion || 0));
     const topicIds = (run.artifacts || []).filter(a => a.kind === 'topic').map(a => a.topic_id ?? a.id).filter(Boolean);
-    addStep(taskId, 'run', 'done', `新增 ${topicIds.length} 张选题卡（run ${run.id}）`);
+    // M-B2：样本参照链路——本任务带了 sample_ids 时，把参照关系写进新选题卡 refs_json
+    const sampleIds = (Array.isArray(input.sample_ids) ? input.sample_ids : []).map(Number).filter(Boolean).slice(0, 3);
+    for (const tid of topicIds) {
+      if (!sampleIds.length) continue;
+      const row = db.prepare('SELECT refs_json FROM topics WHERE id = ?').get(tid);
+      if (!row) continue;
+      const refs = JSON.parse(row.refs_json || '[]');
+      for (const sid of sampleIds) {
+        const sm = db.prepare('SELECT id, title, url FROM samples WHERE id = ?').get(sid);
+        if (sm) refs.push({ type: 'sample', sample_id: sm.id, title: sm.title, url: sm.url });
+      }
+      db.prepare('UPDATE topics SET refs_json = ? WHERE id = ?').run(JSON.stringify(refs.slice(0, 8)), tid);
+    }
+    addStep(taskId, 'run', 'done', `新增 ${topicIds.length} 张选题卡（run ${run.id}）${sampleIds.length ? ` · 参照样本 ${sampleIds.join('/')}` : ''}`);
     patchTask(taskId, {
       status: 'done',
-      artifact_json: JSON.stringify({ run_id: run.id, topic_ids: topicIds }),
+      artifact_json: JSON.stringify({ run_id: run.id, topic_ids: topicIds, sample_ids: sampleIds }),
       tokens_json: JSON.stringify(usage),
-      progress: `完成 · 新增 ${topicIds.length} 张选题卡`
+      progress: `完成 · 新增 ${topicIds.length} 张选题卡${sampleIds.length ? `（参照样本 ${sampleIds.join('/')}）` : ''}`
     });
     await wakeForTask(taskRow(taskId));
   } catch (err) {
@@ -303,11 +318,49 @@ export async function runDraftTask(taskId) {
     const pipe = startPipeline({ article_id: articleId, steps: ['draft'], options: { task: input.brief || '' } });
     const done = await pollPipeline(pipe.id, taskId);
     const draftInfo = (done.result || {}).draft || {};
+    const sampleIds = (done.result?.draft || {}).sample_ids || [];
     addStep(taskId, 'draft', 'done', draftInfo.error || `正文 ${(done.result?.draft || {}).chars || 0} 字`);
+
+    // M-B2：重合检查（确定性，Dice 大字符组，与选题查重同一实现）
+    let overlap = [];
+    if (sampleIds.length) {
+      const row = db.prepare('SELECT content_md FROM articles WHERE id = ?').get(articleId);
+      for (const sid of sampleIds) {
+        try { overlap.push(sampleOverlap(String(row?.content_md || ''), sid)); } catch { /* 单样本失败不阻塞 */ }
+      }
+      addStep(taskId, 'overlap', 'done', overlap.map(o => `样本#${o.sample_id} ${o.score} ${o.verdict}`).join(' · ') || '—');
+    }
+
+    // 标题候选：一次小模型调用；样本带标题公式时按公式出
+    let titleCandidates = [];
+    try {
+      const row = db.prepare('SELECT title, summary, content_md FROM articles WHERE id = ?').get(articleId);
+      const formula = sampleIds.length
+        ? JSON.stringify(sampleForAgent(sampleIds[0])?.teardown?.title_formula || '')
+        : '';
+      const res = await chat({
+        messages: [
+          { role: 'system', content: '为公众号文章出 3 个标题候选：句式不同、长度 ≤30 字、不夸大不标题党。只输出 JSON 数组，如 ["标题1","标题2","标题3"]。' },
+          { role: 'user', content: `现有标题：${row?.title || ''}\n正文开头：${String(row?.content_md || '').slice(0, 600)}${formula ? `\n参照样本的标题公式：${formula}` : ''}` }
+        ],
+        temperature: 0.7, maxTokens: 300
+      });
+      addTokens((res.usage.prompt_tokens || 0) + (res.usage.completion_tokens || 0));
+      const raw = String(res.message?.content || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+      const parsed = JSON.parse(raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1));
+      if (Array.isArray(parsed)) titleCandidates = parsed.slice(0, 3).map(String);
+      addStep(taskId, 'titles', 'done', `候选 ${titleCandidates.length} 个`);
+    } catch (err) {
+      addStep(taskId, 'titles', 'error', String(err.message || err).slice(0, 120));
+    }
+
     patchTask(taskId, {
       status: 'done',
-      artifact_json: JSON.stringify({ article_id: articleId, pipeline_id: pipe.id, chars: draftInfo.chars || null }),
-      progress: '完成 · 初稿已写回，请在创作页查看与确认'
+      artifact_json: JSON.stringify({
+        article_id: articleId, pipeline_id: pipe.id, chars: draftInfo.chars || null,
+        overlap, title_candidates: titleCandidates, sample_ids: sampleIds
+      }),
+      progress: `完成 · 初稿已写回${overlap.length ? ` · 重合 ${overlap.map(o => o.score).join('/')}` : ''}`
     });
     await wakeForTask(taskRow(taskId));
   } catch (err) {

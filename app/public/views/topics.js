@@ -116,6 +116,8 @@ export async function render(root, params, ctx) {
             ${t.dup_published ? `<div class="topic-meta" style="color:var(--amber)">⚠ 该题已发表${t.dup_published.published_at ? ` · ${esc(String(t.dup_published.published_at).slice(0, 10))}` : ''}${t.dup_published.reads != null ? ` · 阅读 ${fmt(t.dup_published.reads)}` : ''} · <a href="#/create?id=${t.dup_published.article_id}" style="color:inherit">看原文</a></div>` : ''}
             <div class="topic-refs">
               ${t.article_title ? `<a class="src-inline" href="#/create?id=${t.source_article_id}" style="color:inherit">${esc(t.article_title.slice(0, 22))}${t.article_title.length > 22 ? '…' : ''}</a>` : '<span class="muted">无来源文章</span>'}
+              ${(t.refs || []).filter(x => x && x.type === 'sample').map(x => `
+                <div class="src-inline" style="font-size:11px"><span class="muted">参照样本</span> <a href="#/assets?tab=discover" style="color:inherit">${esc(String(x.title || ('#' + x.sample_id)).slice(0, 20))}</a></div>`).join('')}
             </div>
             <div class="topic-foot">
               <span class="dims">${(t.five_dim || []).map(v => `<i style="opacity:${(0.16 + v * 0.168).toFixed(2)}"></i>`).join('')}<span>${(t.five_dim || []).join('/')}</span></span>

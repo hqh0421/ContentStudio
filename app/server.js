@@ -4,7 +4,7 @@ import path from 'node:path';
 import { backup } from 'node:sqlite';
 import { log, traceMiddleware, withTrace, newTrace } from './lib/logger.js';
 import { db, DATA_DIR, transaction, getSetting, setSetting } from './lib/db.js';
-import { renderMarkdown, normTitle } from './lib/content.js';
+import { renderMarkdown, normTitle, textSimilarity } from './lib/content.js';
 import { nowStamp, localStamp, epochStamp } from './lib/time.js';
 import { renderWechat } from './lib/wechat-format.js';
 import { publicNet } from './lib/net.js';
@@ -397,17 +397,7 @@ app.post('/api/insights/:id/adopt', (req, res) => {
 });
 
 /* ---------------- topics ---------------- */
-/** 标题相似度（字符二元组 Dice 系数，0~1）：选题查重用，同题改写也能命中 */
-function titleSimilarity(a, b) {
-  if (a === b) return 1;
-  if (!a.length || !b.length) return 0;
-  const grams = s => { const set = new Set(); for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2)); return set; };
-  const A = grams(a), B = grams(b);
-  if (!A.size || !B.size) return 0;
-  let hit = 0;
-  for (const g of A) if (B.has(g)) hit++;
-  return 2 * hit / (A.size + B.size);
-}
+const titleSimilarity = textSimilarity;
 
 /** 已发对账自动退役（免登录）：待拍板选题命中站内已发布文章 → 自动移入 E·退役/暂缓 留档。
     判定优先 source_article_id（权威链路，标题可能已被提炼改写），退而求其次才用标题相似度。

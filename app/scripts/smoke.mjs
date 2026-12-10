@@ -1,4 +1,6 @@
 import { checkRendered } from '../lib/render-check.js';
+import { textSimilarity } from '../lib/content.js';
+import { runTool } from '../lib/tools.js';
 import { parseFeed, intelSourceList } from '../lib/intel.js';
 
 const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:8787';
@@ -294,6 +296,17 @@ const dvImportBad = await post('/api/discover/import', { items: [] });
 check('榜单导入空参 400', dvImportBad.status === 400, dvImportBad.data?.error || '');
 const bmGroup = await patch('/api/benchmark/accounts/999999', { group_name: 'x' });
 check('对标分组未知 404', bmGroup.status === 404, bmGroup.data?.error || '');
+
+/* M-B2 模仿产出（0.4.33）：相似度实现与新工具的本地断言（不依赖模型与桥） */
+check('textSimilarity 实现', textSimilarity('同一句测试文本', '同一句测试文本') === 1
+  && textSimilarity('完全不同的一段话呀', '另一段风马牛不相及的内容哈') < 0.3,
+  `同文 ${textSimilarity('同一句测试文本', '同一句测试文本')} · 异文 ${textSimilarity('完全不同的一段话呀', '另一段风马牛不相及的内容哈').toFixed(2)}`);
+{
+  const ls = await runTool('list_samples', {});
+  check('list_samples 工具', ls.ok && typeof ls.text === 'string', ls.ok ? `样本 ${JSON.parse(ls.text).count} 条` : ls.error);
+  const gs = await runTool('get_sample', { sample_id: 999999 });
+  check('get_sample 未知 404 语义', !gs.ok && /不存在/.test(gs.error || ''), gs.error || '');
+}
 
 console.log(failed ? `\nFAILURES = ${failed}` : '\nALL PASS ✅');
 process.exit(failed ? 1 : 0);

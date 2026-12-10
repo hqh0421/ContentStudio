@@ -35,12 +35,12 @@ const BRAIN_AGENTS = {
   },
   '定': {
     kind: 'topics',
-    desc: '按 wx-topic-scout 方法论产出选题卡写入选题库（可带 brief 侧重）',
-    input: ['brief?']
+    desc: '按 wx-topic-scout 方法论产出选题卡写入选题库（可带 brief 侧重；可带 sample_ids 关参照的爆款样本，选题卡会记录参照）',
+    input: ['brief?', 'sample_ids?']
   },
   '写': {
     kind: 'draft',
-    desc: '为稿件写初稿：需要 article_id（已有稿）或 topic_id（从选题建稿）或 title（新建）',
+    desc: '为稿件写初稿：需要 article_id（已有稿）或 topic_id（从选题建稿）或 title（新建）。选题卡若带了参照样本，初稿会自动带入样本的钩子/骨架/标题公式并做重合检查',
     input: ['article_id?|topic_id?|title', 'brief?']
   },
   '发': {

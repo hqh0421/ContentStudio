@@ -12,7 +12,9 @@
       "base_url": "https://open.bigmodel.cn/api/coding/paas/v4",
       "model": "glm-5.3-flash",
       "key_env": "GLM_API_KEY",
-      "extra_body": { "reasoning_effort": "low" }
+      "extra_body": {
+        "reasoning_effort": "low"
+      }
     },
     "deepseek": {
       "label": "DeepSeek",
@@ -59,7 +61,8 @@
         "search_hot_topics",
         "search_intel",
         "list_benchmark_articles",
-        "save_topic"
+        "save_topic",
+        "list_samples"
       ],
       "task": "按 wx-topic-scout 方法论，为本账号产出 3 张可拍板的选题卡。"
     },
@@ -76,7 +79,9 @@
         "get_article",
         "list_recent_articles",
         "get_performance_summary",
-        "save_draft"
+        "save_draft",
+        "get_sample",
+        "similarity_check"
       ],
       "task": "按 wx-article-pipeline 的阶段 2、2b、3 写一篇公众号初稿，并给出标题与摘要。"
     },

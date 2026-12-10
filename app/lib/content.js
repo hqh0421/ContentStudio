@@ -37,3 +37,16 @@ export function plainText(md, limit = 140) {
     .trim()
     .slice(0, limit);
 }
+
+/** 文本相似度：字符二元组 Dice 系数（0~1）。选题查重与初稿重合检查共用这一定义。 */
+export function textSimilarity(a, b) {
+  const x = String(a || ''), y = String(b || '');
+  if (x === y) return 1;
+  if (!x.length || !y.length) return 0;
+  const grams = (t) => { const set = new Set(); for (let i = 0; i < t.length - 1; i++) set.add(t.slice(i, i + 2)); return set; };
+  const A = grams(x), B = grams(y);
+  if (!A.size || !B.size) return 0;
+  let hit = 0;
+  for (const g of A) if (B.has(g)) hit += 1;
+  return 2 * hit / (A.size + B.size);
+}

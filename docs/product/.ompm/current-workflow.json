@@ -3,9 +3,9 @@
   "project": "ContentStudio",
   "project_root": "D:/AI/ContentStudio",
   "scenario": "由 v1 拆分的独立自营产品 · 完整运营工作台 · 首版自用内部工具 · v1.1 流程全量对齐现有一手自媒体运营 SOP · v1.2 多账号隔离与账号画像立项 · v1.5 视频动效创作能力立项（视频号 / 抖音 / 小红书，skill 已装，三项待拍板） · v1.6 方向收窄为 AI 博主、文章视频一体、对标驱动（排期建议待拍板） · v1.6 续（2026-12-09）：赛道确认为 AI 博主、视频一次制作四平台手工分发；爆款视频渠道已调研，数据来源待拍板 · v1.7（2026-12-09）：用户提出统一入口为对话大脑、内嵌 agent 分发任务、拆脚本嵌进平台（功能模块规划待拍板） · v1.7 拍板（同日）：按规划开发先做 C1，GEO 联动挂起（很可能不再联动）",
-  "current_stage": "v1.7_c3_first_batch_done",
+  "current_stage": "v1.7_mb2_platform_capability_done",
   "status": "running",
-  "version": "0.4.32",
+  "version": "0.4.33",
   "updated_at": "2026-12-10",
   "routing_trace": [
     "omc → 自营产品工作 → ompm",
@@ -36,7 +36,8 @@
     "v1.7 C1：①媒体执行器跑通（yt-dlp+whisper.cpp+代下配方+口播抽检）→ 媒体桥 v1（237afc3）→ ②平台接线（0.4.29：四表+API+素材页爆款样本+桥守护脚本，lenovo 机隔离冒烟 ALL PASS）→ ③接上对话（大脑/任务卡/确认卡，下一步）",
     "C1 第③步「接上对话」（0.4.30）：大脑五工具/任务账/确认卡/对话导航首项；C1 三步全部落地，剩余验收=桥在位机器真实 E2E",
     "C2 第一批（0.4.31）：定/写/发接大脑（发必须确认卡，代码守）+ 任务确认流 + 对话摘要压缩 + 今日简报 + 三个主按钮改预设话术（旧路径兜底）",
-    "C3 第一批（0.4.32）：B 站公开榜单三源 + 多源热点流聚合 + 透明信号分 + 同现标记 + 榜单导入 + 对标分组/新内容标记 + 找 agent 接大脑 + 发现爆款页签；第三方采购未订不接"
+    "C3 第一批（0.4.32）：B 站公开榜单三源 + 多源热点流聚合 + 透明信号分 + 同现标记 + 榜单导入 + 对标分组/新内容标记 + 找 agent 接大脑 + 发现爆款页签；第三方采购未订不接",
+    "M-B2 平台能力（0.4.33）：样本参照链路（定→refs_json→写 draft 带拆解卡要点）+ get_sample/similarity_check/list_samples 工具 + 重合检查与标题候选自动化；真实 3 篇走全程待用户"
   ],
   "completed_skills": [
     "omc",
@@ -156,7 +157,8 @@
     "media_bridge": "app/scripts/media-bridge.mjs + scripts/start-media-bridge.cmd（宿主机，端口 19827）",
     "samples_module": "app/lib/media.js + app/lib/teardown.js + server.js 爆款样本段 + assets.js 爆款样本页签（0.4.29）",
     "brain_module": "app/lib/brain.js（大脑五工具+日 token 预算）+ app/lib/tasks.js（任务账与拆任务链）+ app/lib/samples.js（样本收敛共享）+ views/chat.js（对话视图，导航首项）",
-    "discover_module": "app/lib/bilibili.js + app/lib/discover.js + discover_items 表 + assets.js 发现爆款页签（0.4.32）"
+    "discover_module": "app/lib/bilibili.js + app/lib/discover.js + discover_items 表 + assets.js 发现爆款页签（0.4.32）",
+    "mb2_module": "tools.js 三新工具 + pipeline draftStep 样本上下文 + tasks.js 重合检查/标题候选 + content.js textSimilarity（0.4.33）"
   },
   "prototype_validation": {
     "views": 11,
@@ -224,7 +226,7 @@
     "v1.7 面板怎么收：已按规划建议采纳（2026-12-09）——对话 + 五个结果面板（对标·爆款 / 选题 / 创作 / 素材 / 运营），原总览并入首屏简报；版式细节归 prototype-design",
     "v1.7 「做」agent 的视频工程由谁写：平台内 agent，还是沿用 12-08 的「ZCode 出工程」拓扑【待确认，M-B3 之前定】"
   ],
-  "next_recommended_step": "C3 剩余：看板使用观察（B 站接口单 IP 波动、榜单口径）、对标账号首批名单由用户给 5-10 个、「找爆款的数据从哪来」（订不订第三方）由用户定。之后按排期 M-B2「模仿产出 · 文章」（选题卡带对标样本、初稿带入样本钩子骨架、重合检查、3 篇真选题走全程）",
+  "next_recommended_step": "M-B2 平台能力已就绪；3 篇真选题走全程（选题 → 初稿 → 人工改 → D-1 闸门 → 发布登记）需用户在配好模型与桥的机器上真实使用。代码侧下一站：C2 第二批（剩余面板按钮预设话术、任务取消完善）或按需插队；「开发日志进素材库」口径仍待拍板",
   "not_in_scope": [
     "feature-launch",
     "retrospective",

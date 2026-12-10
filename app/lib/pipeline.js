@@ -51,11 +51,27 @@ export function listPipelines(limit = 20) {
 
 async function draftStep(articleId, options) {
   const before = db.prepare('SELECT title,summary,content_md FROM articles WHERE id = ?').get(articleId);
+  // M-B2：样本参照（拆解卡要点随任务带入，全文由 agent 用 get_sample 取）
+  const sampleIds = (Array.isArray(options.sample_ids) ? options.sample_ids : [])
+    .map(Number).filter(Boolean).slice(0, 3);
+  let sampleHint = '';
+  for (const sid of sampleIds) {
+    const c = db.prepare(`SELECT c.card_json FROM teardown_cards c WHERE c.sample_id = ? AND c.status = 'confirmed'`).get(sid);
+    if (!c) continue;
+    const card = JSON.parse(c.card_json);
+    sampleHint += `\n参照样本 #${sid}「${db.prepare('SELECT title FROM samples WHERE id = ?').get(sid)?.title || ''}」：`
+      + `钩子=${JSON.stringify(card.hook || {})}；骨架=${(card.structure || []).map(x => x.role).join('→')}；`
+      + `标题公式=${card.title_formula || ''}；必须换壳=${JSON.stringify(card.re_shell || [])}。`;
+  }
+  const sampleRule = sampleIds.length
+    ? `参照上述样本的钩子与骨架（需要全文转写可调 get_sample），但表达必须换壳：题材、案例、数据换成自己的，不允许照抄句式。`
+    : '';
   const task = `为稿件 #${articleId}「${before.title}」写一篇可直接发布的公众号成稿。`
     + `调用 save_draft 必须传 article_id=${articleId} 写回这篇，不要新建。`
     + `角度参考：${before.summary || '按标题自行判断'}。正文要求小标题分段、开头给判断、结尾给行动建议。`
+    + sampleHint + sampleRule
     + (options.task ? ` 补充要求：${String(options.task).slice(0, 300)}` : '');
-  const run = await runSync({ skill: 'draft', task, params: { article_id: articleId } });
+  const run = await runSync({ skill: 'draft', task, params: { article_id: articleId, sample_ids: sampleIds } });
   const after = db.prepare('SELECT content_md,title FROM articles WHERE id = ?').get(articleId);
   const text = String(after.content_md || '');
   // 重跑场景常见：新稿与旧稿长度接近甚至更短，不能再用「必须更长」判定。
@@ -65,7 +81,7 @@ async function draftStep(articleId, options) {
     if (run.error) throw new Error(`写作任务失败：${run.error}`);
     throw new Error('写作任务没有写回可用正文（内容未变化或过短）');
   }
-  return { run_id: run.id, title: after.title, chars: text.length, replaced: true };
+  return { run_id: run.id, title: after.title, chars: text.length, replaced: true, sample_ids: sampleIds };
 }
 
 async function coverStep(articleId, options) {
