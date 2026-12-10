@@ -162,7 +162,7 @@ function ledgerSummary() {
     articles: db.prepare('SELECT COUNT(*) n FROM articles').get().n
   };
   const recentSamples = db.prepare(
-    "SELECT id, title, status, card_status FROM samples s LEFT JOIN teardown_cards c ON c.sample_id = s.id ORDER BY s.id DESC LIMIT 5"
+    "SELECT s.id, s.title, s.status, c.status AS card_status FROM samples s LEFT JOIN teardown_cards c ON c.sample_id = s.id ORDER BY s.id DESC LIMIT 5"
   ).all();
   const pendingDecisions = db.prepare(`
     SELECT s.id, s.title FROM samples s JOIN teardown_cards c ON c.sample_id = s.id

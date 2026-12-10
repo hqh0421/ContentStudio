@@ -74,14 +74,16 @@ function parseBvid(input) {
   return m ? m[0] : null;
 }
 
-// ① 循环 -g 直到 akamaized；返回直链或 null
+// ① 循环 -g 直到 akamaized；代理失败自动回退直连（本机直连 B 站 API 可用，代理不是常开）
 async function getAkamaiUrl(bvid, tries = 12) {
   for (let i = 1; i <= tries; i++) {
-    const r = await sh(YT_DLP, ['-f', 'ba/b', '--no-playlist', '-g', '--proxy', PROXY, `https://www.bilibili.com/video/${bvid}`], { timeoutMs: 120000 });
+    const useProxy = PROXY && i % 2 === 1; // 奇数次带代理，偶数次直连，交替试探
+    const args = ['-f', 'ba/b', '--no-playlist', '-g', ...(useProxy ? ['--proxy', PROXY] : []), `https://www.bilibili.com/video/${bvid}`];
+    const r = await sh(YT_DLP, args, { timeoutMs: 120000 });
     const url = (r.out || '').trim().split('\n').filter(Boolean).pop();
     const host = url ? new URL(url).host : '';
     if (r.code === 0 && host === AKAMAI_HOST) return url;
-    log(`  -g try${i} host=${host || '(none)'}`);
+    log(`  -g try${i}${useProxy ? '(proxy)' : '(direct)'} host=${host || '(none)'}`);
   }
   return null;
 }
@@ -140,7 +142,12 @@ async function transcribe(wav, outBase, onStep) {
 }
 
 async function fetchMeta(bvid) {
-  const r = await sh(YT_DLP, ['-J', '--no-playlist', '--proxy', PROXY, `https://www.bilibili.com/video/${bvid}`], { timeoutMs: 120000 });
+  // 元数据：先带代理，失败回退直连（代理不是常开，本机直连 B 站 API 可用）
+  let r = await sh(YT_DLP, ['-J', '--no-playlist', '--proxy', PROXY, `https://www.bilibili.com/video/${bvid}`], { timeoutMs: 120000 });
+  if (r.code !== 0) {
+    log('  meta 代理失败，回退直连');
+    r = await sh(YT_DLP, ['-J', '--no-playlist', `https://www.bilibili.com/video/${bvid}`], { timeoutMs: 120000 });
+  }
   if (r.code !== 0) return { ok: false, error: '元数据获取失败：' + (r.err || r.out || '').slice(-200) };
   try {
     const j = JSON.parse(r.out);
