@@ -48,22 +48,24 @@ function samplesBody(items, bridge) {
         ${s.status === 'ready' && s.has_transcript && !s.cleaned ? `<button class="btn btn-sm" data-s-clean="${s.id}">纠错</button>` : ''}
         ${s.has_transcript ? `<button class="btn btn-sm" data-s-card="${s.id}">${s.card_status === 'draft' ? '重写卡' : '写拆解卡'}</button>` : ''}
         ${s.card_status === 'draft' ? `<button class="btn btn-primary btn-sm" data-s-confirm="${s.id}">确认</button>` : ''}
-        <a class="btn btn-sm" href="${esc(s.url)}" target="_blank" rel="noopener">原文</a>
+        <a class="btn btn-sm" href="${esc(s.url)}" target="_blank" rel="noopener" ${String(s.url).startsWith('http') ? '' : 'style="display:none"'}>原文</a>
         <button class="btn btn-sm" data-s-del="${s.id}">删除</button>
       </td>
     </tr>`).join('');
-  return card('爆款样本 · 脚本拆解', `共 ${items.length} 条 · 仅 B 站链接平台代下（默认只取音频）· 本地 whisper 转写`, `
+  return card('爆款样本 · 脚本拆解', `共 ${items.length} 条 · B 站链接平台代下 / 本机文件上传 · 本地 whisper 转写`, `
     <div class="toolbar" style="margin-bottom:10px">
       <div class="toolbar-left">
         <input type="url" id="s-url" placeholder="粘贴 B 站视频链接 https://www.bilibili.com/video/BV…" style="width:420px">
+        <input type="file" id="s-file" accept=".mp4,.m4v,.mov,.webm,.flv,.ts,.m4a,.mp3,.aac,.wav,.flac,.ogg" style="display:none">
       </div>
       <div class="toolbar-right">
         <span class="muted" style="margin-right:10px">媒体桥：${bridgeOk ? '在线' : bridge.available ? '工具不齐' : '未启动'}</span>
+        <button class="btn btn-sm" id="s-upload" ${bridgeOk ? '' : 'disabled'} title="上传本机音视频文件（抖音/小红书/视频号的录屏或已保存文件）">上传文件转写</button>
         <button class="btn btn-primary btn-sm" id="s-import" ${bridgeOk ? '' : 'disabled'}>代下并转写</button>
       </div>
     </div>
     <div class="view-note" style="margin-bottom:10px">
-      代下走宿主机媒体桥（yt-dlp + whisper small-q5_1 本地转写，音频不出本机）；
+      B 站链接由平台代下（yt-dlp + whisper small-q5_1 本地转写，音频不出本机）；其他平台的视频请录屏或保存后点「上传文件转写」。
       一次只跑一个任务。转写稿先纠错（修同音字 + 繁转简）再写拆解卡更准；确认后的卡才能被选题与初稿引用。
     </div>
     <div class="scroll-x"><table class="ops-table">
@@ -128,6 +130,29 @@ export async function openSampleDetail(id, refresh) {
 }
 
 function bindSamples(root, refresh) {
+  root.querySelector('#s-upload')?.addEventListener('click', () => root.querySelector('#s-file')?.click());
+  root.querySelector('#s-file')?.addEventListener('change', async (e) => {
+    const input = e.target;
+    const f = input.files?.[0];
+    if (!f) return;
+    if (f.size > 220 * 1024 * 1024) { toast('文件超过 220MB，先压一压再传', 'err'); input.value = ''; return; }
+    const title = window.prompt('给这条样本起个名（留空用文件名）：', '');
+    if (title === null) { input.value = ''; return; }
+    const qs = new URLSearchParams({ filename: f.name });
+    if (title.trim()) qs.set('title', title.trim());
+    toast(`上传中（${(f.size / 1048576).toFixed(1)}MB），上传后转写还要几分钟…`);
+    try {
+      const res = await fetch(`/api/samples/upload?${qs}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      toast(`已提交（样本 #${data.sampleId}），转写中，完成后列表自动更新`);
+      refresh();
+    } catch (err) { toast('上传失败：' + err.message, 'err'); }
+    input.value = '';
+  });
+
   root.querySelector('#s-import')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const url = root.querySelector('#s-url')?.value.trim();

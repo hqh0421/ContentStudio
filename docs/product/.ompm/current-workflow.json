@@ -38,7 +38,8 @@
     "C2 第一批（0.4.31）：定/写/发接大脑（发必须确认卡，代码守）+ 任务确认流 + 对话摘要压缩 + 今日简报 + 三个主按钮改预设话术（旧路径兜底）",
     "C3 第一批（0.4.32）：B 站公开榜单三源 + 多源热点流聚合 + 透明信号分 + 同现标记 + 榜单导入 + 对标分组/新内容标记 + 找 agent 接大脑 + 发现爆款页签；第三方采购未订不接",
     "M-B2 平台能力（0.4.33）：样本参照链路（定→refs_json→写 draft 带拆解卡要点）+ get_sample/similarity_check/list_samples 工具 + 重合检查与标题候选自动化；真实 3 篇走全程待用户",
-    "v1.7 验收与上传通道（2026-12-10，hqh 机）：拉远程 0.4.29–0.4.33（lenovo 机五批）→ 本机重建镜像验收：修 brain ledgerSummary 裸 id 歧义（模型未配置的机器冒烟跳过未暴露）、补媒体桥自启动、大脑对话真实 GLM E2E 过 → 代理流量断供（约三天），B 站代下 E2E 挂起 → 按排期改做 C1-② 上传通道（桥 /process-file + /api/samples/upload + 冒烟两条）→ 真跑修三 bug（startJob bvid 崩桥 / transaction 误用两处 / 收敛目录写死 jobId）→ 上传罗翔音频真实验收 ready→纠错→拆卡→确认全通，冒烟 ALL PASS"
+    "v1.7 验收与上传通道（2026-12-10，hqh 机）：拉远程 0.4.29–0.4.33（lenovo 机五批）→ 本机重建镜像验收：修 brain ledgerSummary 裸 id 歧义（模型未配置的机器冒烟跳过未暴露）、补媒体桥自启动、大脑对话真实 GLM E2E 过 → 代理流量断供（约三天），B 站代下 E2E 挂起 → 按排期改做 C1-② 上传通道（桥 /process-file + /api/samples/upload + 冒烟两条）→ 真跑修三 bug（startJob bvid 崩桥 / transaction 误用两处 / 收敛目录写死 jobId）→ 上传罗翔音频真实验收 ready→纠错→拆卡→确认全通，冒烟 ALL PASS",
+    "v1.7 C1-② 收尾三件（2026-12-10 上午，hqh 机）：「拆」agent 扩 sample_id（修 startTask 转发丢参 gap + 已确认卡守卫，直调 startTask 验证）+ 素材页上传按钮 + 媒体保留期清理（每日 sweep，实测精确删孤儿）→ 冒烟 ALL PASS；发现 glm-4-flash 不调 delegate 工具（台账可见样本但两次幻觉拒绝），建议切 zhipu-coding glm-5.3-flash（2026-11-17 原选型），等用户拍板；B 站代下 E2E 仍等代理（约 12-13）"
   ],
   "completed_skills": [
     "omc",

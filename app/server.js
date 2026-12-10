@@ -21,7 +21,7 @@ import {
 import { mpStatus, mpLogin, mpRefresh, mpProgress, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
 import { mediaStatus } from './lib/media.js';
 import {
-  listSamples, getSample, sampleDetail, startSampleImport, startSampleUpload, pollSampleStatus,
+  listSamples, getSample, sampleDetail, startSampleImport, startSampleUpload, pollSampleStatus, sweepExpiredMedia,
   cleanSampleTranscript, generateSampleCard, setCardStatus, deleteSample
 } from './lib/samples.js';
 import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
@@ -1140,6 +1140,20 @@ setInterval(() => {
   if (hm < getSetting('sync.auto_time', '09:30')) return;
   if (getSetting('sync.auto_last_date', '') === nowStamp().slice(0, 10)) return;
   autoDailySync();
+}, 60_000);
+
+/** 媒体保留期清理（C1-② 0.4.33 增补）：每天 media.sweep_time（默认 04:30）清过期音视频与孤儿上传目录。 */
+setInterval(() => {
+  const today = nowStamp().slice(0, 10);
+  if (nowStamp().slice(11, 16) < getSetting('media.sweep_time', '04:30')) return;
+  if (getSetting('media.sweep_last_date', '') === today) return;
+  setSetting('media.sweep_last_date', today);
+  try {
+    const r = sweepExpiredMedia();
+    log.info('media sweep done', r);
+  } catch (err) {
+    log.warn('media sweep failed', { error: String(err.message || err).slice(0, 200) });
+  }
 }, 60_000);
 
 app.post('/api/articles/sync-from-wechat', (req, res) => {

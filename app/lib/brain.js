@@ -25,8 +25,8 @@ const BUDGET_DEFAULT = 200000;
 const BRAIN_AGENTS = {
   '拆': {
     kind: 'teardown',
-    desc: '贴 B 站链接：平台代下音频（默认只取音频）→ 本地 whisper 转写 → 生成脚本拆解卡（draft，待确认）',
-    input: ['url']
+    desc: '两种输入二选一：贴 B 站链接（url，平台代下音频→本地转写→出卡），或给已有样本编号（sample_id，上传/代下过的样本直接写卡）',
+    input: ['url?|sample_id?']
   },
   '找': {
     kind: 'discover',
@@ -184,7 +184,7 @@ const TOOLS = [
         type: 'object',
         properties: {
           agent: { type: 'string', enum: Object.keys(BRAIN_AGENTS), description: 'agent 名' },
-          input: { type: 'object', properties: { url: { type: 'string', description: 'B 站视频链接' } } },
+          input: { type: 'object', properties: { url: { type: 'string', description: 'B 站视频链接（与 sample_id 二选一）' }, sample_id: { type: 'number', description: '已有样本编号（上传或代下过的样本，与 url 二选一）' } } },
           title: { type: 'string', description: '一句话任务标题' }
         },
         required: ['agent', 'input']

@@ -70,10 +70,16 @@ export async function runTeardownTask(taskId) {
     const t = taskRow(taskId);
     const input = JSON.parse(t.input_json || '{}');
 
-    addStep(taskId, 'import', 'running', '提交媒体桥');
+    addStep(taskId, 'import', 'running', input.sample_id ? '复用已有样本' : '提交媒体桥');
     let imported;
     try {
-      imported = await startSampleImport(input);
+      imported = input.sample_id
+        ? (() => {
+            const s = getSample(Number(input.sample_id));
+            if (!s) { const e = new Error(`样本 #${Number(input.sample_id)} 不存在`); e.status = 404; throw e; }
+            return { sampleId: s.id, reused: true };
+          })()
+        : await startSampleImport(input);
     } catch (err) {
       patchTask(taskId, { status: 'error', error: err.message });
       addStep(taskId, 'import', 'error', err.message);
@@ -81,7 +87,7 @@ export async function runTeardownTask(taskId) {
       return;
     }
     if (isCancelled(taskId)) return;
-    addStep(taskId, 'import', 'done', `样本 #${imported.sampleId}${imported.reused ? '（失败复跑）' : ''}`);
+    addStep(taskId, 'import', 'done', `样本 #${imported.sampleId}${imported.reused ? '（复用已有）' : ''}`);
 
     addStep(taskId, 'wait', 'running', '等待代下与转写（每 10 秒轮询）');
     const deadline = Date.now() + POLL_TIMEOUT_MS;
@@ -114,6 +120,19 @@ export async function runTeardownTask(taskId) {
     if (budgetInfo().used >= budgetInfo().budget) {
       patchTask(taskId, { status: 'error', error: '已达今日 token 预算，写卡未执行；样本与转写稿已入库，可在素材页手工写卡' });
       addStep(taskId, 'card', 'error', '预算不足');
+      await wakeForTask(taskRow(taskId));
+      return;
+    }
+
+    // 已确认的卡不重拆：重拆会把 confirmed 降回 draft，用户拍板过的东西不能被任务静默覆盖
+    const existingCard = db.prepare('SELECT status FROM teardown_cards WHERE sample_id = ?').get(imported.sampleId);
+    if (existingCard?.status === 'confirmed') {
+      addStep(taskId, 'card', 'done', '已有确认的拆解卡，跳过重拆');
+      patchTask(taskId, {
+        status: 'done',
+        artifact_json: JSON.stringify({ sample_id: imported.sampleId, card_status: 'confirmed', skipped: '已确认，未重拆' }),
+        progress: '完成（卡已确认，未重拆）'
+      });
       await wakeForTask(taskRow(taskId));
       return;
     }
@@ -151,8 +170,9 @@ export async function runTeardownTask(taskId) {
   }
 }
 
-export function startTeardownTask({ url, conversation_id, title }) {
-  const taskId = createTask({ agent: '拆', kind: 'teardown', title, input: { url }, conversation_id });
+export function startTeardownTask({ url, sample_id, conversation_id, title }) {
+  const input = sample_id ? { sample_id: Number(sample_id) } : { url };
+  const taskId = createTask({ agent: '拆', kind: 'teardown', title, input, conversation_id });
   // 与 agent 执行器不同：任务账允许排队多个，桥侧单飞；这里直接异步开跑，靠轮询与桥 409 反馈排队
   runTeardownTask(taskId).catch(err => log.error('teardown task crashed', { taskId, error: err.message }));
   return { taskId };
@@ -169,7 +189,7 @@ const PIPE_TIMEOUT_MS = 15 * 60 * 1000;
 export function startTask({ agent, kind, title, input, conversation_id }) {
   const conv = conversation_id || ensureConversation();
   if (agent === '拆' || kind === 'teardown') {
-    const out = startTeardownTask({ url: input?.url, conversation_id: conv, title });
+    const out = startTeardownTask({ url: input?.url, sample_id: input?.sample_id, conversation_id: conv, title });
     return { taskId: out.taskId ?? out.id, awaiting: false };
   }
   if (agent === '找' || kind === 'discover') {

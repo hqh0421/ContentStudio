@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, DATA_DIR, transaction } from './db.js';
+import { db, DATA_DIR, transaction, getSetting } from './db.js';
 import { nowStamp } from './time.js';
 import { log } from './logger.js';
 import { mediaStatus, mediaExtract, mediaJob, mediaProcessFile } from './media.js';
@@ -103,10 +103,45 @@ export async function startSampleUpload({ buffer, filename, title, platform, tra
   }
   const url = `upload://${relDir}/${base}`;
   const info = db.prepare(`
-    INSERT INTO samples (account_id, platform, url, title, source_mode, bridge_job_id, status)
-    VALUES ('main', ?, ?, ?, 'upload', ?, 'importing')`)
-    .run(String(platform || 'upload').slice(0, 24), url, (title || base).slice(0, 200), r.jobId);
+    INSERT INTO samples (account_id, platform, url, title, source_mode, bridge_job_id, status, media_dir)
+    VALUES ('main', ?, ?, ?, 'upload', ?, 'importing', ?)`)
+    .run(String(platform || 'upload').slice(0, 24), url, (title || base).slice(0, 200), r.jobId, relDir);
   return { sampleId: Number(info.lastInsertRowid), bridgeJobId: r.jobId };
+}
+
+/**
+ * 媒体保留期清理（C1-②）：转写稿与拆解卡是资产长留；原始音视频按保留期（设置 media.retention_days，
+ * 默认 30 天）清。① 过期音频资产删文件删行；② 没有任何样本引用的孤儿上传目录（上传即写 media_dir，
+ * 所以孤儿 = 真没主）超过保留期整目录删。幂等，每天跑一次也安全。
+ */
+export function sweepExpiredMedia() {
+  const days = Number(getSetting('media.retention_days', 30)) || 30;
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const removed = { files: 0, dirs: 0, errors: 0 };
+  const rows = db.prepare(
+    "SELECT id, rel_path FROM media_assets WHERE kind IN ('audio','wav') AND retention_until IS NOT NULL AND retention_until < ?"
+  ).all(nowStamp().slice(0, 10));
+  for (const r of rows) {
+    try {
+      const p = path.join(DATA_DIR, r.rel_path);
+      if (p.startsWith(path.join(DATA_DIR, 'media_samples')) && fs.existsSync(p)) { fs.rmSync(p); removed.files++; }
+      db.prepare('DELETE FROM media_assets WHERE id = ?').run(r.id);
+    } catch { removed.errors++; }
+  }
+  const mediaRoot = path.join(DATA_DIR, 'media_samples');
+  if (fs.existsSync(mediaRoot)) {
+    for (const d of fs.readdirSync(mediaRoot)) {
+      if (!/^up-/.test(d)) continue;
+      const rel = `media_samples/${d}`;
+      if (db.prepare('SELECT 1 x FROM samples WHERE media_dir = ? LIMIT 1').get(rel)) continue;
+      const abs = path.join(mediaRoot, d);
+      let old = false;
+      try { old = (Date.now() - fs.statSync(abs).mtimeMs) > days * 86400000; } catch { continue; }
+      if (old) { try { fs.rmSync(abs, { recursive: true, force: true }); removed.dirs++; } catch { removed.errors++; } }
+    }
+  }
+  if (removed.files || removed.dirs || removed.errors) log.info('media sweep', removed);
+  return { ...removed, cutoff, retention_days: days };
 }
 
 /** 桥 done → 解析转写并入库；error → 落错误。幂等，可反复调用。 */function finalizeSampleFromBridge(sample, job) {
@@ -119,6 +154,8 @@ export async function startSampleUpload({ buffer, filename, title, platform, tra
 
   const dirRel = job.dirRel || `media_samples/${job.id}`;
   const absDir = path.join(DATA_DIR, dirRel);
+  const retentionDays = Number(getSetting('media.retention_days', 30)) || 30;
+  const retentionUntil = new Date(Date.now() + retentionDays * 86400000).toISOString().slice(0, 10);
   let segs = null;
   let rawText = '';
   if (job.outputs?.transcriptJson) {
@@ -147,14 +184,16 @@ export async function startSampleUpload({ buffer, filename, title, platform, tra
     db.prepare('INSERT INTO transcripts (sample_id, engine, segments_json, raw_text) VALUES (?, ?, ?, ?)')
       .run(sample.id, 'whisper-small-q5_1', segs ? JSON.stringify(segs) : null, rawText);
     db.prepare('DELETE FROM media_assets WHERE sample_id = ?').run(sample.id);
-    const ins = db.prepare('INSERT INTO media_assets (sample_id, kind, rel_path, bytes, source) VALUES (?, ?, ?, ?, ?)');
+    const ins = db.prepare('INSERT INTO media_assets (sample_id, kind, rel_path, bytes, source, retention_until) VALUES (?, ?, ?, ?, ?, ?)');
     for (const [kind, file] of [
       ['audio', job.outputs?.audio], ['wav', job.outputs?.wav],
       ['transcript', job.outputs?.transcriptTxt], ['transcript_srt', job.outputs?.transcriptSrt]
     ]) {
       if (!file) continue;
       const p = path.join(absDir, file);
-      ins.run(sample.id, kind, `${dirRel}/${file}`, fs.existsSync(p) ? fs.statSync(p).size : null, 'bridge');
+      // 原始音视频按保留期清（转写稿与拆解卡是资产，长留）；期数可在设置 media.retention_days 调
+      ins.run(sample.id, kind, `${dirRel}/${file}`, fs.existsSync(p) ? fs.statSync(p).size : null, 'bridge',
+        (kind === 'audio' || kind === 'wav') ? retentionUntil : null);
     }
   });
   log.info('sample finalized', { sampleId: sample.id, bvid: job.bvid, title: job.meta?.title });
