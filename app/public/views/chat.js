@@ -72,15 +72,32 @@ function renderMsg(m, tasksById, refresh) {
     </div>`;
 }
 
-function ledgerStrip(state) {
-  const running = state.tasks.filter(t => ['queued', 'running'].includes(t.status)).length;
+function railTasks(state) {
+  const rows = state.tasks.slice(0, 6).map(t => `
+    <div class="rail-row">
+      <span class="mono">#${t.id}</span>${statusBadge(t.status)}
+      <span class="grow muted" title="${esc(t.progress || t.error || '')}">${esc(t.title || t.kind || '')}</span>
+      ${['queued', 'running'].includes(t.status) ? `<button class="btn btn-sm" data-task-cancel="${t.id}">取消</button>` : ''}
+    </div>`).join('');
+  return `<div class="rail-card" id="rail-tasks"><div class="rail-title">任务账</div>${rows || '<div class="rail-empty">还没有任务。对话里派活后会在这里跟踪进度。</div>'}</div>`;
+}
+
+function railDecisions(state) {
+  const rows = state.decisions.map(d => `
+    <div class="rail-row">
+      <span class="mono">#${d.sample_id}</span>
+      <span class="grow" title="${esc(d.title || '')}">${esc((d.title || '').slice(0, 16)) || '样本'}</span>
+      <button class="btn btn-sm" data-open-sample="${d.sample_id}">去确认</button>
+    </div>`).join('');
+  return `<div class="rail-card" id="rail-decisions"><div class="rail-title">待拍板</div>${rows || '<div class="rail-empty">没有待确认的拆解卡。</div>'}</div>`;
+}
+
+function railBudget(state) {
   const pct = state.budget.budget ? Math.min(100, Math.round((state.budget.used / state.budget.budget) * 100)) : 0;
-  return `
-    <div class="stat-row" style="margin-bottom:12px">
-      <div class="stat t-sky"><div class="stat-num">${running}</div><div class="stat-label">进行中任务</div><div class="stat-foot">${state.tasks.map(t => `#${t.id} ${statusBadge(t.status)}`).join(' ') || '—'}</div></div>
-      <div class="stat t-peach"><div class="stat-num">${state.decisions.length}</div><div class="stat-label">待拍板</div><div class="stat-foot">${state.decisions.map(d => `#${d.sample_id} ${esc((d.title || '').slice(0, 14))}`).join(' · ') || '—'}</div></div>
-      <div class="stat t-mint"><div class="stat-num">${pct}%</div><div class="stat-label">今日 token 预算</div><div class="stat-foot">${state.budget.used} / ${state.budget.budget}</div></div>
-    </div>`;
+  return `<div class="rail-card rail-budget" id="rail-budget"><div class="rail-title">今日 token 预算</div>
+    <div class="rail-budget-num">${pct}%</div>
+    <div class="rail-budget-sub">${state.budget.used} / ${state.budget.budget}</div>
+    <div class="bar"><i style="width:${pct}%"></i></div></div>`;
 }
 
 export async function render(root, params, ctx) {
@@ -95,17 +112,27 @@ export async function render(root, params, ctx) {
 
   const feed = msgs.items.length
     ? msgs.items.map(m => renderMsg(m, tasksById)).join('')
-    : `<div class="notice">跟大脑说你要做什么。例如：贴一条 B 站链接说「拆这条」——它会派给「拆」：代下音频 → 本地转写 → 出脚本拆解卡，几分钟内汇报。</div>`;
+    : `<div class="notice">跟大脑说你要做什么。例如：贴一条 B 站链接说「拆这条」——它会派给「拆」：代下音频 → 本地转写 → 出脚本拆解卡，几分钟内汇报。也可以让它基于已有样本写卡、定选题、起初稿。</div>`;
 
   root.innerHTML = `
-    ${ledgerStrip(state)}
-    <div class="card" style="margin-bottom:12px">
-      <div class="chat-feed" id="chat-feed">${feed}</div>
-      <div class="chat-input-row">
-        <textarea id="chat-input" rows="2" placeholder="跟大脑说你要做什么…（例：拆这条 https://www.bilibili.com/video/BV…）">${esc(keepInput)}</textarea>
-        <button class="btn btn-primary" id="chat-send" ${sending ? 'disabled' : ''}>${sending ? '大脑思考中…' : '发送'}</button>
-      </div>
-      <div class="view-note">大脑只派活不写数据：改稿、确认、发布都由你拍板（确认卡）或回面板操作。确认后的拆解卡才能被选题与初稿引用。</div>
+    <div class="chat-layout">
+      <section class="chat-main">
+        <div class="card chat-shell">
+          <div class="chat-feed" id="chat-feed">${feed}</div>
+          <div class="chat-composer">
+            <textarea id="chat-input" rows="3" placeholder="跟大脑说你要做什么…（例：拆这条 https://www.bilibili.com/video/BV…）">${esc(keepInput)}</textarea>
+            <div class="composer-side">
+              <button class="btn btn-primary" id="chat-send" ${sending ? 'disabled' : ''}>${sending ? '思考中…' : '发送'}</button>
+              <div class="composer-hint">Ctrl+Enter 发送 · 改稿、确认、发布都由你拍板</div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <aside class="chat-rail">
+        ${railTasks(state)}
+        ${railDecisions(state)}
+        ${railBudget(state)}
+      </aside>
     </div>`;
 
   const feedEl = root.querySelector('#chat-feed');
@@ -162,10 +189,13 @@ export async function render(root, params, ctx) {
   pollTimer = setInterval(async () => {
     try {
       const s = await api.get('/brain/state');
-      const el = root.querySelector('.stat-row');
-      if (!el) { stopPoll(); return; }
-      const fresh = ledgerStrip(s);
-      el.outerHTML = fresh;
+      const anchor = root.querySelector('#rail-tasks');
+      if (!anchor) { stopPoll(); return; }
+      anchor.outerHTML = railTasks(s);
+      const d = root.querySelector('#rail-decisions');
+      if (d) d.outerHTML = railDecisions(s);
+      const b = root.querySelector('#rail-budget');
+      if (b) b.outerHTML = railBudget(s);
     } catch { /* 轮询失败静默 */ }
   }, 6000);
 }
