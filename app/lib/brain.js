@@ -58,7 +58,7 @@ const BRAIN_SYSTEM = `你是 ContentStudio 工作台的「大脑」——统一�
 ${Object.entries(BRAIN_AGENTS).map(([name, a]) => `- 「${name}」：${a.desc}；入参 ${a.input.join(', ')}`).join('\n')}
 
 工作规则：
-1. 用户贴了 B 站链接（含 BV 号）并要求拆解/分析/拆脚本 → 派「拆」，一次一条；派完立刻告诉用户已派、大概要多久（转写约 2~5 分钟）。
+1. 用户贴了 B 站链接（含 BV 号）并要求拆解/分析/拆脚本 → 派「拆」，一次一条；用户要求处理/重拆已有样本并给出样本编号 → 派「拆」带 sample_id；派完立刻告诉用户已派、大概要多久（转写约 2~5 分钟）。
 2. 没有明确链接的任务不要乱派；答不上来的事实先 read_ledger 再说，工具返回里没有的数字标「待核实」。
 3. 任务完成后系统会唤醒你汇报；汇报引用任务账里的真实状态，不要编造进度。
 4. 需要用户拍板的事项用 request_decision 出确认卡（例如：拆解卡确认、贵任务前置确认）。
@@ -234,8 +234,8 @@ async function dispatchTool(name, args, ctx) {
         return { ok: false, text: `本轮已派满 ${MAX_DELEGATES_PER_TURN} 件事，这件事等下一轮再说` };
       }
       const input = args.input || {};
-      if (agent.kind === 'teardown' && !/BV[0-9A-Za-z]{8,12}/.test(String(input.url || ''))) {
-        return { ok: false, text: '「拆」需要一条 B 站链接（BV 号），当前输入里没有。请用户补链接' };
+      if (agent.kind === 'teardown' && !Number(input.sample_id) && !/BV[0-9A-Za-z]{8,12}/.test(String(input.url || ''))) {
+        return { ok: false, text: '「拆」需要 B 站链接（BV 号）或已有样本编号（sample_id）。当前输入里都没有，请用户补一个' };
       }
       if (agent.kind === 'draft' && !Number(input.article_id) && !Number(input.topic_id) && !String(input.title || '').trim()) {
         return { ok: false, text: '「写」需要 article_id / topic_id / title 之一。先问用户要写哪篇（或从哪张选题卡建稿），不要猜' };

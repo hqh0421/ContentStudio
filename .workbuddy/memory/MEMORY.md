@@ -20,6 +20,8 @@
 - 常用脚本（`cd app && node scripts/...`）：`smoke.mjs`（35 项 ALL PASS）、`import-wechat.mjs`、`collect-csv.mjs`、`backup.mjs`、`fetch-wechat-metrics.mjs --dry-run`。**端到端验证只在容器内跑**（宿主机+容器同写 SQLite 会丢写入）。
 - 文档：`docs/architecture/01~04`（§7=0.3.2）、`docs/qa/test-report-0.2.0/0.3.0/0.3.1/0.3.2.md`、`docs/ops/deploy.md`（§12.7 存储、§13 后台取数）、`release-map.md`。
 
+- **模型配置（2026-12-10）**：全局（大脑 / 写稿 / 纠错 / 拆卡）已切 `zhipu-coding` 预设 glm-5.3-flash（coding 端点，key 走 env，用户拍板「用 glm5.3-flash 当大脑」）；平台内调用吃 Coding Plan 额度。教训：**glm-4-flash 免费档不能当大脑**——台账看得见但派活时幻觉拒绝、不调 delegate 工具（2026-12-10 两次复现）；写卡 / 纠错它能跑但质量一般。
+
 ## 出稿与封面硬约束（实测）
 - **小模型必须分节派任务**：`glm-4-flash` 一次写 1900 字会缩水到 700-800 字且同义反复（如「制造费用包括直接材料费」）。有效做法「每节给必写事实+指定字数+禁写项」，一次到 2000 字。付费模型（glm-4-plus/4.5/4.6/air）该 key 全 `429 余额不足`，OpenAI key 为空——一次成篇需先补 key。小模型常不调 `save_draft` 而把正文贴回复里，`agent.js` 统一兜底写回。
 - **CogView 免费档带水印**：右下角固定「AI生成」，`watermark_enabled:false` 无效。`image.js` 智谱通道出 `1440x720`；2.35:1 无角标首图需后处理裁剪或 OpenAI `gpt-image-1`。用户要求封面风格跟历史一致：用 CogView 背景 + 账号原 `draw-overlay.ps1` 压字（ChatGPT 网页在 7892 代理下 OpenAI 域名 `ECONNRESET` 不可用）；账号模板 = `cover-bg.png` + `draw-overlay.ps1` → `封面图.png`。
