@@ -76,6 +76,25 @@ export function ensureConversation() {
   return row.id;
 }
 
+export function conversationExists(id) {
+  return !!db.prepare('SELECT 1 x FROM conversations WHERE id = ?').get(Number(id));
+}
+
+export function createConversation(title = null) {
+  const info = db.prepare('INSERT INTO conversations (account_id, title) VALUES (?, ?)')
+    .run('main', title ? String(title).slice(0, 40) : null);
+  return Number(info.lastInsertRowid);
+}
+
+export function listConversations(limit = 30) {
+  return db.prepare(`
+    SELECT c.id, c.title, c.created_at,
+           (c.summary IS NOT NULL AND c.summary != '') AS has_summary,
+           (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+    FROM conversations c
+    ORDER BY c.id DESC LIMIT ?`).all(Number(limit) || 30);
+}
+
 function conversationSummary(conversationId) {
   const row = db.prepare('SELECT summary FROM conversations WHERE id = ?').get(conversationId);
   return row?.summary || '';
@@ -278,20 +297,24 @@ async function dispatchTool(name, args, ctx) {
  * 大脑一个回合：用户一句话 → 循环（≤MAX_ROUNDS）→ 最终回复落库。
  * 返回 { reply, messages }；路由把 reply 相关卡片带给前端。
  */
-export async function brainTurn(userText) {
+export async function brainTurn(userText, conversationId = null) {
   const cfg = resolveConfig();
   if (!cfg.ready) {
     const e = new Error('模型未配置：请先在设置里填写 Base URL、模型名与 API Key');
     e.status = 400; throw e;
   }
   assertBudget();
-  const conversationId = ensureConversation();
-  appendMessage(conversationId, 'user', 'text', String(userText).slice(0, 2000));
-  maybeCompressHistory(conversationId);
+  const cid = (conversationId && conversationExists(conversationId)) ? Number(conversationId) : ensureConversation();
+  appendMessage(cid, 'user', 'text', String(userText).slice(0, 2000));
+  // 会话标题取首条用户消息；有了就不覆盖
+  if (!db.prepare('SELECT title FROM conversations WHERE id = ?').get(cid)?.title) {
+    db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(String(userText).slice(0, 24), cid);
+  }
+  maybeCompressHistory(cid);
 
-  const ctx = { conversationId, delegates: 0, taskIds: [], decisionIds: [], panel: null };
-  const summary = conversationSummary(conversationId);
-  const history = listMessages(conversationId, CONTEXT_MESSAGES)
+  const ctx = { conversationId: cid, delegates: 0, taskIds: [], decisionIds: [], panel: null };
+  const summary = conversationSummary(cid);
+  const history = listMessages(cid, CONTEXT_MESSAGES)
     .slice(0, -1) // 刚插的用户消息由下面显式带上
     // 部分兼容端点拒绝非开头的 system 消息：system/task/decision 统一映射为 user + [kind] 前缀
     .map(m => ({ role: m.role === 'brain' ? 'assistant' : 'user', content: m.kind === 'text' ? m.content : `[${m.kind}] ${m.content}` }));
@@ -324,7 +347,7 @@ export async function brainTurn(userText) {
     addTokens(promptTokens + completionTokens);
   }
 
-  appendMessage(conversationId, 'brain', 'text', final,
+  appendMessage(cid, 'brain', 'text', final,
     { tasks: ctx.taskIds, decisions: ctx.decisionIds, panel: ctx.panel },
     { prompt: promptTokens, completion: completionTokens });
 

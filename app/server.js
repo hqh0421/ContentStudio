@@ -26,7 +26,7 @@ import {
 } from './lib/samples.js';
 import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
 import { discoverSources as discoverSourceList, refreshDiscover, listDiscover, importRankItems } from './lib/discover.js';
-import { brainTurn, wakeForTask, brainState, ensureConversation, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
+import { brainTurn, wakeForTask, brainState, ensureConversation, conversationExists, createConversation, listConversations, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './lib/teardown.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
 import { listSkills } from './lib/skills.js';
@@ -1287,14 +1287,25 @@ app.patch('/api/benchmark/accounts/:id', wrap(async (req, res) => {
 /* ---------- 对话大脑与任务账（C1-③ 0.4.30）---------- */
 
 app.get('/api/brain/messages', (req, res) => {
-  const conversationId = ensureConversation();
-  res.json({ items: listMessages(conversationId, 20), budget: budgetInfo() });
+  const q = Number(req.query.conversation_id) || 0;
+  const conversationId = (q && conversationExists(q)) ? q : ensureConversation();
+  res.json({ items: listMessages(conversationId, 20), budget: budgetInfo(), conversationId });
+});
+
+/* 会话历史：列表（标题取首条用户消息）+ 新建；切换 = 前端带 conversation_id 调 messages / chat */
+app.get('/api/brain/conversations', (req, res) => {
+  res.json({ items: listConversations(), current: ensureConversation() });
+});
+app.post('/api/brain/conversations', (req, res) => {
+  const title = String((req.body || {}).title || '').trim();
+  res.json({ ok: true, id: createConversation(title || null) });
 });
 
 app.post('/api/brain/chat', wrap(async (req, res) => {
   const text = String((req.body || {}).text || '').trim();
   if (!text) return res.status(400).json({ error: '说点什么吧' });
-  res.json(await brainTurn(text.slice(0, 2000)));
+  const conversationId = Number((req.body || {}).conversation_id) || null;
+  res.json(await brainTurn(text.slice(0, 2000), conversationId));
 }));
 
 app.get('/api/brain/state', (req, res) => {

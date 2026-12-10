@@ -288,6 +288,15 @@ const brainState2 = await get('/api/brain/state');
 check('大脑状态接口', brainState2.status === 200 && Array.isArray(brainState2.data.tasks) && Array.isArray(brainState2.data.decisions),
   `任务 ${brainState2.data?.tasks?.length ?? 0} · 待拍板 ${brainState2.data?.decisions?.length ?? 0}`);
 const cfgReady = (await get('/api/agent/config')).data?.config?.ready;
+/* 会话历史（0.4.35）：列表 / 新建 / 按会话取消息 */
+const convList = await get('/api/brain/conversations');
+check('会话历史接口', convList.status === 200 && Array.isArray(convList.data.items) && convList.data.items.length >= 1,
+  `${convList.data?.items?.length ?? 0} 个会话 · 当前 #${convList.data?.current ?? '?'}`);
+const newConv = await post('/api/brain/conversations', {});
+check('新建会话', newConv.status === 200 && !!newConv.data?.id, `#${newConv.data?.id}`);
+const convMsgs = await get(`/api/brain/messages?conversation_id=${newConv.data?.id}`);
+check('新会话消息为空', convMsgs.status === 200 && Array.isArray(convMsgs.data.items) && convMsgs.data.items.length === 0,
+  `${convMsgs.data?.items?.length ?? '?'} 条 · conversationId=${convMsgs.data?.conversationId}`);
 if (cfgReady) {
   const brainHello = await post('/api/brain/chat', { text: '你好。只报一下样本库现状，不要派活。' });
   check('大脑对话接口（已配模型）', brainHello.status === 200 && typeof brainHello.data.reply === 'string'

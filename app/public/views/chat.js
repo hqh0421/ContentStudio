@@ -9,6 +9,9 @@ import { openSampleDetail } from './assets.js';
 let pollTimer = null;
 let sending = false;
 
+const CONV_KEY = 'cs.chat.conversation_id';
+function storedConversation() { const n = Number(localStorage.getItem(CONV_KEY) || 0); return n || null; }
+
 function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
 function kindBadge(role, kind) {
@@ -100,14 +103,30 @@ function railBudget(state) {
     <div class="bar"><i style="width:${pct}%"></i></div></div>`;
 }
 
+function railConversations(convs, activeId) {
+  const rows = convs.items.map(c => `
+    <div class="rail-row" data-conv="${c.id}" style="cursor:pointer;${c.id === activeId ? 'background:rgba(224,82,45,.07);border-radius:7px;' : ''}">
+      <span class="grow" title="${esc(c.title || '未命名对话')}">${esc((c.title || '未命名对话').slice(0, 16))}</span>
+      <span class="muted" style="font-size:10.5px;flex:0 0 auto">${c.message_count}条</span>
+    </div>`).join('');
+  return `<div class="rail-card" id="rail-history">
+    <div class="rail-title" style="display:flex;justify-content:space-between;align-items:center">对话历史
+      <button class="btn btn-sm" id="conv-new">＋新对话</button></div>
+    ${rows || '<div class="rail-empty">还没有对话。</div>'}</div>`;
+}
+
 export async function render(root, params, ctx) {
   stopPoll();
   const keepInput = root.querySelector('#chat-input')?.value || '';
 
-  const [msgs, state] = await Promise.all([
-    api.get('/brain/messages'),
-    api.get('/brain/state')
+  const storedId = storedConversation();
+  const [msgs, state, convs] = await Promise.all([
+    api.get('/brain/messages' + (storedId ? `?conversation_id=${storedId}` : '')),
+    api.get('/brain/state'),
+    api.get('/brain/conversations')
   ]);
+  const activeId = (storedId && convs.items.some(c => c.id === storedId)) ? storedId : (msgs.conversationId || null);
+  localStorage.setItem(CONV_KEY, String(activeId || ''));
   const tasksById = new Map(state.tasks.map(t => [t.id, t]));
 
   const feed = msgs.items.length
@@ -129,6 +148,7 @@ export async function render(root, params, ctx) {
         </div>
       </section>
       <aside class="chat-rail">
+        ${railConversations(convs, activeId)}
         ${railTasks(state)}
         ${railDecisions(state)}
         ${railBudget(state)}
@@ -148,7 +168,7 @@ export async function render(root, params, ctx) {
     sending = true;
     btn.disabled = true; btn.textContent = '大脑思考中…';
     try {
-      const r = await api.post('/brain/chat', { text });
+      const r = await api.post('/brain/chat', { text, conversation_id: storedConversation() || undefined });
       if (r.panel?.kind === 'sample') {
         try { await openSampleDetail(r.panel.id, refresh); } catch { /* 面板打开失败不影响对话 */ }
       }
@@ -161,6 +181,19 @@ export async function render(root, params, ctx) {
   root.querySelector('#chat-input')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); root.querySelector('#chat-send')?.click(); }
   });
+
+  root.querySelector('#conv-new')?.addEventListener('click', async () => {
+    try {
+      const r = await api.post('/brain/conversations', {});
+      localStorage.setItem(CONV_KEY, String(r.id));
+      toast(`已开新对话 #${r.id}，上下文从零开始`);
+      refresh();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+  root.querySelectorAll('[data-conv]').forEach(el => el.addEventListener('click', () => {
+    localStorage.setItem(CONV_KEY, el.dataset.conv);
+    refresh();
+  }));
 
   root.querySelectorAll('[data-open-sample]').forEach(el => el.addEventListener('click', () => {
     openSampleDetail(el.dataset.openSample, refresh);
