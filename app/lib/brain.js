@@ -10,7 +10,7 @@
  *
  * C1 的内嵌 agent 只有「拆」；找/定/写/做/发/盘 按 C2/C3 排期接入。
  */
-import { db, getSetting, setSetting } from './db.js';
+import { db, getSetting, setSetting, transaction } from './db.js';
 import { nowStamp } from './time.js';
 import { log } from './logger.js';
 import { chat, resolveConfig } from './llm.js';
@@ -100,6 +100,16 @@ export function createConversation(title = null) {
   const info = db.prepare('INSERT INTO conversations (account_id, title) VALUES (?, ?)')
     .run('main', title ? String(title).slice(0, 40) : null);
   return Number(info.lastInsertRowid);
+}
+
+export function deleteConversation(id) {
+  const cid = Number(id);
+  if (!conversationExists(cid)) { const e = new Error(`会话 #${cid} 不存在`); e.status = 404; throw e; }
+  const del = transaction(() => {
+    db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(cid);
+    db.prepare('DELETE FROM conversations WHERE id = ?').run(cid);
+  });
+  return del;
 }
 
 export function listConversations(limit = 30) {

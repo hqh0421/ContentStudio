@@ -47,7 +47,7 @@ check('articles 列表', articles.status === 200 && articles.data.total >= 70, `
 // 微信同步（0.4.6）入库的新文章正文为空，冒烟断言选一篇导入期完整稿件
 let first = articles.data.items.find(a => a.status === 'published');
 let detail = await get('/api/articles/' + first.id);
-for (const cand of articles.data.items.filter(a => a.status === 'published').slice(0, 12)) {
+for (const cand of articles.data.items.filter(a => a.status === 'published').slice(0, 40)) {
   const d = await get('/api/articles/' + cand.id);
   if ((d.data.content_md || '').length > 40) { first = cand; detail = d; break; }
 }
@@ -309,14 +309,19 @@ const toolSkillList = await runTool('skill_list', {});
 check('skill_list 工具', toolSkillList.ok && toolSkillList.raw?.count >= 4,
   `${toolSkillList.raw?.count} 个技能（含用户目录）`);
 if (cfgReady) {
-  const brainHello = await post('/api/brain/chat', { text: '你好。只报一下样本库现状，不要派活。' });
+  // 大脑问候在冒烟自建的会话里发，跑完即删——不污染真实对话历史
+  const brainHello = await post('/api/brain/chat', { text: '你好。只报一下样本库现状，不要派活。', conversation_id: newConv.data?.id });
   check('大脑对话接口（已配模型）', brainHello.status === 200 && typeof brainHello.data.reply === 'string'
     && Array.isArray(brainHello.data.taskIds),
     `reply ${String(brainHello.data?.reply || '').length} 字 · 派活 ${brainHello.data?.taskIds?.length ?? 0} 件`);
+  const delConv = await fetch(`${BASE}/api/brain/conversations/${newConv.data?.id}`, { method: 'DELETE' });
+  check('测试会话已清理', delConv.status === 200, `HTTP ${delConv.status}`);
 } else {
   const brainGated = await post('/api/brain/chat', { text: '你好' });
   check('大脑未配模型 400 门控', brainGated.status === 400,
     String(brainGated.data?.error || '').slice(0, 40));
+  const delConv2 = await fetch(`${BASE}/api/brain/conversations/${newConv.data?.id}`, { method: 'DELETE' });
+  check('测试会话已清理（未配模型）', delConv2.status === 200, `HTTP ${delConv2.status}`);
 }
 const taskList = await get('/api/tasks');
 check('任务账接口', taskList.status === 200 && Array.isArray(taskList.data.items),

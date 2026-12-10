@@ -26,7 +26,7 @@ import {
 } from './lib/samples.js';
 import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
 import { discoverSources as discoverSourceList, refreshDiscover, listDiscover, importRankItems } from './lib/discover.js';
-import { brainTurn, wakeForTask, brainState, ensureConversation, conversationExists, createConversation, listConversations, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
+import { brainTurn, wakeForTask, brainState, ensureConversation, conversationExists, createConversation, deleteConversation, listConversations, appendMessage, listMessages, budgetInfo } from './lib/brain.js';
 import { listSkills, rescanSkills } from './lib/skills.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './lib/teardown.js';
 import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/benchmark.js';
@@ -1300,6 +1300,10 @@ app.post('/api/brain/conversations', (req, res) => {
   const title = String((req.body || {}).title || '').trim();
   res.json({ ok: true, id: createConversation(title || null) });
 });
+app.delete('/api/brain/conversations/:id', wrap(async (req, res) => {
+  deleteConversation(req.params.id);
+  res.json({ ok: true });
+}));
 
 /* 技能生态（0.4.36）：内置技能 + 用户导入（app/data/skills/*.md，丢文件即识别）；
    wired = 已在 agents.json 挂白名单、可被大脑派活的技能 id。重扫接口刷新缓存。 */

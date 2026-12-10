@@ -1,10 +1,10 @@
 import { api } from '../api.js';
 import { esc } from '../format.js';
-import { badge, empty, toast } from '../ui.js';
+import { badge, toast } from '../ui.js';
 import { openSampleDetail } from './assets.js';
 
-/* 对话（C1-③ 0.4.30）：统一入口。大脑只做听懂/派活/汇报；
-   任务卡与确认卡内嵌在消息流里，右侧任务账每 6 秒刷新一次。 */
+/* 对话（C1-③ 0.4.30 建；0.4.38 极简高级风重排）：
+   居中会话列、助手文档式排版、悬浮输入卡；大脑只做听懂/派活/汇报。 */
 
 let pollTimer = null;
 let sending = false;
@@ -14,13 +14,7 @@ function storedConversation() { const n = Number(localStorage.getItem(CONV_KEY) 
 
 function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
-function kindBadge(role, kind) {
-  if (role === 'user') return badge('你', 'b-neutral');
-  if (role === 'system') return badge('系统', 'b-amber');
-  if (kind === 'decision') return badge('确认卡', 'b-amber');
-  if (kind === 'task') return badge('任务', 'b-primary');
-  return badge('大脑', 'b-green');
-}
+function shortTime(ts) { return ts ? String(ts).slice(11, 16) : ''; }
 
 function statusBadge(status) {
   const map = {
@@ -47,8 +41,14 @@ function renderTaskPayload(payload, tasksById) {
   return `<div class="taskcard"><div class="taskcard-title">任务卡</div>${rows}</div>`;
 }
 
-function renderMsg(m, tasksById, refresh) {
-  const isUser = m.role === 'user';
+function fmtBody(text) {
+  // 极简 Markdown：**加粗** 与 `行内代码`；先转义防注入，再替换标记
+  return esc(text)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code style="background:var(--surface-2);padding:1px 5px;border-radius:5px;font-family:var(--mono);font-size:12px">$1</code>');
+}
+
+function renderMsg(m, tasksById) {
   const payload = m.payload || {};
   let extra = '';
   if (m.kind === 'task' || payload?.tasks?.length) extra += renderTaskPayload(m.kind === 'task' ? { tasks: [payload?.task_id] } : payload, tasksById);
@@ -67,13 +67,31 @@ function renderMsg(m, tasksById, refresh) {
       </div>`;
     }
   }
-  return `
-    <div class="msg ${isUser ? 'msg-user' : m.role === 'system' ? 'msg-system' : 'msg-brain'}">
-      <div class="msg-head">${kindBadge(m.role, m.kind)}<span class="muted" style="font-size:11px">${esc(m.created_at || '')}</span></div>
-      <div class="msg-body">${esc(m.content)}</div>
-      ${extra}
+  if (m.role === 'user') {
+    return `<div class="msg msg-user">
+      <div class="msg-meta"><span>${esc(shortTime(m.created_at))}</span></div>
+      <div class="msg-body">${fmtBody(m.content)}</div>
     </div>`;
+  }
+  if (m.role === 'system') {
+    return `<div class="msg msg-system"><span class="msg-body">${esc(m.content)}</span></div>`;
+  }
+  return `<div class="msg msg-brain">
+    <div class="brain-avatar">CS</div>
+    <div class="brain-body">
+      <div class="msg-meta"><b>大脑</b><span>${esc(shortTime(m.created_at))}</span><button class="msg-copy" title="复制这条回复">复制</button></div>
+      <div class="msg-body">${fmtBody(m.content)}</div>
+      ${extra}
+    </div>
+  </div>`;
 }
+
+const HERO_CHIPS = [
+  '拆这条视频：https://www.bilibili.com/video/BV…',
+  '让管 agent 巡检一下平台',
+  '查公众号近 30 天概览',
+  '给样本 #4 出三版脚本骨架'
+];
 
 function railTasks(state) {
   const rows = state.tasks.slice(0, 6).map(t => `
@@ -82,7 +100,7 @@ function railTasks(state) {
       <span class="grow muted" title="${esc(t.progress || t.error || '')}">${esc(t.title || t.kind || '')}</span>
       ${['queued', 'running'].includes(t.status) ? `<button class="btn btn-sm" data-task-cancel="${t.id}">取消</button>` : ''}
     </div>`).join('');
-  return `<div class="rail-card" id="rail-tasks"><div class="rail-title">任务账</div>${rows || '<div class="rail-empty">还没有任务。对话里派活后会在这里跟踪进度。</div>'}</div>`;
+  return `<div class="rail-card" id="rail-tasks"><div class="rail-title"><span>任务账</span></div>${rows || '<div class="rail-empty">还没有任务。对话里派活后会在这里跟踪进度。</div>'}</div>`;
 }
 
 function railDecisions(state) {
@@ -92,12 +110,12 @@ function railDecisions(state) {
       <span class="grow" title="${esc(d.title || '')}">${esc((d.title || '').slice(0, 16)) || '样本'}</span>
       <button class="btn btn-sm" data-open-sample="${d.sample_id}">去确认</button>
     </div>`).join('');
-  return `<div class="rail-card" id="rail-decisions"><div class="rail-title">待拍板</div>${rows || '<div class="rail-empty">没有待确认的拆解卡。</div>'}</div>`;
+  return `<div class="rail-card" id="rail-decisions"><div class="rail-title"><span>待拍板</span></div>${rows || '<div class="rail-empty">没有待确认的拆解卡。</div>'}</div>`;
 }
 
 function railBudget(state) {
   const pct = state.budget.budget ? Math.min(100, Math.round((state.budget.used / state.budget.budget) * 100)) : 0;
-  return `<div class="rail-card rail-budget" id="rail-budget"><div class="rail-title">今日 token 预算</div>
+  return `<div class="rail-card rail-budget" id="rail-budget"><div class="rail-title"><span>今日 token 预算</span></div>
     <div class="rail-budget-num">${pct}%</div>
     <div class="rail-budget-sub">${state.budget.used} / ${state.budget.budget}</div>
     <div class="bar"><i style="width:${pct}%"></i></div></div>`;
@@ -105,13 +123,12 @@ function railBudget(state) {
 
 function railConversations(convs, activeId) {
   const rows = convs.items.map(c => `
-    <div class="rail-row" data-conv="${c.id}" style="cursor:pointer;${c.id === activeId ? 'background:rgba(224,82,45,.07);border-radius:7px;' : ''}">
-      <span class="grow" title="${esc(c.title || '未命名对话')}">${esc((c.title || '未命名对话').slice(0, 16))}</span>
+    <div class="rail-row clickable${c.id === activeId ? ' active' : ''}" data-conv="${c.id}" title="${esc(c.title || '未命名对话')}">
+      <span class="grow">${esc((c.title || '未命名对话').slice(0, 16))}</span>
       <span class="muted" style="font-size:10.5px;flex:0 0 auto">${c.message_count}条</span>
     </div>`).join('');
   return `<div class="rail-card" id="rail-history">
-    <div class="rail-title" style="display:flex;justify-content:space-between;align-items:center">对话历史
-      <button class="btn btn-sm" id="conv-new">＋新对话</button></div>
+    <div class="rail-title"><span>对话历史</span><button class="btn btn-sm" id="conv-new">＋ 新对话</button></div>
     ${rows || '<div class="rail-empty">还没有对话。</div>'}</div>`;
 }
 
@@ -131,19 +148,22 @@ export async function render(root, params, ctx) {
 
   const feed = msgs.items.length
     ? msgs.items.map(m => renderMsg(m, tasksById)).join('')
-    : `<div class="notice">跟大脑说你要做什么。例如：贴一条 B 站链接说「拆这条」——它会派给「拆」：代下音频 → 本地转写 → 出脚本拆解卡，几分钟内汇报。也可以让它基于已有样本写卡、定选题、起初稿。</div>`;
+    : `<div class="chat-hero">
+        <div class="chat-hero-mark">CS</div>
+        <h3>今天拆什么？</h3>
+        <p>贴一条 B 站链接说「拆这条」，或者让「管」巡检平台、「数」查公众号数据——发完我来派活与汇报。</p>
+        <div class="chat-chips">${HERO_CHIPS.map(p => `<button class="chat-chip" data-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
+      </div>`;
 
   root.innerHTML = `
     <div class="chat-layout">
       <section class="chat-main">
-        <div class="card chat-shell">
-          <div class="chat-feed" id="chat-feed">${feed}</div>
-          <div class="chat-composer">
-            <textarea id="chat-input" rows="3" placeholder="跟大脑说你要做什么…（例：拆这条 https://www.bilibili.com/video/BV…）">${esc(keepInput)}</textarea>
-            <div class="composer-side">
-              <button class="btn btn-primary" id="chat-send" ${sending ? 'disabled' : ''}>${sending ? '思考中…' : '发送'}</button>
-              <div class="composer-hint">Ctrl+Enter 发送 · 改稿、确认、发布都由你拍板</div>
-            </div>
+        <div class="chat-feed" id="chat-feed"><div class="chat-col">${feed}</div></div>
+        <div class="chat-composer">
+          <textarea id="chat-input" rows="1" placeholder="给大脑派活…">${esc(keepInput)}</textarea>
+          <div class="composer-foot">
+            <span class="composer-context">会话 #${activeId ?? '—'} · Enter 发送 / Shift+Enter 换行 · 改稿与发布由你拍板</span>
+            <button class="composer-send" id="chat-send" title="发送" ${sending ? 'disabled' : ''}>↑</button>
           </div>
         </div>
       </section>
@@ -160,13 +180,23 @@ export async function render(root, params, ctx) {
 
   const refresh = () => render(root, params, ctx);
 
-  root.querySelector('#chat-send')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const input = root.querySelector('#chat-input');
-    const text = (input?.value || '').trim();
-    if (!text) { toast('先说点什么', 'err'); return; }
+  const inputEl = root.querySelector('#chat-input');
+  const sendBtn = root.querySelector('#chat-send');
+  const autoSize = () => { if (!inputEl) return; inputEl.style.height = 'auto'; inputEl.style.height = Math.min(inputEl.scrollHeight, 180) + 'px'; };
+  const syncSend = () => { if (sendBtn) sendBtn.disabled = sending || !(inputEl?.value || '').trim(); };
+  if (inputEl) { autoSize(); syncSend(); inputEl.addEventListener('input', () => { autoSize(); syncSend(); }); }
+
+  root.querySelector('#chat-send')?.addEventListener('click', async () => {
+    const text = (inputEl?.value || '').trim();
+    if (!text || sending) return;
     sending = true;
-    btn.disabled = true; btn.textContent = '大脑思考中…';
+    if (sendBtn) sendBtn.disabled = true;
+    // 思考中的临时气泡：刷新后由真实回复替换
+    const think = document.createElement('div');
+    think.className = 'msg msg-brain msg-thinking';
+    think.innerHTML = '<div class="brain-avatar">CS</div><div>正在思考<span class="think-dots"><i></i><i></i><i></i></span></div>';
+    feedEl.appendChild(think);
+    feedEl.scrollTop = feedEl.scrollHeight;
     try {
       const r = await api.post('/brain/chat', { text, conversation_id: storedConversation() || undefined });
       if (r.panel?.kind === 'sample') {
@@ -179,8 +209,17 @@ export async function render(root, params, ctx) {
     refresh();
   });
   root.querySelector('#chat-input')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); root.querySelector('#chat-send')?.click(); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); root.querySelector('#chat-send')?.click(); }
   });
+  root.querySelectorAll('.chat-chip').forEach(el => el.addEventListener('click', () => {
+    if (!inputEl) return;
+    inputEl.value = el.dataset.prompt || '';
+    autoSize(); syncSend(); inputEl.focus();
+  }));
+  root.querySelectorAll('.msg-copy').forEach(b => b.addEventListener('click', async () => {
+    const txt = b.closest('.brain-body')?.querySelector('.msg-body')?.textContent || '';
+    try { await navigator.clipboard.writeText(txt); toast('已复制'); } catch { toast('复制失败', 'err'); }
+  }));
 
   root.querySelector('#conv-new')?.addEventListener('click', async () => {
     try {
@@ -202,7 +241,7 @@ export async function render(root, params, ctx) {
     try {
       await api.post(`/samples/${el.dataset.confirmCard}/card`, { action: 'confirm' });
       toast('拆解卡已确认，可被选题与初稿引用');
-      await api.post('/brain/chat', { text: `我已确认样本 #${el.dataset.confirmCard} 的拆解卡。` }).catch(() => {});
+      await api.post('/brain/chat', { text: `我已确认样本 #${el.dataset.confirmCard} 的拆解卡。`, conversation_id: storedConversation() || undefined }).catch(() => {});
       refresh();
     } catch (err) { toast(err.message, 'err'); }
   }));
