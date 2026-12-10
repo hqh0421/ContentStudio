@@ -56,6 +56,11 @@ export function mediaExtract(url, transcribe = true) {
   return call('/extract', { method: 'POST', body: { url, transcribe }, timeout: 30000 });
 }
 
+/** 处理共享卷里已落盘的用户上传文件：{relDir, file?, title?, transcribe?} → 202 {jobId}。 */
+export function mediaProcessFile(payload) {
+  return call('/process-file', { method: 'POST', body: payload, timeout: 30000 });
+}
+
 /** 轮询任务状态：{job:{id,status,steps,error,meta,duration,outputs,...}}。 */
 export function mediaJob(jobId) {
   return call(`/job/${encodeURIComponent(jobId)}`, { timeout: 15000 });

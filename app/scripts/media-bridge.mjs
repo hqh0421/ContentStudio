@@ -155,51 +155,76 @@ async function fetchMeta(bvid) {
   } catch (e) { return { ok: false, error: '元数据解析失败：' + e.message }; }
 }
 
+function findMediaFile(dir) {
+  const exts = ['.mp4', '.m4v', '.mov', '.webm', '.flv', '.ts', '.m4a', '.mp3', '.aac', '.wav', '.flac', '.ogg'];
+  const hit = fs.readdirSync(dir).find((f) => exts.some((e) => f.toLowerCase().endsWith(e)) && !f.endsWith('.part'));
+  return hit ? path.join(dir, hit) : null;
+}
+
 async function runJob(job) {
   job.status = 'running';
-  const dir = path.join(DATA_DIR, 'media_samples', job.id);
-  fs.mkdirSync(dir, { recursive: true });
   const step = (s, state = 'done', note = '') => {
     job.steps.push({ step: s, state, note, at: new Date().toISOString() });
     log(`[${job.id}] ${s} ${state} ${note}`);
   };
+  let dir;
+  let srcFile;
 
   try {
-    const bvid = parseBvid(job.input.url || job.input.bvid);
-    if (!bvid) throw new Error('只支持 B 站链接（未能识别 BV 号）');
-    job.bvid = bvid;
+    if (job.input.relDir) {
+      // 平台已把用户上传的文件放进共享卷：跳过元数据与下载，直接处理。
+      if (!/^media_samples\/[A-Za-z0-9_\-]+$/.test(String(job.input.relDir))) throw new Error('relDir 不合法');
+      dir = path.join(DATA_DIR, job.input.relDir);
+      if (!fs.existsSync(dir)) throw new Error('目录不存在（应由平台先落盘）');
+      srcFile = job.input.file ? path.join(dir, path.basename(String(job.input.file))) : findMediaFile(dir);
+      if (!srcFile || !fs.existsSync(srcFile)) throw new Error('目录里没有可处理的音视频文件');
+      step('probe', 'running');
+      const dur0 = await ffprobeDuration(srcFile);
+      if (!dur0) throw new Error('ffprobe 校验失败（不支持的格式或文件损坏）');
+      if (dur0 > MAX_DURATION) throw new Error(`时长 ${Math.round(dur0)}s 超过上限 ${MAX_DURATION}s`);
+      job.duration = dur0;
+      job.meta = { title: job.input.title || path.basename(srcFile), uploader: '用户上传', duration: Math.round(dur0) };
+      step('probe', 'done', `${dur0.toFixed(1)}s`);
+    } else {
+      const bvid = parseBvid(job.input.url || job.input.bvid);
+      if (!bvid) throw new Error('只支持 B 站链接（未能识别 BV 号）');
+      job.bvid = bvid;
+      dir = path.join(DATA_DIR, 'media_samples', job.id);
+      fs.mkdirSync(dir, { recursive: true });
 
-    step('meta', 'running');
-    const meta = await fetchMeta(bvid);
-    if (!meta.ok) throw new Error(meta.error);
-    job.meta = meta.meta;
-    if (meta.meta.duration > MAX_DURATION) throw new Error(`视频 ${meta.meta.duration}s 超过上限 ${MAX_DURATION}s`);
-    step('meta', 'done', `${meta.meta.title}（${meta.meta.duration}s，${meta.meta.uploader}）`);
+      step('meta', 'running');
+      const meta = await fetchMeta(bvid);
+      if (!meta.ok) throw new Error(meta.error);
+      job.meta = meta.meta;
+      if (meta.meta.duration > MAX_DURATION) throw new Error(`视频 ${meta.meta.duration}s 超过上限 ${MAX_DURATION}s`);
+      step('meta', 'done', `${meta.meta.title}（${meta.meta.duration}s，${meta.meta.uploader}）`);
 
-    step('resolve', 'running', '循环取直链直到 akamaized');
-    const url = await getAkamaiUrl(bvid);
-    if (!url) throw new Error('多次尝试未拿到 akamaized 直链（CDN 轮换策略失效，需人工核查）');
-    step('resolve', 'done');
+      step('resolve', 'running', '循环取直链直到 akamaized');
+      const url = await getAkamaiUrl(bvid);
+      if (!url) throw new Error('多次尝试未拿到 akamaized 直链（CDN 轮换策略失效，需人工核查）');
+      step('resolve', 'done');
 
-    step('download', 'running');
-    const total = await contentRangeTotal(url);
-    if (!total) throw new Error('取不到 Content-Range 总长');
-    const audio = path.join(dir, 'audio.m4a');
-    const dl = await rangedDownload(url, audio, total, (n) => step('download', 'running', n));
-    if (!dl.ok) throw new Error(dl.error);
-    step('download', 'done', `audio.m4a ${total}B`);
+      step('download', 'running');
+      const total = await contentRangeTotal(url);
+      if (!total) throw new Error('取不到 Content-Range 总长');
+      srcFile = path.join(dir, 'audio.m4a');
+      const dl = await rangedDownload(url, srcFile, total, (n) => step('download', 'running', n));
+      if (!dl.ok) throw new Error(dl.error);
+      step('download', 'done', `audio.m4a ${total}B`);
 
-    step('probe', 'running');
-    const dur = await ffprobeDuration(audio);
-    if (!dur) throw new Error('ffprobe 校验失败（文件不完整？）');
-    job.duration = dur;
-    step('probe', 'done', `${dur.toFixed(1)}s`);
+      step('probe', 'running');
+      const dur = await ffprobeDuration(srcFile);
+      if (!dur) throw new Error('ffprobe 校验失败（文件不完整？）');
+      job.duration = dur;
+      step('probe', 'done', `${dur.toFixed(1)}s`);
+    }
 
     step('wav', 'running');
     const wav = path.join(dir, 'audio16k.wav');
-    if (!(await toWav16k(audio, wav))) throw new Error('ffmpeg 抽 16kHz 单声道失败');
+    if (!(await toWav16k(srcFile, wav))) throw new Error('ffmpeg 抽 16kHz 单声道失败');
     step('wav', 'done');
 
+    const baseName = path.basename(srcFile);
     if (job.input.transcribe !== false) {
       step('transcribe', 'running', 'whisper small-q5_1 -l zh（长片需数分钟）');
       const base = path.join(dir, 'transcript');
@@ -207,10 +232,10 @@ async function runJob(job) {
       const txt = base + '.txt';
       const json = base + '.json';
       if (!fs.existsSync(txt)) throw new Error('转写无输出：' + (tr.err || '').slice(-300));
-      job.outputs = { audio: 'audio.m4a', wav: 'audio16k.wav', transcriptTxt: 'transcript.txt', transcriptJson: fs.existsSync(json) ? 'transcript.json' : null, transcriptSrt: fs.existsSync(base + '.srt') ? 'transcript.srt' : null };
-      step('transcribe', 'done', `${(dur / 60).toFixed(1)} 分钟音频转写完成`);
+      job.outputs = { audio: baseName, wav: 'audio16k.wav', transcriptTxt: 'transcript.txt', transcriptJson: fs.existsSync(json) ? 'transcript.json' : null, transcriptSrt: fs.existsSync(base + '.srt') ? 'transcript.srt' : null };
+      step('transcribe', 'done', `${((job.duration || 0) / 60).toFixed(1)} 分钟音频转写完成`);
     } else {
-      job.outputs = { audio: 'audio.m4a', wav: 'audio16k.wav' };
+      job.outputs = { audio: baseName, wav: 'audio16k.wav' };
     }
 
     job.status = 'done';
@@ -226,8 +251,13 @@ async function runJob(job) {
 }
 
 function startJob(input) {
-  const bvid = parseBvid(input.url || input.bvid);
-  if (!bvid) return { error: '只支持 B 站链接（未能识别 BV 号）' };
+  let bvid = null;
+  if (!input.relDir) {
+    bvid = parseBvid(input.url || input.bvid);
+    if (!bvid) return { error: '只支持 B 站链接（未能识别 BV 号）' };
+  } else if (!/^media_samples\/[A-Za-z0-9_\-]+$/.test(String(input.relDir))) {
+    return { error: 'relDir 不合法' };
+  }
   if (running) return { error: '已有任务在跑，稍后再试', busy: true };
   const id = crypto.randomBytes(6).toString('hex');
   const job = { id, bvid, input, status: 'queued', steps: [], createdAt: new Date().toISOString() };
@@ -239,7 +269,10 @@ function startJob(input) {
 
 function jobView(job) {
   const { id, bvid, status, steps, error, meta, duration, outputs, createdAt, finishedAt } = job;
-  return { id, bvid, status, steps, error, meta, duration, outputs, createdAt, finishedAt };
+  // dirRel：产物实际所在目录（代下任务 = media_samples/<id>；上传任务 = 平台指定的 up-* 目录）。
+  // 平台收敛入库按它找转写产物，不能写死 jobId。
+  const dirRel = job.input?.relDir || `media_samples/${id}`;
+  return { id, bvid, status, steps, error, meta, duration, outputs, createdAt, finishedAt, dirRel };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -249,7 +282,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && u.pathname === '/health') {
     return json(200, { ok: true, running: running || null, jobs: jobs.size, tools: { ytDlp: fs.existsSync(YT_DLP), whisper: fs.existsSync(WHISPER), model: fs.existsSync(WHISPER_MODEL), ffmpeg: fs.existsSync(FFMPEG), ffprobe: fs.existsSync(FFPROBE) } });
   }
-  if (req.method === 'POST' && u.pathname === '/extract') {
+  if (req.method === 'POST' && (u.pathname === '/extract' || u.pathname === '/process-file')) {
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 4096) req.destroy(); });
     req.on('end', () => {

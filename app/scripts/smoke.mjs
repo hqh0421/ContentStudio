@@ -241,6 +241,44 @@ check('样本状态未知 404', ghostSample.status === 404, ghostSample.data?.er
 const ghostTeardown = await post('/api/samples/999999/teardown', {});
 check('样本拆解未知 404', ghostTeardown.status === 404, ghostTeardown.data?.error || '');
 
+/* 用户上传通道（C1-② ⑤）：空内容 400；桥在线且空闲时用生成的 2 秒正弦 wav 走一遍真实上传。
+   纯音无语音，转写产物可能为空——ready 或如实 error 都算链路通，验的是管线不是 ASR 质量。 */
+const emptyUpload = await post('/api/samples/upload', {});
+check('样本上传空内容 400', emptyUpload.status === 400,
+  String(emptyUpload.data?.error || '').slice(0, 40));
+const mediaNow = await get('/api/media/status');
+if (mediaNow.status === 200 && mediaNow.data?.available && !mediaNow.data?.running) {
+  const SR = 16000, N = SR * 2;
+  const wav = Buffer.alloc(44 + N * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + N * 2, 4); wav.write('WAVE', 8);
+  wav.write('fmt ', 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(SR, 24); wav.writeUInt32LE(SR * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(N * 2, 40);
+  for (let i = 0; i < N; i++) wav.writeInt16LE(Math.round(12000 * Math.sin((2 * Math.PI * 440 * i) / SR)), 44 + i * 2);
+  const upRes = await fetch(BASE + '/api/samples/upload?filename=smoke-tone.wav&platform=upload', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: wav
+  });
+  const upData = await upRes.json().catch(() => null);
+  let upOk = upRes.status === 202 && upData?.sampleId;
+  let upNote = `202 sample #${upData?.sampleId || '-'}`;
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (upOk) {
+    for (let i = 0; i < 12; i++) {
+      await sleepMs(5000);
+      const st = await get(`/api/samples/${upData.sampleId}/status`);
+      const s = st.data?.status;
+      if (s === 'ready' || s === 'error') {
+        upNote = `终态 ${s}${s === 'error' ? '：' + String(st.data?.error || '').slice(0, 50) : ''}`;
+        break;
+      }
+    }
+    await fetch(`${BASE}/api/samples/${upData.sampleId}`, { method: 'DELETE' });
+  }
+  check('样本上传全链（桥在线时）', upOk, upNote);
+} else {
+  console.log('SKIP 样本上传全链 — 媒体桥不在线或忙（如实跳过，不算失败）');
+}
+
 /* 对话大脑与任务账（C1-③ 0.4.30）：结构断言；真实大脑对话依赖模型配置，
    未配置时断言 400 门控，已配置时打一声招呼（1 次小调用，不派活） */
 const brainMsgs = await get('/api/brain/messages');

@@ -21,7 +21,7 @@ import {
 import { mpStatus, mpLogin, mpRefresh, mpProgress, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
 import { mediaStatus } from './lib/media.js';
 import {
-  listSamples, getSample, sampleDetail, startSampleImport, pollSampleStatus,
+  listSamples, getSample, sampleDetail, startSampleImport, startSampleUpload, pollSampleStatus,
   cleanSampleTranscript, generateSampleCard, setCardStatus, deleteSample
 } from './lib/samples.js';
 import { listTasks, getTask, cancelTask, confirmTask, markInterruptedTasks } from './lib/tasks.js';
@@ -1181,6 +1181,20 @@ app.get('/api/samples', (req, res) => {
 app.post('/api/samples/import', wrap(async (req, res) => {
   const out = await startSampleImport(req.body || {});
   res.status(out.reused ? 202 : 202).json({ ok: true, ...out });
+}));
+
+/* 用户上传文件（抖音 / 小红书 / 视频号等其余平台唯一合规取媒体方式，C1-② ⑤）。
+   raw body 直接是文件字节；元数据走 query。桥在宿主机处理共享卷里的这个文件。 */
+app.post('/api/samples/upload', express.raw({ type: () => true, limit: '220mb' }), wrap(async (req, res) => {
+  const q = req.query || {};
+  const out = await startSampleUpload({
+    buffer: Buffer.isBuffer(req.body) ? req.body : null,
+    filename: String(q.filename || ''),
+    title: q.title ? String(q.title).slice(0, 200) : undefined,
+    platform: q.platform ? String(q.platform).slice(0, 24) : undefined,
+    transcribe: q.transcribe !== 'false'
+  });
+  res.status(202).json({ ok: true, ...out });
 }));
 
 app.get('/api/samples/:id/status', wrap(async (req, res) => {

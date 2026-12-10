@@ -10,7 +10,7 @@ import path from 'node:path';
 import { db, DATA_DIR, transaction } from './db.js';
 import { nowStamp } from './time.js';
 import { log } from './logger.js';
-import { mediaStatus, mediaExtract, mediaJob } from './media.js';
+import { mediaStatus, mediaExtract, mediaJob, mediaProcessFile } from './media.js';
 import { parseWhisperJson, cleanTranscript, generateTeardownCard } from './teardown.js';
 import { textSimilarity } from './content.js';
 
@@ -73,8 +73,43 @@ export async function startSampleImport({ url, transcribe }) {
   return { sampleId: Number(info.lastInsertRowid), bridgeJobId: r.jobId, reused: false };
 }
 
-/** 桥 done → 解析转写并入库；error → 落错误。幂等，可反复调用。 */
-function finalizeSampleFromBridge(sample, job) {
+/**
+ * 用户上传文件（抖音 / 小红书 / 视频号等其余平台唯一合规取媒体方式，C1-② ⑤）。
+ * 平台把文件落进共享卷 → 桥 /process-file 处理（probe → wav → 转写）→ 与代下同一套轮询收敛。
+ * url 用 upload:// 伪协议占位（samples.url 非空约束），不做去重。
+ */
+export async function startSampleUpload({ buffer, filename, title, platform, transcribe }) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) { const e = new Error('上传内容为空'); e.status = 400; throw e; }
+  const OK_EXT = ['.mp4', '.m4v', '.mov', '.webm', '.flv', '.ts', '.m4a', '.mp3', '.aac', '.wav', '.flac', '.ogg'];
+  const base = path.basename(String(filename || 'upload.bin')).replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_').slice(-80) || 'upload.bin';
+  const ext = path.extname(base).toLowerCase();
+  if (!OK_EXT.includes(ext)) {
+    const e = new Error(`不支持的文件类型 ${ext || '(无后缀)'}，支持 ${OK_EXT.join(' ')}`);
+    e.status = 400; throw e;
+  }
+  const health = await mediaStatus();
+  if (!health.available) { const e = new Error(health.error); e.status = 502; throw e; }
+  if (health.running) { const e = new Error('媒体桥已有任务在跑（一次只跑一个），稍后再试'); e.status = 409; throw e; }
+  const relDir = `media_samples/up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const absDir = path.join(DATA_DIR, relDir);
+  fs.mkdirSync(absDir, { recursive: true });
+  fs.writeFileSync(path.join(absDir, base), buffer);
+  let r;
+  try {
+    r = await mediaProcessFile({ relDir, file: base, title: title || undefined, transcribe: transcribe !== false });
+  } catch (err) {
+    fs.rmSync(absDir, { force: true, recursive: true });
+    throw err;
+  }
+  const url = `upload://${relDir}/${base}`;
+  const info = db.prepare(`
+    INSERT INTO samples (account_id, platform, url, title, source_mode, bridge_job_id, status)
+    VALUES ('main', ?, ?, ?, 'upload', ?, 'importing')`)
+    .run(String(platform || 'upload').slice(0, 24), url, (title || base).slice(0, 200), r.jobId);
+  return { sampleId: Number(info.lastInsertRowid), bridgeJobId: r.jobId };
+}
+
+/** 桥 done → 解析转写并入库；error → 落错误。幂等，可反复调用。 */function finalizeSampleFromBridge(sample, job) {
   if (job.status === 'error') {
     db.prepare("UPDATE samples SET status = 'error', error = ?, updated_at = ? WHERE id = ?")
       .run(String(job.error || '桥任务失败').slice(0, 400), nowStamp(), sample.id);
@@ -82,7 +117,7 @@ function finalizeSampleFromBridge(sample, job) {
   }
   if (job.status !== 'done') return { status: job.status, steps: job.steps };
 
-  const dirRel = `media_samples/${job.id}`;
+  const dirRel = job.dirRel || `media_samples/${job.id}`;
   const absDir = path.join(DATA_DIR, dirRel);
   let segs = null;
   let rawText = '';
@@ -103,7 +138,7 @@ function finalizeSampleFromBridge(sample, job) {
     return { status: 'error', error: '转写产物缺失' };
   }
 
-  const tx = transaction(() => {
+  transaction(() => {
     db.prepare(`UPDATE samples SET title = ?, uploader = ?, duration_sec = ?, media_dir = ?, audio_path = ?,
                 status = 'ready', error = NULL, updated_at = ? WHERE id = ?`)
       .run(job.meta?.title || '', job.meta?.uploader || '', job.duration || null,
@@ -122,7 +157,6 @@ function finalizeSampleFromBridge(sample, job) {
       ins.run(sample.id, kind, `${dirRel}/${file}`, fs.existsSync(p) ? fs.statSync(p).size : null, 'bridge');
     }
   });
-  tx();
   log.info('sample finalized', { sampleId: sample.id, bvid: job.bvid, title: job.meta?.title });
   return { status: 'ready' };
 }
@@ -187,13 +221,12 @@ export function setCardStatus(sampleId, action) {
 }
 
 export function deleteSample(id) {
-  const tx = transaction(() => {
+  transaction(() => {
     db.prepare('DELETE FROM transcripts WHERE sample_id = ?').run(id);
     db.prepare('DELETE FROM teardown_cards WHERE sample_id = ?').run(id);
     db.prepare('DELETE FROM media_assets WHERE sample_id = ?').run(id);
     db.prepare('DELETE FROM samples WHERE id = ?').run(id);
   });
-  tx();
 }
 
 /** 给「写」agent 的样本上下文：元数据 + 拆解卡要点 + 转写稿（截断）。sample 不存在抛 404。 */
