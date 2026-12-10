@@ -17,9 +17,8 @@ export { discoverSources, parseCsv } from './csv-sources.js';
 
 /** 容器内数据卷中的固定投放目录，宿主机把最新导出复制进来即可。 */
 export const IMPORT_DIR = path.join(DATA_DIR, 'import');
-/** 宿主机上后台导出的原始目录（仅宿主机脚本使用，容器内不存在）。 */
-export const DEFAULT_SOURCE_DIR = process.env.WECHAT_CSV_DIR ||
-  'D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营/wx公众号/运营/数据';
+/** 宿主机上后台导出的原始目录（仅宿主机脚本使用，容器内不存在）。默认 = 项目内 csv 双写目录（2026-12-10 起不再引用网盘地址）。 */
+export const DEFAULT_SOURCE_DIR = process.env.WECHAT_CSV_DIR || IMPORT_DIR;
 
 export function normDate(s) {
   const m = String(s || '').match(/(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})/);

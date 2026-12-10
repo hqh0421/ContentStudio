@@ -5,15 +5,16 @@
  * 平台跑在 Docker 里，opencli 与公众号后台登录态在宿主机 Chrome 里，
  * 这个轻量 HTTP 服务是两者之间唯一的桥。它只做编排，不重写取数逻辑：
  *
- *   取数唯一真源 = 网盘 skills/wx-data-daily/scripts 下的三个 Python 脚本
+ *   取数唯一真源 = app/scripts/wx-data-daily/ 下的三个 Python 脚本（2026-12-10 起
+ *   随项目走，不再引用百度网盘地址；C:\Users\<user>\.agents\skills\wx-data-daily 为技能原件）
  *     fetch_web.py      每日总览 / 关注来源 / 阅读来源 / 文章累计 / 文章明细 / 投流记录
  *     fetch_publish.py  发表记录
  *     fetch_comments.py 文章评论
  *   本服务额外补一类「文章转化」（后台单篇详情页 articleData，现成脚本未覆盖），
  *   其余 8 类全部由现成脚本按既有口径增量 upsert，保证 CSV 列定义与平台解析器一致。
  *
- * 双写约定（用户 2026-11-15 要求）：
- *   脚本输出 -> 网盘同步目录「每日数据/」（本地一份，会同步到另一台电脑）
+ * 双写约定（2026-12-10 修订：网盘地址作废，全部项目内）：
+ *   脚本输出 -> app/data/csv/（原件，WECHAT_CSV_DIR 可指向任意同步目录）
  *   复制     -> app/data/import/（平台数据卷一份）
  *   平台再调 POST /api/metrics/import 写 SQLite。
  *
@@ -40,17 +41,19 @@ import { discoverSources, parseCsv } from '../lib/csv-sources.js';
 
 const execAsync = promisify(exec);
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// 取数脚本与 CSV 双写目录都在项目内（2026-12-10 用户指示：不再引用百度网盘地址）；
+// WECHAT_CSV_DIR 仍可指向任意同步目录，env 覆盖优先级不变。
 const DATA_ROOT = process.env.WECHAT_CSV_DIR ||
-  'D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营/wx公众号/运营/数据';
+  path.join(APP_DIR, 'data', 'csv');
 
 const CFG = {
   port: Number(process.env.MP_BRIDGE_PORT || 19826),
   token: process.env.MP_BRIDGE_TOKEN || 'contentstudio-bridge-local',
   session: process.env.MP_SESSION || '',
   dataRoot: DATA_ROOT,
-  csvDir: process.env.MP_CSV_DIR || path.join(DATA_ROOT, '每日数据'),
+  csvDir: process.env.MP_CSV_DIR || DATA_ROOT,
   skillDir: process.env.MP_SKILL_DIR ||
-    path.resolve(DATA_ROOT, '..', 'skills', 'wx-data-daily', 'scripts'),
+    path.join(APP_DIR, 'scripts', 'wx-data-daily'),
   importDir: process.env.MP_IMPORT_DIR || path.join(APP_DIR, 'data', 'import'),
   python: process.env.MP_PYTHON || 'python',
   qrDir: process.env.MP_QR_DIR || path.join(os.tmpdir(), 'contentstudio-qr')
@@ -369,7 +372,7 @@ async function chatgptImage({ session, prompt }) {
   return { ok: true, file: name, bytes: r.bytes || 0 };
 }
 
-/** 唯一真源复制：网盘最新九类 -> 平台数据卷 import/，两份内容完全一致。 */
+/** 唯一真源复制：csv 目录最新九类 -> 平台数据卷 import/，两份内容完全一致。 */
 function syncToImport() {
   fs.mkdirSync(CFG.importDir, { recursive: true });
   const sources = discoverSources(CFG.csvDir);
@@ -449,7 +452,7 @@ async function refresh(scope = 'all') {
     }
 
     let copied = [];
-    PROGRESS.current = '双写同步（网盘 + 平台各一份）';
+    PROGRESS.current = '双写同步（csv 原件 + 平台 import 卷）';
     try {
       copied = syncToImport();
       const step = { label: PROGRESS.current, ok: true, detail: `${copied.length} 类导出已复制` };
@@ -461,7 +464,7 @@ async function refresh(scope = 'all') {
     progressEnd();
     return {
       ok: true, scope, label: plan.label, session,
-      source: '公众号后台会话（opencli）+ 网盘 CSV 双写',
+      source: '公众号后台会话（opencli）+ CSV 双写',
       steps, copied, csvDir: CFG.csvDir, importDir: CFG.importDir
     };
   })();
@@ -537,7 +540,7 @@ server.on('error', err => {
 server.listen(CFG.port, '0.0.0.0', () => {
   console.log('ContentStudio · 宿主机 opencli 桥已启动');
   console.log(`  监听      http://0.0.0.0:${CFG.port}  (容器用 host.docker.internal:${CFG.port})`);
-  console.log(`  网盘 CSV  ${CFG.csvDir}`);
+  console.log(`  CSV 双写  ${CFG.csvDir}`);
   console.log(`  平台卷    ${CFG.importDir}`);
   console.log(`  取数脚本  ${CFG.skillDir}`);
   console.log('  路由      GET /status · GET /progress · POST /login · POST /refresh');

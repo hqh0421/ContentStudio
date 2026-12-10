@@ -3,7 +3,9 @@ import path from 'node:path';
 import { db, transaction, setSetting, DATA_DIR } from '../lib/db.js';
 import { parseCsv, discoverSources, DEFAULT_SOURCE_DIR } from '../lib/metrics-csv.js';
 
-const BASE = process.env.WECHAT_SOURCE || 'D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营';
+// 历史文章档案根目录（wx公众号/文章/…）。WECHAT_SOURCE 可覆盖；
+// 2026-12-10 起默认不再指向网盘地址——档案在别的机器/目录时用 env 指定
+const BASE = process.env.WECHAT_SOURCE || path.join(DATA_DIR, 'archive');
 const WX = path.join(BASE, 'wx公众号');
 const ARTICLE_DIR = path.join(WX, '文章');
 const OPS = path.join(WX, '运营');

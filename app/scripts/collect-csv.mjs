@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { discoverSources } from '../lib/csv-sources.js';
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = process.env.WECHAT_CSV_DIR ||
-  'D:/千智启源/BaiduSyncdisk/千智启源/自媒体运营/wx公众号/运营/数据';
+// 默认源 = 项目内 csv 双写目录（2026-12-10 起不再引用网盘地址）；WECHAT_CSV_DIR 可覆盖
+const SRC = process.env.WECHAT_CSV_DIR || path.join(APP_DIR, 'data', 'csv');
 const DEST = path.join(APP_DIR, 'data', 'import');
 
 fs.mkdirSync(DEST, { recursive: true });
