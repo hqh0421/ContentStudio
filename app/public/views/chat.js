@@ -8,9 +8,19 @@ import { openSampleDetail } from './assets.js';
 
 let pollTimer = null;
 let sending = false;
+let pendingAtts = []; // 已上传待随消息发出的附件 {id, name, bytes}
 
 const CONV_KEY = 'cs.chat.conversation_id';
 function storedConversation() { const n = Number(localStorage.getItem(CONV_KEY) || 0); return n || null; }
+
+function fmtBytes(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round((n || 0) / 1024)) + 'KB'; }
+
+function attChipsHtml() {
+  if (!pendingAtts.length) return '';
+  return `<div class="attach-chips" id="attach-chips">${pendingAtts.map(a => `
+    <span class="attach-chip"><span class="grow" title="${esc(a.name)}">${esc(a.name)}</span><span class="muted">${fmtBytes(a.bytes)}</span>
+      <button class="attach-x" data-attach-x="${a.id}" title="移除">×</button></span>`).join('')}</div>`;
+}
 
 function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
@@ -68,9 +78,14 @@ function renderMsg(m, tasksById) {
     }
   }
   if (m.role === 'user') {
+    const atts = Array.isArray(payload?.attachments) ? payload.attachments : [];
+    const attRow = atts.length ? `<div class="msg-atts">${atts.map(a => `
+      <a class="attach-chip" href="/api/brain/attachments/${a.id}/download" target="_blank" rel="noopener">
+        <span class="grow" title="${esc(a.name)}">${esc(a.name)}</span><span class="muted">${fmtBytes(a.bytes)}</span></a>`).join('')}</div>` : '';
     return `<div class="msg msg-user">
       <div class="msg-meta"><span>${esc(shortTime(m.created_at))}</span></div>
       <div class="msg-body">${fmtBody(m.content)}</div>
+      ${attRow}
     </div>`;
   }
   if (m.role === 'system') {
@@ -137,13 +152,15 @@ export async function render(root, params, ctx) {
   const keepInput = root.querySelector('#chat-input')?.value || '';
 
   const storedId = storedConversation();
-  const [msgs, state, convs] = await Promise.all([
+  const [msgs, state, convs, cfg] = await Promise.all([
     api.get('/brain/messages' + (storedId ? `?conversation_id=${storedId}` : '')),
     api.get('/brain/state'),
-    api.get('/brain/conversations')
+    api.get('/brain/conversations'),
+    api.get('/agent/config').catch(() => ({ data: { config: {} } }))
   ]);
   const activeId = (storedId && convs.items.some(c => c.id === storedId)) ? storedId : (msgs.conversationId || null);
   localStorage.setItem(CONV_KEY, String(activeId || ''));
+  const modelName = cfg.data?.config?.model || '';
   const tasksById = new Map(state.tasks.map(t => [t.id, t]));
 
   const feed = msgs.items.length
@@ -160,10 +177,21 @@ export async function render(root, params, ctx) {
       <section class="chat-main">
         <div class="chat-feed" id="chat-feed"><div class="chat-col">${feed}</div></div>
         <div class="chat-composer">
-          <textarea id="chat-input" rows="1" placeholder="给大脑派活…">${esc(keepInput)}</textarea>
+          ${attChipsHtml()}
+          <textarea id="chat-input" rows="1" placeholder="给大脑派活…（可粘贴截图或拖入附件，/ 后跟指令）">${esc(keepInput)}</textarea>
           <div class="composer-foot">
-            <span class="composer-context">会话 #${activeId ?? '—'} · Enter 发送 / Shift+Enter 换行 · 改稿与发布由你拍板</span>
-            <button class="composer-send" id="chat-send" title="发送" ${sending ? 'disabled' : ''}>↑</button>
+            <div class="composer-left">
+              <button class="composer-iconbtn" id="attach-add" title="添加附件（图片 / 文档 / 音视频）">＋</button>
+              <input type="file" id="attach-file" multiple hidden>
+              <button class="composer-iconbtn mic" id="attach-mic" disabled title="语音输入（ASR）即将开放">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              </button>
+            </div>
+            <div class="composer-right">
+              <span class="composer-model" title="当前模型">${esc(modelName)}</span>
+              <span class="composer-context">会话 #${activeId ?? '—'} · Enter 发送 · 改稿与发布由你拍板</span>
+              <button class="composer-send" id="chat-send" title="发送" ${sending ? 'disabled' : ''}>↑</button>
+            </div>
           </div>
         </div>
       </section>
@@ -183,12 +211,59 @@ export async function render(root, params, ctx) {
   const inputEl = root.querySelector('#chat-input');
   const sendBtn = root.querySelector('#chat-send');
   const autoSize = () => { if (!inputEl) return; inputEl.style.height = 'auto'; inputEl.style.height = Math.min(inputEl.scrollHeight, 180) + 'px'; };
-  const syncSend = () => { if (sendBtn) sendBtn.disabled = sending || !(inputEl?.value || '').trim(); };
+  const syncSend = () => { if (sendBtn) sendBtn.disabled = sending || (!(inputEl?.value || '').trim() && !pendingAtts.length); };
   if (inputEl) { autoSize(); syncSend(); inputEl.addEventListener('input', () => { autoSize(); syncSend(); }); }
+
+  // ---- 附件：＋ 选择、Ctrl+V 粘贴（截图 / 文件）、chips 移除；上传后随下一条消息发出 ----
+  async function uploadAttachment(file) {
+    const qs = new URLSearchParams({ filename: file.name, conversation_id: storedConversation() || '' });
+    const res = await fetch(`/api/brain/attachments?${qs}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    pendingAtts.push({ id: data.id, name: data.name, bytes: data.bytes });
+    const box = root.querySelector('#attach-chips');
+    if (box) box.outerHTML = attChipsHtml();
+    bindAttachX(root, syncSend);
+    syncSend();
+  }
+  async function handleFiles(files) {
+    for (const f of files.slice(0, 8)) {
+      if (f.size > 60 * 1024 * 1024) { toast(`「${f.name}」超过 60MB，暂不支持`, 'err'); continue; }
+      try { await uploadAttachment(f); toast(`附件已就绪：${f.name}`); }
+      catch (err) { toast(`「${f.name}」上传失败：${err.message}`, 'err'); }
+    }
+    syncSend();
+  }
+  root.querySelector('#attach-add')?.addEventListener('click', () => root.querySelector('#attach-file')?.click());
+  root.querySelector('#attach-file')?.addEventListener('change', (e) => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    if (files.length) handleFiles(files);
+  });
+  inputEl?.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+    if (!files.length) return;               // 纯文本粘贴走默认行为
+    e.preventDefault();
+    handleFiles(files);
+  });
+  bindAttachX(root, syncSend);
+  root.querySelector('#attach-mic')?.addEventListener('click', () => toast('语音输入（ASR）即将开放，按钮先占个位'));
+
+  function bindAttachX(scope, after) {
+    scope.querySelectorAll('[data-attach-x]').forEach(b => b.addEventListener('click', () => {
+      pendingAtts = pendingAtts.filter(a => String(a.id) !== b.dataset.attachX);
+      const box = scope.querySelector('#attach-chips');
+      if (box) box.outerHTML = attChipsHtml();
+      bindAttachX(scope, after);
+      after();
+    }));
+  }
 
   root.querySelector('#chat-send')?.addEventListener('click', async () => {
     const text = (inputEl?.value || '').trim();
-    if (!text || sending) return;
+    if ((!text && !pendingAtts.length) || sending) return;
     sending = true;
     if (sendBtn) sendBtn.disabled = true;
     // 思考中的临时气泡：刷新后由真实回复替换
@@ -198,7 +273,12 @@ export async function render(root, params, ctx) {
     feedEl.appendChild(think);
     feedEl.scrollTop = feedEl.scrollHeight;
     try {
-      const r = await api.post('/brain/chat', { text, conversation_id: storedConversation() || undefined });
+      const r = await api.post('/brain/chat', {
+        text: text || '（看附件）',
+        conversation_id: storedConversation() || undefined,
+        attachment_ids: pendingAtts.map(a => a.id)
+      });
+      pendingAtts = [];
       if (r.panel?.kind === 'sample') {
         try { await openSampleDetail(r.panel.id, refresh); } catch { /* 面板打开失败不影响对话 */ }
       }

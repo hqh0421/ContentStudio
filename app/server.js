@@ -1323,8 +1323,41 @@ app.post('/api/brain/chat', wrap(async (req, res) => {
   const text = String((req.body || {}).text || '').trim();
   if (!text) return res.status(400).json({ error: '说点什么吧' });
   const conversationId = Number((req.body || {}).conversation_id) || null;
-  res.json(await brainTurn(text.slice(0, 2000), conversationId));
+  const attachmentIds = Array.isArray((req.body || {}).attachment_ids)
+    ? (req.body || {}).attachment_ids.map(Number).filter(Boolean).slice(0, 8) : [];
+  res.json(await brainTurn(text.slice(0, 2000), conversationId, attachmentIds));
 }));
+
+/* ---------- 对话附件（0.4.40）：对话框粘贴 / 上传，落库可下载；ASR 口子预留 ---------- */
+
+const ATTACH_OK_EXT = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.txt', '.md', '.csv', '.docx', '.xlsx', '.pptx', '.mp4', '.m4a', '.mp3', '.wav', '.zip'];
+app.post('/api/brain/attachments', express.raw({ type: () => true, limit: '60mb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: '附件内容为空' });
+  const base = path.basename(String(req.query.filename || 'file.bin')).replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_').slice(-80) || 'file.bin';
+  const ext = path.extname(base).toLowerCase();
+  if (!ATTACH_OK_EXT.includes(ext)) return res.status(400).json({ error: `不支持的附件类型 ${ext || '(无后缀)'}` });
+  const conversationId = Number(req.query.conversation_id) || null;
+  const dir = path.join(DATA_DIR, 'attachments', `${conversationId || 'u'}-${Date.now().toString(36)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, base), req.body);
+  const info = db.prepare('INSERT INTO attachments (conversation_id, name, rel_path, bytes, mime) VALUES (?, ?, ?, ?, ?)')
+    .run(conversationId, base, path.relative(DATA_DIR, path.join(dir, base)).replace(/\\/g, '/'), req.body.length, String(req.query.mime || '').slice(0, 80));
+  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), name: base, bytes: req.body.length });
+}));
+app.get('/api/brain/attachments', (req, res) => {
+  const rows = db.prepare('SELECT id, conversation_id, name, bytes, mime, created_at FROM attachments ORDER BY id DESC LIMIT 50').all();
+  res.json({ items: rows });
+});
+app.get('/api/brain/attachments/:id/download', (req, res) => {
+  const row = db.prepare('SELECT * FROM attachments WHERE id = ?').get(Number(req.params.id));
+  if (!row) return res.status(404).json({ error: '附件不存在' });
+  const abs = path.join(DATA_DIR, row.rel_path);
+  if (!fs.existsSync(abs)) return res.status(404).json({ error: '附件文件缺失' });
+  res.download(abs, row.name);
+});
+app.post('/api/brain/asr', (req, res) => {
+  res.status(501).json({ error: '语音识别（ASR）通道尚未接入：按钮与接口已预留，接 ZCode 语音或本地 whisper 后开放' });
+});
 
 app.get('/api/brain/state', (req, res) => {
   res.json(brainState());

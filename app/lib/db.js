@@ -403,6 +403,18 @@ CREATE TABLE IF NOT EXISTS media_assets (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+/* 对话附件（0.4.40）：用户在对话框粘贴 / 上传的文件，落 DATA_DIR/attachments/ */
+CREATE TABLE IF NOT EXISTS attachments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id INTEGER,
+  message_id INTEGER,
+  name TEXT NOT NULL,
+  rel_path TEXT NOT NULL,
+  bytes INTEGER,
+  mime TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
 /* 发现爆款（C3 0.4.32）：公开榜单与订阅流的计数快照，按 URL 幂等，
    times_seen=持续在榜信号；score 为规则统计（互动率+新近度，透明公式在 discover.js） */
 CREATE TABLE IF NOT EXISTS discover_items (

@@ -323,7 +323,7 @@ async function dispatchTool(name, args, ctx) {
  * 大脑一个回合：用户一句话 → 循环（≤MAX_ROUNDS）→ 最终回复落库。
  * 返回 { reply, messages }；路由把 reply 相关卡片带给前端。
  */
-export async function brainTurn(userText, conversationId = null) {
+export async function brainTurn(userText, conversationId = null, attachmentIds = null) {
   const cfg = resolveConfig();
   if (!cfg.ready) {
     const e = new Error('模型未配置：请先在设置里填写 Base URL、模型名与 API Key');
@@ -331,7 +331,15 @@ export async function brainTurn(userText, conversationId = null) {
   }
   assertBudget();
   const cid = (conversationId && conversationExists(conversationId)) ? Number(conversationId) : ensureConversation();
-  appendMessage(cid, 'user', 'text', String(userText).slice(0, 2000));
+  let atts = [];
+  if (Array.isArray(attachmentIds) && attachmentIds.length) {
+    for (const aid of attachmentIds.slice(0, 8)) {
+      const row = db.prepare('SELECT id, name, bytes, mime FROM attachments WHERE id = ?').get(Number(aid));
+      if (row) atts.push(row);
+    }
+  }
+  appendMessage(cid, 'user', 'text', String(userText).slice(0, 2000),
+    atts.length ? { attachments: atts } : null);
   // 会话标题取首条用户消息；有了就不覆盖
   if (!db.prepare('SELECT title FROM conversations WHERE id = ?').get(cid)?.title) {
     db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(String(userText).slice(0, 24), cid);
@@ -347,7 +355,9 @@ export async function brainTurn(userText, conversationId = null) {
   const messages = [
     { role: 'system', content: `${BRAIN_SYSTEM}\n\n当前台账摘要：${JSON.stringify(ledgerSummary())}${summary ? `\n\n此前对话纪要：${summary}` : ''}` },
     ...history,
-    { role: 'user', content: String(userText) }
+    { role: 'user', content: atts.length
+      ? `${String(userText)}\n[用户附带附件：${atts.map(a => `${a.name}（${a.bytes}B，附件 id=${a.id}）`).join('；')}。附件内容读取通道尚未接入，回复时说明已收到即可，不要编造附件内容]`
+      : String(userText) }
   ];
 
   let promptTokens = 0, completionTokens = 0, final = '';
