@@ -10,6 +10,8 @@ import { searchIntel as searchIntelSrc } from './intel.js';
 import { listDiscover, refreshDiscover, importRankItems } from './discover.js';
 import { mediaStatus } from './media.js';
 import { listSkills } from './skills.js';
+import { mpStatus } from './mp-bridge.js';
+import { importMetrics } from './metrics-csv.js';
 
 const SECTIONS = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sections.json'), 'utf8'));
 const SECTION_CODES = SECTIONS.sections.map(s => s.code);
@@ -372,6 +374,75 @@ const DEFINITIONS = [
       description: '查最近的任务账（任务号、agent、状态、进度）。巡检平台在跑什么用。',
       parameters: { type: 'object', properties: {} }
     },
+    {
+      name: 'mp_status',
+      description: '查宿主机取数桥状态：是否在线、后台会话登录态是否可用。要拉公众号后台数据前先看这个；不在线时引导用户在运营页扫码。',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'wechat_sync_data',
+      description: '触发公众号「一键更新数据」全量链（九类后台数据 + 单篇详情 → 入库）。异步任务，立即返回 jobId；完成要几分钟，用 wechat_sync_status 查进度。需要取数桥在线。',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      name: 'wechat_sync_status',
+      description: '查全量取数任务进度（wechat_sync_data 返回的 jobId）：状态、当前步骤、最近几步结果。',
+      parameters: { type: 'object', properties: { job_id: { type: 'string', description: 'wechat_sync_data 返回的 jobId' } }, required: ['job_id'] }
+    },
+    {
+      name: 'metrics_overview',
+      description: '公众号账号整体运营数据：近 N 天每日阅读/分享/涨跌粉 + 账号累计口径。做周报、判断内容表现用。',
+      parameters: { type: 'object', properties: { days: { type: 'number', description: '回看天数，默认 30，7-120' } } }
+    },
+    {
+      name: 'article_metrics',
+      description: '单篇文章数据明细：阅读、分享、涨粉、完读率、平均阅读时长、点赞在看、评论数（来自单篇详情库）。传 article_id 或标题关键词；都不传返回最近 5 篇有明细的。',
+      parameters: {
+        type: 'object',
+        properties: {
+          article_id: { type: 'integer', description: '稿件 id' },
+          title: { type: 'string', description: '标题关键词（模糊匹配）' }
+        }
+      }
+    },
+    {
+      name: 'wechat_sources',
+      description: '公众号来源分布：阅读来源场景（kind=read，如公众号会话/好友转发/朋友圈）或涨粉来源（kind=follower）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['read', 'follower'], description: '默认 read' },
+          limit: { type: 'number', description: '返回条数，默认 10' }
+        }
+      }
+    },
+    {
+      name: 'publish_records',
+      description: '查公众号发表记录：标题、发表时间、永久链接、类型。回查已发内容与链接用。',
+      parameters: { type: 'object', properties: { limit: { type: 'number', description: '默认 20，上限 100' } } }
+    },
+    {
+      name: 'comments_list',
+      description: '查文章留言/评论（昵称、内容、点赞、精选、作者回复）。传 article_id 限定单篇，不传返回最近评论。',
+      parameters: {
+        type: 'object',
+        properties: {
+          article_id: { type: 'integer', description: '限定单篇稿件' },
+          limit: { type: 'number', description: '默认 20' }
+        }
+      }
+    },
+    {
+      name: 'csv_import',
+      description: '公众号后台 CSV 导入（九类数据，读 app/data/import 目录）。默认 dry_run=true 只报告可导入什么；确认后传 dry_run=false 真正入库。口径保护：默认只补空值不覆盖历史累计。',
+      parameters: {
+        type: 'object',
+        properties: {
+          dry_run: { type: 'boolean', description: '默认 true（只报告不写库）' },
+          overwrite: { type: 'boolean', description: '默认 false；true 才允许覆盖历史值，慎用' }
+        }
+      }
+    },
   {
     name: 'save_draft',
     description: '把写完的初稿存成草稿稿件。若任务给了稿件 id，必须传 article_id 写回原稿，不要新建。',
@@ -504,6 +575,85 @@ const HANDLERS = {
     const rows = db.prepare('SELECT id, agent, kind, title, status, progress FROM tasks ORDER BY id DESC LIMIT 8').all();
     return { count: rows.length, items: rows };
   },
+  mp_status: () => mpStatus(),
+  wechat_sync_data: async () => {
+    const base = `http://127.0.0.1:${process.env.PORT || 8787}`;
+    const r = await fetch(base + '/api/metrics/full-sync', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+    return { jobId: j.jobId, message: '全量取数已触发（九类后台数据 + 单篇详情 → 入库），约需几分钟。用 wechat_sync_status 查进度。' };
+  },
+  wechat_sync_status: async ({ job_id } = {}) => {
+    if (!job_id) throw new Error('需要 job_id（wechat_sync_data 返回的）');
+    const base = `http://127.0.0.1:${process.env.PORT || 8787}`;
+    const r = await fetch(`${base}/api/metrics/full-sync/${encodeURIComponent(String(job_id))}`);
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+    const job = j.job || j;
+    return {
+      id: job.id, status: job.status, phase: job.phase, current: job.current,
+      recent_steps: (job.steps || []).slice(-4),
+      startedAt: job.startedAt, finishedAt: job.finishedAt, error: job.error || null
+    };
+  },
+  metrics_overview: ({ days = 30 } = {}) => {
+    const n = Math.min(Math.max(Number(days) || 30, 7), 120);
+    const daily = db.prepare(`
+      SELECT date, follows, unfollows, net_follows, cumulative_follows, reads_people, reads, shares
+      FROM metrics_overview ORDER BY date DESC LIMIT ?`).all(n);
+    const totals = db.prepare(`
+      SELECT COUNT(*) AS articles, SUM(reads) AS reads, SUM(shares) AS shares, SUM(follows) AS follows
+      FROM articles WHERE status = 'published' AND reads IS NOT NULL`).get();
+    return { window_days: n, latest_day: daily[0] || null, daily: daily.reverse(), account_totals: totals };
+  },
+  article_metrics: ({ article_id, title } = {}) => {
+    let row = null;
+    if (Number(article_id)) {
+      row = db.prepare('SELECT id, no, title, published_at, reads, shares, follows FROM articles WHERE id = ?').get(Number(article_id));
+      if (!row) throw new Error(`稿件 #${Number(article_id)} 不存在`);
+    } else if (title) {
+      row = db.prepare('SELECT id, no, title, published_at, reads, shares, follows FROM articles WHERE title LIKE ? ORDER BY id DESC LIMIT 1')
+        .get(`%${String(title).slice(0, 60)}%`);
+      if (!row) throw new Error('没有匹配到稿件');
+    } else {
+      const latest = db.prepare(`
+        SELECT a.id, a.no, a.title, a.published_at, a.reads,
+               d.read_uv, d.finished_read_ratio, d.share_uv, d.collection_uv, d.like_cnt, d.comment_cnt, d.avg_read_time
+        FROM articles a JOIN article_details d ON d.article_id = a.id
+        ORDER BY a.published_at DESC LIMIT 5`).all();
+      return { note: '未指定 article_id / title，返回最近 5 篇有单篇明细的', items: latest };
+    }
+    const d = db.prepare('SELECT * FROM article_details WHERE article_id = ?').get(row.id);
+    const comments = db.prepare('SELECT COUNT(*) n FROM article_comments WHERE article_id = ?').get(row.id).n;
+    return {
+      article: row, details: d || null, comments,
+      note: d ? null : '该篇还没有单篇明细（完读率等），跑一次 wechat_sync_data 补齐'
+    };
+  },
+  wechat_sources: ({ kind = 'read', limit = 10 } = {}) => {
+    const n = Math.min(Math.max(Number(limit) || 10, 1), 50);
+    if (kind === 'follower') {
+      const rows = db.prepare('SELECT date, code, source, follows, unfollows FROM follower_sources ORDER BY date DESC, follows DESC LIMIT ?').all(n);
+      return { kind: '涨粉来源', items: rows, note: rows.length ? null : '涨粉来源表为空' };
+    }
+    const rows = db.prepare('SELECT period_start, period_end, scene, reads, shares FROM read_sources ORDER BY period_end DESC, reads DESC LIMIT ?').all(n);
+    return { kind: '阅读来源', items: rows, note: rows.length ? null : '阅读来源表为空' };
+  },
+  publish_records: ({ limit = 20 } = {}) => {
+    const n = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const rows = db.prepare('SELECT msgid, title, published_at, publish_type, article_id, url FROM wechat_publish_records ORDER BY published_at DESC LIMIT ?').all(n);
+    return { count: rows.length, items: rows };
+  },
+  comments_list: ({ article_id, limit = 20 } = {}) => {
+    const n = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const rows = Number(article_id)
+      ? db.prepare('SELECT article_title, nickname, commented_at, content, likes, featured, author_replied, reply FROM article_comments WHERE article_id = ? ORDER BY commented_at DESC LIMIT ?').all(Number(article_id), n)
+      : db.prepare('SELECT article_title, nickname, commented_at, content, likes, featured, author_replied, reply FROM article_comments ORDER BY commented_at DESC LIMIT ?').all(n);
+    return { count: rows.length, items: rows };
+  },
+  csv_import: ({ dry_run = true, overwrite = false } = {}) => importMetrics({ dryRun: dry_run !== false, overwrite: overwrite === true }),
   save_draft: saveDraft,
   get_article: getArticle,
   generate_cover: generateCoverTool,

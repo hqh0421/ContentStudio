@@ -219,6 +219,46 @@ async function runOpsTask(taskId) {
   }
 }
 
+/** 「数」任务链（0.4.37）：公众号数据任务，与「管」同构——agent 执行器 + wechat-data 手册 + 数据工具白名单。 */
+export function startDataTask({ brief, conversation_id, title }) {
+  const taskId = createTask({
+    agent: '数', kind: 'data',
+    title: title || (brief ? String(brief).slice(0, 30) : '公众号数据任务'),
+    input: { brief: String(brief || '') }, conversation_id
+  });
+  runDataTask(taskId).catch(err => log.error('data task crashed', { taskId, error: err.message }));
+  return { taskId };
+}
+
+async function runDataTask(taskId) {
+  patchTask(taskId, { status: 'running', progress: '排队完成，开始执行' });
+  try {
+    const t = taskRow(taskId);
+    const input = JSON.parse(t.input_json || '{}');
+    addStep(taskId, 'run', 'running', '调用公众号数据 agent（wechat-data skill）');
+    const brief = String(input.brief || '').trim()
+      || '查询公众号数据现状并汇报：账号概览（近 30 天）、最近发表记录、最近评论几条。只查询不拉取；用户明确要更新数据时才触发 wechat_sync_data 并跟踪进度。';
+    const r = await runSync({ skill: 'data', task: brief });
+    addTokens((r.usage?.prompt_tokens || 0) + (r.usage?.completion_tokens || 0));
+    addStep(taskId, 'run', 'done', `run #${r.id} · ${r.skill} · 模型 ${r.model || '?'}`);
+    patchTask(taskId, {
+      status: 'done',
+      artifact_json: JSON.stringify({
+        run_id: r.id,
+        summary: String(r.summary ?? r.result ?? '').slice(0, 1500),
+        raw_keys: Object.keys(r)
+      }),
+      progress: '完成'
+    });
+    await wakeForTask(taskRow(taskId));
+  } catch (err) {
+    log.error('data task failed', { taskId, error: err.message });
+    patchTask(taskId, { status: 'error', error: String(err.message || err).slice(0, 400) });
+    addStep(taskId, 'run', 'error', err.message);
+    try { await wakeForTask(taskRow(taskId)); } catch { /* 唤醒失败不掩盖任务错误 */ }
+  }
+}
+
 /* ---------- C2：定 / 写 / 发 接上大脑（0.4.31）----------
    复用既有实现：定 = agent.js runSync(topic skill)；写/发 = pipeline.js 的 draft / cover+push 步骤。
    「发」推草稿箱必须先出确认卡（红线，代码守）：任务停在 awaiting_confirmation，
@@ -236,6 +276,11 @@ export function startTask({ agent, kind, title, input, conversation_id }) {
   if (agent === '管' || kind === 'ops') {
     const taskId = createTask({ agent: '管', kind: 'ops', title, input: input || {}, conversation_id: conv });
     runOpsTask(taskId).catch(err => log.error('ops task crashed', { taskId, error: err.message }));
+    return { taskId, awaiting: false };
+  }
+  if (agent === '数' || kind === 'data') {
+    const taskId = createTask({ agent: '数', kind: 'data', title, input: input || {}, conversation_id: conv });
+    runDataTask(taskId).catch(err => log.error('data task crashed', { taskId, error: err.message }));
     return { taskId, awaiting: false };
   }
   if (agent === '找' || kind === 'discover') {
