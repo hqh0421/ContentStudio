@@ -27,20 +27,46 @@ function resolveDefaultStudioRoot() {
 const DEFAULT_STUDIO_ROOT = resolveDefaultStudioRoot();
 const MAX_LOG_CHARS = 120000;
 const activeProcs = new Map(); // jobId -> ChildProcess | AbortController
-const jobChatBindings = new Map(); // jobId -> { messageId, conversationId, mode, provider, skill }
+const jobChatBindings = new Map(); // jobId -> { messageId, conversationId, mode, provider, skill, onSessionId }
+const liveJobReplies = new Map(); // jobId -> { text, statusText, sessionId, structured }
 
 export function extractCleanCliReply(logText = '') {
   const lines = String(logText || '').replace(/\r\n/g, '\n').split('\n');
   const kept = [];
   for (const line of lines) {
     if (/^\[(runner|cli|qianzhi-harness|harness-remote|exit)\]\s/.test(line)) continue;
+    // Skip raw NDJSON stream-json lines when falling back to DB log_text
+    if (/^\{"event":"(init|step_update|result)"/.test(line.trim())) continue;
     kept.push(line);
   }
   return kept.join('\n').trim();
 }
 
+function extractReplyFromStreamJsonLog(logText = '') {
+  const lines = String(logText || '').replace(/\r\n/g, '\n').split('\n');
+  let finalResp = '';
+  let deltas = '';
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t.startsWith('{')) continue;
+    try {
+      const ev = JSON.parse(t);
+      if (ev.event === 'result' && typeof ev.result?.response === 'string') {
+        finalResp = ev.result.response;
+      } else if (ev.event === 'step_update' && ev.step_update?.step_type === 'agent_response' && typeof ev.step_update?.text_delta === 'string') {
+        deltas += ev.step_update.text_delta;
+      }
+    } catch { /* ignore non-json line */ }
+  }
+  return (finalResp || deltas).trim();
+}
+
 export function bindJobToChatMessage(jobId, binding) {
   jobChatBindings.set(jobId, binding);
+  const live = liveJobReplies.get(jobId);
+  if (live?.sessionId && binding?.onSessionId) {
+    try { binding.onSessionId(live.sessionId); } catch { /* ignore */ }
+  }
   const job = getRunnerJob(jobId);
   if (job && job.status !== 'running') {
     syncBoundChatMessage(jobId, { status: job.status, exitCode: job.exit_code, error: job.error || '' });
@@ -52,7 +78,10 @@ function syncBoundChatMessage(jobId, finalMeta = null) {
   if (!b) return;
   const row = db.prepare('SELECT status, exit_code, error, log_text FROM runner_jobs WHERE id = ?').get(jobId);
   if (!row) return;
-  const clean = extractCleanCliReply(row.log_text || '');
+  const live = liveJobReplies.get(jobId);
+  const clean = live?.structured
+    ? (live.text || '').trim()
+    : (extractReplyFromStreamJsonLog(row.log_text || '') || extractCleanCliReply(row.log_text || ''));
   const status = finalMeta?.status || row.status || 'running';
   const err = finalMeta?.error ?? row.error ?? '';
   const content = clean || (status === 'failed' ? `执行失败：${err || '未知错误'}` : (status === 'cancelled' ? '已手动中止。' : ''));
@@ -62,6 +91,8 @@ function syncBoundChatMessage(jobId, finalMeta = null) {
     provider: b.provider,
     skill: b.skill || '',
     status,
+    status_text: status === 'running' ? (live?.statusText || '') : '',
+    session_id: live?.sessionId || '',
     exit_code: finalMeta?.exitCode ?? row.exit_code ?? null,
     error: err
   };
@@ -69,6 +100,7 @@ function syncBoundChatMessage(jobId, finalMeta = null) {
     .run(content, JSON.stringify(payload), b.messageId);
   if (status !== 'running') {
     jobChatBindings.delete(jobId);
+    liveJobReplies.delete(jobId);
   }
 }
 
@@ -250,24 +282,27 @@ function finishJob(id, { status, exitCode = null, error = '' }) {
   syncBoundChatMessage(id, { status, exitCode, error });
 }
 
-function buildCliCommand(provider, cliBin, { prompt, workspace, model }) {
+function buildCliCommand(provider, cliBin, { prompt, workspace, model, resumeSessionId = '' }) {
   if (provider === 'agy') {
-    const args = ['--print', prompt, '--mode', 'auto', '--output-format', 'text'];
+    const args = ['--print', prompt, '--mode', 'auto', '--output-format', 'stream-json'];
+    if (resumeSessionId) args.push('--resume', resumeSessionId);
     if (workspace) args.push('--add-dir', workspace);
     if (model) args.push('--model', model);
-    return { cmd: cliBin, args, stdinText: null };
+    return { cmd: cliBin, args, stdinText: null, streamJson: true };
   }
   if (provider === 'codex') {
     // Pass prompt via stdin ('-') so Windows .cmd wrappers never mangle Chinese/multiline/quotes
-    const args = ['exec', '-', '--full-auto', '--skip-git-repo-check'];
-    if (workspace) args.push('--cd', workspace);
+    const args = resumeSessionId
+      ? ['exec', 'resume', resumeSessionId, '-', '--full-auto', '--skip-git-repo-check']
+      : ['exec', '-', '--full-auto', '--skip-git-repo-check'];
+    if (workspace && !resumeSessionId) args.push('--cd', workspace);
     if (model) args.push('--model', model);
-    return { cmd: cliBin, args, stdinText: prompt };
+    return { cmd: cliBin, args, stdinText: prompt, streamJson: false };
   }
   throw new Error(`不支持的本地 CLI: ${provider}`);
 }
 
-export function startRunnerJob({ mode, provider, skill = '', title = '', prompt, workspace = '' }) {
+export function startRunnerJob({ mode, provider, skill = '', title = '', prompt, workspace = '', resumeSessionId = '', onSessionId = null }) {
   const cfg = publicRunnerConfig();
   const useMode = mode || cfg.mode || 'local_cli';
   const useProvider = useMode === 'qianzhi_harness' ? 'qianzhi-harness' : (provider || cfg.cli_provider || 'agy');
@@ -315,17 +350,19 @@ export function startRunnerJob({ mode, provider, skill = '', title = '', prompt,
       return getRunnerJob(id);
     }
     runLocalCliAsync(id, useProvider, cliInfo.path, {
-      prompt: fullPrompt, workspace: workDir, model: cfg.cli_model
+      prompt: fullPrompt, workspace: workDir, model: cfg.cli_model, resumeSessionId, onSessionId
     });
   }
 
-  log.info('runner job started', { id, mode: useMode, provider: useProvider, skill });
+  log.info('runner job started', { id, mode: useMode, provider: useProvider, skill, resumed: Boolean(resumeSessionId) });
   return getRunnerJob(id);
 }
 
 function runLocalCliAsync(id, provider, cliBin, opts) {
-  const { cmd, args, stdinText } = buildCliCommand(provider, cliBin, opts);
-  appendJobLog(id, `[cli] ${path.basename(cmd)} ${args.slice(0, 5).map(a => a.length > 60 ? a.slice(0, 60) + '…' : a).join(' ')}\n\n`);
+  const { cmd, args, stdinText, streamJson } = buildCliCommand(provider, cliBin, opts);
+  const safeHeader = `[cli] ${path.basename(cmd)} mode=${provider} streamJson=${Boolean(streamJson)}${opts.resumeSessionId ? ` resume=${opts.resumeSessionId}` : ''}\n`;
+  appendJobLog(id, safeHeader);
+  liveJobReplies.set(id, { text: '', statusText: '正在思考…', sessionId: opts.resumeSessionId || '', structured: Boolean(streamJson) });
 
   const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(cmd);
   const child = spawn(cmd, args, {
@@ -340,13 +377,56 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
     child.stdin.end();
   }
 
-  child.stdout?.on('data', d => appendJobLog(id, d.toString('utf8')));
+  let ndjsonBuf = '';
+  const handleStreamJsonLine = (rawLine) => {
+    const t = rawLine.trim();
+    if (!t.startsWith('{')) return;
+    let ev = null;
+    try { ev = JSON.parse(t); } catch { return; }
+    const live = liveJobReplies.get(id);
+    if (!live) return;
+    const sid = ev.conversation_id || ev.step_update?.conversation_id || ev.result?.conversation_id || '';
+    if (sid && sid !== live.sessionId) {
+      live.sessionId = sid;
+      if (opts.onSessionId) { try { opts.onSessionId(sid); } catch { /* ignore */ } }
+      const b = jobChatBindings.get(id);
+      if (b?.onSessionId) { try { b.onSessionId(sid); } catch { /* ignore */ } }
+    }
+    if (ev.event === 'step_update' && ev.step_update) {
+      const st = ev.step_update;
+      if (st.step_type === 'agent_response') {
+        if (typeof st.text_delta === 'string' && st.text_delta) {
+          live.text += st.text_delta;
+          live.statusText = '正在回复…';
+        }
+      } else if (st.step_type && !['user_input', 'system_message'].includes(st.step_type)) {
+        live.statusText = `正在执行：${st.step_type}`;
+      }
+    } else if (ev.event === 'result' && ev.result) {
+      if (typeof ev.result.response === 'string' && ev.result.response.trim()) {
+        live.text = ev.result.response.trim();
+      }
+      live.statusText = '';
+    }
+  };
+
+  child.stdout?.on('data', d => {
+    const s = d.toString('utf8');
+    if (streamJson) {
+      ndjsonBuf += s;
+      const parts = ndjsonBuf.split(/\r?\n/);
+      ndjsonBuf = parts.pop() || '';
+      for (const ln of parts) handleStreamJsonLine(ln);
+    }
+    appendJobLog(id, s);
+  });
   child.stderr?.on('data', d => appendJobLog(id, d.toString('utf8')));
   child.on('error', err => {
     appendJobLog(id, `\n[error] ${err.message}\n`);
     finishJob(id, { status: 'failed', exitCode: -1, error: err.message });
   });
   child.on('close', code => {
+    if (streamJson && ndjsonBuf.trim()) handleStreamJsonLine(ndjsonBuf);
     appendJobLog(id, `\n[exit] code=${code}\n`);
     finishJob(id, {
       status: code === 0 ? 'done' : 'failed',
@@ -454,7 +534,16 @@ export function cancelRunnerJob(id) {
 export function getRunnerJob(id) {
   const row = db.prepare('SELECT * FROM runner_jobs WHERE id = ?').get(id) || null;
   if (!row) return null;
-  return { ...row, clean_reply: extractCleanCliReply(row.log_text || '') };
+  const live = liveJobReplies.get(id);
+  const clean = live?.structured
+    ? (live.text || '').trim()
+    : (extractReplyFromStreamJsonLog(row.log_text || '') || extractCleanCliReply(row.log_text || ''));
+  return {
+    ...row,
+    clean_reply: clean,
+    live_status: live?.statusText || '',
+    session_id: live?.sessionId || ''
+  };
 }
 
 export function listRunnerJobs(limit = 30) {

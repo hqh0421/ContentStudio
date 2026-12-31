@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc } from '../format.js';
+import { esc, renderMd } from '../format.js';
 import { badge, toast } from '../ui.js';
 import { openSampleDetail } from './assets.js';
 import { loadBrief, briefBlock, briefRail, bindBrief } from './brief.js';
@@ -73,24 +73,7 @@ function renderTaskPayload(payload, tasksById) {
 }
 
 function fmtBody(text) {
-  // 支持代码块、标题、加粗、行内代码与链接的轻量安全渲染（先转义防注入）
-  const raw = String(text || '');
-  const blocks = [];
-  const withPlaceholders = raw.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    const idx = blocks.length;
-    blocks.push(`<pre class="msg-code-block"><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
-    return `@@CODEBLOCK_${idx}@@`;
-  });
-  let html = esc(withPlaceholders)
-    .replace(/^###\s+(.+)$/gm, '<strong style="display:block;margin:8px 0 3px;font-size:13.5px">$1</strong>')
-    .replace(/^##\s+(.+)$/gm, '<strong style="display:block;margin:10px 0 4px;font-size:14.5px">$1</strong>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code style="background:var(--surface-2);padding:1px 5px;border-radius:5px;font-family:var(--mono);font-size:12px">$1</code>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  for (let i = 0; i < blocks.length; i += 1) {
-    html = html.replace(`@@CODEBLOCK_${i}@@`, blocks[i]);
-  }
-  return html;
+  return renderMd(text);
 }
 
 function renderMsg(m, tasksById) {
@@ -118,7 +101,7 @@ function renderMsg(m, tasksById) {
       <a class="attach-chip" href="/api/brain/attachments/${a.id}/download" target="_blank" rel="noopener">
         <span class="grow" title="${esc(a.name)}">${esc(a.name)}</span><span class="muted">${fmtBytes(a.bytes)}</span></a>`).join('')}</div>` : '';
     return `<div class="msg msg-user" title="${esc(shortTime(m.created_at))}">
-      <div class="msg-body">${fmtBody(m.content)}</div>
+      <div class="msg-body">${esc(m.content).replace(/\n/g, '<br>')}</div>
       ${attRow}
     </div>`;
   }
@@ -128,28 +111,28 @@ function renderMsg(m, tasksById) {
   const jobId = payload?.runner_job_id || '';
   const isCli = m.kind === 'cli_run' || Boolean(jobId);
   const cliStatus = payload?.status || 'done';
-  const engLabel = ENGINE_LABELS[payload?.provider] || payload?.provider || '本机 CLI';
-  const cliHead = isCli ? `<div class="cli-head" data-cli-head="${esc(jobId)}">
-    <span class="cli-pill">${esc(engLabel)}${payload?.skill ? ` · ${esc(payload.skill)}` : ''}</span>
+  const engLabel = ENGINE_LABELS[payload?.provider] || payload?.provider || '';
+  // 像正常对话一样克制：只有在「进行中 / 失败 / 已中止」时才显示轻量状态行，完成后完全干净如普通消息
+  const cliHead = (isCli && cliStatus !== 'done') ? `<div class="cli-head" data-cli-head="${esc(jobId)}">
     ${cliStatus === 'running'
-      ? `<span class="cli-status running"><i class="cli-running-dot"></i>思考与执行中…</span><button class="cli-stop-btn" data-runner-cancel="${esc(jobId)}">停止</button>`
-      : (cliStatus === 'failed' ? `<span class="cli-status err">执行失败</span>` : (cliStatus === 'cancelled' ? `<span class="cli-status muted">已中止</span>` : ''))}
+      ? `<span class="cli-status running"><i class="cli-running-dot"></i><span data-cli-st>${esc(payload?.status_text || '正在思考…')}</span></span><button class="cli-stop-btn" data-runner-cancel="${esc(jobId)}">停止</button>`
+      : (cliStatus === 'failed' ? `<span class="cli-status err">执行失败</span>` : `<span class="cli-status muted">已中止</span>`)}
   </div>` : '';
   const bodyHtml = m.content
     ? fmtBody(m.content)
     : (isCli && cliStatus === 'running'
-      ? '<span class="muted">正在等待本机 CLI 响应<span class="think-dots"><i></i><i></i><i></i></span></span>'
+      ? '<span class="muted">正在思考<span class="think-dots"><i></i><i></i><i></i></span></span>'
       : '');
   return `<div class="msg msg-brain" ${jobId ? `data-cli-job="${esc(jobId)}" data-cli-status="${esc(cliStatus)}"` : ''}>
     <img class="brain-avatar-img" src="/brand/logo.svg" alt="ContentStudio">
     <div class="brain-body">
       ${cliHead}
-      <div class="msg-body">${bodyHtml}</div>
+      <div class="msg-body md-chat">${bodyHtml}</div>
       ${extra}
       <div class="msg-actions">
-        <span class="msg-time">${esc(shortTime(m.created_at))}</span>
+        <span class="msg-time">${esc(shortTime(m.created_at))}${engLabel ? ` · ${esc(engLabel)}` : ''}</span>
         <button class="msg-copy" title="复制这条回复">复制</button>
-        ${jobId ? `<button class="msg-copy" data-runner-log="${esc(jobId)}" title="查看原始终端 stdout/stderr">终端日志</button>` : ''}
+        ${jobId ? `<button class="msg-copy" data-runner-log="${esc(jobId)}" title="查看原始终端日志">日志</button>` : ''}
       </div>
     </div>
   </div>`;
@@ -531,6 +514,8 @@ export async function render(root, params, ctx) {
         try {
           const j = await api.get(`/runner/jobs/${encodeURIComponent(jid)}`);
           const bodyEl = node.querySelector('.msg-body');
+          const stEl = node.querySelector('[data-cli-st]');
+          if (stEl && j.live_status) stEl.textContent = j.live_status;
           const clean = (j.clean_reply || '').trim();
           if (bodyEl && clean) {
             bodyEl.innerHTML = fmtBody(clean);
@@ -547,7 +532,7 @@ export async function render(root, params, ctx) {
         cliStreamTimer = null;
         refresh();
       }
-    }, 900);
+    }, 450);
   }
 
   pollTimer = setInterval(async () => {

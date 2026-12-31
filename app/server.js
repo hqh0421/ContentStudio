@@ -1707,26 +1707,40 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
   }
 
   const atts = attIds.length
-    ? db.prepare(`SELECT id, name, path, bytes, mime FROM brain_attachments WHERE id IN (${attIds.map(() => '?').join(',')})`).all(...attIds)
+    ? db.prepare(`SELECT id, name, rel_path, bytes, mime FROM attachments WHERE id IN (${attIds.map(() => '?').join(',')})`).all(...attIds)
     : [];
 
-  const prevMsgs = listMessages(cid, 12).filter(m => m.content && (m.role === 'user' || m.role === 'brain')).slice(-6);
-  const historyBlock = prevMsgs.length
-    ? `以下是当前对话的最近上下文（仅供参考连贯回复）：\n${prevMsgs.map(m => `${m.role === 'user' ? '用户' : '助手'}：${String(m.content).slice(0, 450)}`).join('\n')}\n\n`
-    : '';
+  const useMode = b.mode === 'qianzhi_harness' ? 'qianzhi_harness' : 'local_cli';
+  const useProvider = String(b.provider || (useMode === 'qianzhi_harness' ? 'qianzhi_harness' : 'agy'));
+  const useSkill = String(b.skill || '');
+
+  // 原生会话续接（与 Orca / AGY CLI 相同原理）：每个 ContentStudio 会话绑定自己的原生 CLI session_id，
+  // 后续轮次直接 --resume 续接，零手工拼提示词、完整保留工具记忆与服务端 prompt cache。
+  const sessKey = `conv.cli_session.${cid}.${useProvider}`;
+  const savedSessionId = useMode === 'local_cli' ? String(getSetting(sessKey, '') || '').trim() : '';
+
   const attBlock = atts.length
-    ? `\n\n用户本轮附带文件：\n${atts.map(a => `- ${a.name} (${a.path})`).join('\n')}`
+    ? `\n\n附带文件：\n${atts.map(a => `- ${a.name} (${path.join(DATA_DIR, a.rel_path)})`).join('\n')}`
     : '';
-  const cliPrompt = `${historyBlock}用户最新消息：${text || '请查看用户附带的文件'}${attBlock}`;
+
+  let cliPrompt = `${text || '请查看附带文件'}${attBlock}`;
+  // 仅当还没有原生 session_id 且该会话已有内置大脑历史消息时，首轮附带极简上下文交接
+  if (!savedSessionId) {
+    const prevMsgs = listMessages(cid, 8).filter(m => m.content && (m.role === 'user' || m.role === 'brain')).slice(-4);
+    if (prevMsgs.length) {
+      const ctxLines = prevMsgs.map(m => `${m.role === 'user' ? '用户' : '助手'}：${String(m.content).slice(0, 260)}`).join('\n');
+      cliPrompt = `（交接前情）\n${ctxLines}\n\n（当前消息）${cliPrompt}`;
+    }
+  }
 
   const userMsgId = appendMessage(
     cid, 'user', 'text', text || '（看附件）',
     atts.length ? { attachments: atts.map(a => ({ id: a.id, name: a.name, bytes: a.bytes })) } : null
   );
 
-  const useMode = b.mode === 'qianzhi_harness' ? 'qianzhi_harness' : 'local_cli';
-  const useProvider = String(b.provider || (useMode === 'qianzhi_harness' ? 'qianzhi_harness' : 'agy'));
-  const useSkill = String(b.skill || '');
+  const saveSession = (sid) => {
+    if (sid && useMode === 'local_cli') setSetting(sessKey, String(sid).trim());
+  };
 
   const job = startRunnerJob({
     mode: useMode,
@@ -1734,7 +1748,9 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
     skill: useSkill,
     title: (text || '对话任务').slice(0, 36),
     prompt: cliPrompt,
-    workspace: b.workspace || ''
+    workspace: b.workspace || '',
+    resumeSessionId: savedSessionId,
+    onSessionId: saveSession
   });
 
   const assistantMsgId = appendMessage(cid, 'brain', 'cli_run', job.clean_reply || '', {
@@ -1743,6 +1759,7 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
     provider: job.provider,
     skill: job.skill || '',
     status: job.status,
+    session_id: savedSessionId,
     exit_code: job.exit_code ?? null,
     error: job.error || ''
   });
@@ -1751,7 +1768,8 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
     conversationId: cid,
     mode: job.mode,
     provider: job.provider,
-    skill: job.skill || ''
+    skill: job.skill || '',
+    onSessionId: saveSession
   });
 
   res.status(201).json({
@@ -1759,6 +1777,7 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
     conversationId: cid,
     userMessageId: userMsgId,
     assistantMessageId: assistantMsgId,
+    resumedSession: Boolean(savedSessionId),
     job
   });
 }));
