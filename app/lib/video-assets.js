@@ -928,6 +928,34 @@ export function getVideoProjectDetail(slug) {
   };
 }
 
+export function saveVideoProjectScript(slug, { scriptMd, title, hookLine } = {}) {
+  const root = path.resolve(studioRoot());
+  const safeSlug = String(slug || '').replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '');
+  if (!safeSlug) throw Object.assign(new Error('非法项目名'), { status: 400 });
+  const dir = path.join(root, 'projects', safeSlug);
+  if (!fs.existsSync(dir)) throw Object.assign(new Error('视频工程不存在'), { status: 404 });
+
+  if (typeof scriptMd === 'string') {
+    fs.writeFileSync(path.join(dir, 'script.md'), scriptMd, 'utf8');
+  }
+  const projFile = path.join(dir, 'project.json');
+  const proj = safeJson(projFile) || {};
+  let projChanged = false;
+  if (typeof title === 'string' && title.trim() && title.trim() !== proj.title) {
+    proj.title = title.trim();
+    projChanged = true;
+  }
+  if (typeof hookLine === 'string' && hookLine.trim() !== (proj.hookLine || '')) {
+    proj.hookLine = hookLine.trim();
+    projChanged = true;
+  }
+  if (projChanged) {
+    fs.writeFileSync(projFile, JSON.stringify(proj, null, 2), 'utf8');
+  }
+  syncStudioVaultToDb();
+  return getVideoProjectDetail(safeSlug);
+}
+
 export function createVideoProject({ slug, title, productHook = '', hookLine = '', tags = [] }) {
   const root = path.resolve(studioRoot());
   const cleanSlug = String(slug || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');

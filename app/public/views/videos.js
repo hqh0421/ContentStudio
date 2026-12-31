@@ -4,7 +4,7 @@ import { card, badge, empty, openModal, toast } from '../ui.js';
 import { openSettings } from '../agentui.js';
 import { openRunnerCenter, openRunnerLogModal, jobStatusBadge } from '../runnerui.js';
 
-const state = { tab: 'projects' };
+const state = { tab: 'projects', prefillSlug: '' };
 let jobPollTimer = null;
 
 function stopJobPoll() {
@@ -96,8 +96,18 @@ async function openProjectDetail(slug, refresh) {
     ${d.livePlatforms?.length ? `<div class="field"><label>全网分发实况（关联运营中台 SQLite 实时数据 · 合计 ${d.totalLiveViews} 触达 / ${d.totalLiveInteractions} 互动）</label>${renderLivePills(d.livePlatforms)}</div>` : ''}
     ${covers.length ? `<div class="field"><label>三规格配套封面（${covers.length} 张）</label><div class="vh-cover-strip">${covers.map(([lab, u]) => `<a class="vh-cover-box" href="${esc(u)}" target="_blank"><img src="${esc(u)}" alt="${esc(lab)}"><span>${esc(lab)}</span></a>`).join('')}</div></div>` : ''}
     <div class="field"><label>产品承接（productHook）</label><div>${esc(d.productHook || '未填写（过闸门必填）')}</div></div>
-    <div class="field"><label>口播脚本（script.md）</label>
-      <textarea readonly style="width:100%;height:140px;font-size:12px">${esc(d.scriptMd || '暂无脚本')}</textarea></div>
+    <div class="field">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
+        <label style="margin:0">口播脚本（script.md · 可直接编辑保存）</label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="pd-check-script" type="button">🔍 多音字预检</button>
+          <button class="btn btn-primary btn-sm" id="pd-save-script" type="button">💾 保存脚本</button>
+          <button class="btn btn-sm" id="pd-to-colab" type="button">🎙 保存并去 Colab 合成原声</button>
+        </div>
+      </div>
+      <textarea id="pd-script-txt" style="width:100%;height:210px;font-size:12.5px;line-height:1.6">${esc(d.scriptMd || '')}</textarea>
+      <div id="pd-script-check" style="margin-top:6px"></div>
+    </div>
     ${findings ? `<div class="field"><label>发布闸门明细（${esc(d.gateReport?.checkedAt || '')}）</label>
       <div style="max-height:170px;overflow:auto;border:1px solid var(--line,#e5e5e5);border-radius:8px;padding:8px">${findings}</div></div>` : ''}
     <div class="field"><label>5 平台发布包（publish-pack.md）</label>
@@ -112,6 +122,47 @@ async function openProjectDetail(slug, refresh) {
 
   const modal = openModal({ title: d.title, sub: `视频工程 · ${d.episodeId}`, body, okText: '关闭', cancelText: '关闭', width: 780 });
   modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
+  const scriptEl = modal.wrap.querySelector('#pd-script-txt');
+  const scriptCheckBox = modal.wrap.querySelector('#pd-script-check');
+  const saveScriptNow = async () => {
+    const scriptMd = scriptEl?.value ?? '';
+    await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`, { scriptMd });
+  };
+  modal.wrap.querySelector('#pd-save-script')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = '保存中…';
+    try {
+      await saveScriptNow();
+      toast('口播脚本已保存到 script.md');
+      refresh();
+    } catch (err) { toast(err.message, 'err'); }
+    finally { btn.disabled = false; btn.textContent = '💾 保存脚本'; }
+  });
+  modal.wrap.querySelector('#pd-check-script')?.addEventListener('click', async (e) => {
+    const text = scriptEl?.value.trim();
+    if (!text) return toast('脚本为空', 'err');
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      const r = await api.post('/video-assets/tts/check', { text });
+      const warns = (r.warnings || []).map(w =>
+        `<div style="font-size:12px;margin:3px 0">${badge('风险', 'b-amber')} <b>${esc(w.match)}</b>（…${esc(w.context || '')}…）→ ${esc(w.suggestion)}</div>`
+      ).join('');
+      scriptCheckBox.innerHTML = warns
+        ? `<div class="vh-tts-res">${warns}</div>`
+        : `<div class="muted" style="font-size:12px">${badge('零多音字风险', 'b-green')} 可直接送 Colab T4 合成原声。</div>`;
+    } catch (err) { toast(err.message, 'err'); }
+    finally { btn.disabled = false; }
+  });
+  modal.wrap.querySelector('#pd-to-colab')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      await saveScriptNow();
+      state.tab = 'voices';
+      state.prefillSlug = slug;
+      toast('已保存脚本并切到 Colab 原声合成');
+      modal.close();
+      refresh();
+    } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+  });
   modal.wrap.querySelector('#pd-play')?.addEventListener('click', () => openVideoPlayer(d.title, d.video16x9Url, d.video9x16Url));
   modal.wrap.querySelector('#pd-copy')?.addEventListener('click', async () => {
     await navigator.clipboard.writeText(d.publishPackMd);
@@ -448,6 +499,7 @@ export async function render(root, params, ctx) {
         <textarea id="tts-input" rows="5" placeholder="选上方工程可一键载入 script.md，或直接粘贴口播台词（每行一句）…"></textarea>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="btn btn-sm" id="tts-save-script-btn" title="把当前编辑的口播文本直接写回所选工程的 script.md">💾 保存回工程脚本</button>
         <button class="btn btn-sm" id="tts-check-btn">🔍 多音字预检</button>
         <button class="btn btn-primary btn-sm" id="tts-job-btn">① 生成任务单并同步 Drive</button>
         ${colab.notebookUrl
@@ -626,20 +678,38 @@ export async function render(root, params, ctx) {
 
   // TTS pronunciation guard & Colab T4 direct-jump loop
   const ttsBox = root.querySelector('#tts-result');
-  root.querySelector('#tts-proj')?.addEventListener('change', async (e) => {
-    const slug = e.currentTarget.value;
+  const loadProjScript = async (slug, silent = false) => {
     if (!slug) return;
     try {
       const detail = await api.get(`/video-assets/project/${encodeURIComponent(slug)}`);
       const epInput = root.querySelector('#tts-ep');
       const txtEl = root.querySelector('#tts-input');
+      const selEl = root.querySelector('#tts-proj');
+      if (selEl) selEl.value = slug;
       if (epInput) epInput.value = slug;
       if (txtEl && detail.scriptMd) {
         const lines = detail.scriptMd.split(/\r?\n/).filter(l => /^\d+\.\s/.test(l.trim()));
         txtEl.value = lines.length ? lines.join('\n') : detail.scriptMd;
       }
-      toast(`已载入工程脚本：${detail.title}`);
+      if (!silent) toast(`已载入工程脚本：${detail.title}`);
+    } catch (err) { if (!silent) toast(err.message, 'err'); }
+  };
+  root.querySelector('#tts-proj')?.addEventListener('change', (e) => loadProjScript(e.currentTarget.value));
+  if (state.tab === 'voices' && state.prefillSlug) {
+    const targetSlug = state.prefillSlug;
+    state.prefillSlug = '';
+    loadProjScript(targetSlug, true);
+  }
+  root.querySelector('#tts-save-script-btn')?.addEventListener('click', async (e) => {
+    const slug = root.querySelector('#tts-proj')?.value || '';
+    if (!slug) return toast('请先在上方「关联视频工程」选择要保存回哪个工程', 'err');
+    const scriptMd = root.querySelector('#tts-input')?.value ?? '';
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = '保存中…';
+    try {
+      await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`, { scriptMd });
+      toast(`已写回 ${slug}/script.md`);
     } catch (err) { toast(err.message, 'err'); }
+    finally { btn.disabled = false; btn.textContent = '💾 保存回工程脚本'; }
   });
   root.querySelector('#colab-cfg-btn')?.addEventListener('click', () => {
     const curUrl = data.colab?.notebookUrl || '';

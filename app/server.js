@@ -43,7 +43,7 @@ import {
   installLocalCli, loginLocalCli, testRunnerConnection
 } from './lib/runner.js';
 import {
-  listVideoAssets, getVideoProjectDetail, createVideoProject, runVideoProjectGate, resolveStudioFile,
+  listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
   saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative
 } from './lib/video-assets.js';
@@ -1737,6 +1737,15 @@ app.get('/api/video-assets', (req, res) => {
 app.get('/api/video-assets/project/:slug', (req, res) => {
   res.json(getVideoProjectDetail(req.params.slug));
 });
+
+app.put('/api/video-assets/project/:slug/script', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(saveVideoProjectScript(req.params.slug, {
+    scriptMd: b.scriptMd,
+    title: b.title,
+    hookLine: b.hookLine
+  }));
+}));
 
 app.post('/api/video-assets/projects', wrap(async (req, res) => {
   const b = req.body || {};
