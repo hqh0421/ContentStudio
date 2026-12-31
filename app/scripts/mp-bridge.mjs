@@ -80,13 +80,32 @@ function parseOut(text) {
   return JSON.parse(s.slice(Math.min(...starts)));
 }
 
-/** 从 doctor 输出里找已连接的 Chrome profile；MP_SESSION 优先，方便换电脑。 */
+/** 从 doctor / profile list 输出里找出全部已连接的 Chrome profiles（兼容 opencli v2.x 多 Profile 场景）。 */
+async function findProfiles() {
+  if (CFG.session) return [CFG.session];
+  let out = '';
+  try {
+    out = await oc(['doctor']);
+  } catch (err) {
+    // opencli v2.2.0 在连接了多个 Chrome Profile 时，doctor 会打印完整 JSON 但以 exitCode=1 退出
+    out = String(err?.stdout || '');
+  }
+  try {
+    const parsed = parseOut(out);
+    const profs = parsed?.data?.profiles || parsed?.profiles || [];
+    if (Array.isArray(profs) && profs.length) {
+      const ids = profs.filter(p => p.extensionConnected !== false && p.contextId).map(p => p.contextId);
+      if (ids.length) return ids;
+    }
+  } catch { /* fallback to v1.x regex */ }
+  const matches = [...String(out).matchAll(/([\w-]+):\s*connected\s+v[\d.]+/g)].map(m => m[1]);
+  if (!matches.length) throw new Error('没有已连接的浏览器会话，请先启动 Chrome 并确认浏览器桥扩展在线');
+  return [...new Set(matches)];
+}
+
 async function findSession() {
-  if (CFG.session) return CFG.session;
-  const out = await oc(['doctor']);
-  const m = String(out).match(/([\w-]+):\s*connected\s+v[\d.]+/);
-  if (!m) throw new Error('没有已连接的浏览器会话，请先启动 Chrome 并确认浏览器桥扩展在线');
-  return m[1];
+  const list = await findProfiles();
+  return list[0];
 }
 
 async function status() {
@@ -152,13 +171,19 @@ function toCsv(cols, rows) {
 
 /** 在已登录页面上下文里 eval JS（base64 包裹，避免 cmd.exe 切碎 & | < >；
     浏览器侧用 TextDecoder 解 UTF-8——atob 本身不解 UTF-8，中文会变乱码）。 */
-async function evalJs(session, js, timeout = 180000, tabId = '') {
+async function evalJs(session, js, timeout = 180000, tabId = '', profile = '') {
   const b64 = Buffer.from(js, 'utf8').toString('base64');
   const wrapper = `(async()=>{const js=new TextDecoder().decode(Uint8Array.from(atob('${b64}'),c=>c.charCodeAt(0)));return eval(js);})()`;
-  // 必须钉到后台标签页：会话的活动标签页可能是任意网站，相对路径 fetch 会打错域名
-  const out = await oc(['browser', session, 'eval', wrapper, ...(tabId ? ['--tab', tabId] : [])], timeout);
+  // 兼容 opencli v2.x (--session <name>) 语法
+  const out = await oc([...(profile ? ['--profile', profile] : []), 'browser', '--session', session, 'eval', wrapper, ...(tabId ? ['--tab', tabId] : [])], timeout);
   const s = String(out).trim();
-  try { return JSON.parse(s); } catch { return s; }
+  try {
+    const parsed = parseOut(s);
+    if (parsed && typeof parsed === 'object' && 'ok' in parsed && 'data' in parsed) {
+      return typeof parsed.data === 'string' ? (() => { try { return JSON.parse(parsed.data); } catch { return parsed.data; } })() : parsed.data;
+    }
+    return parsed;
+  } catch { return s; }
 }
 
 /**
@@ -480,8 +505,582 @@ async function benchmarkRoute(fn, body) {
   return { ok: out.ret === 0, needLogin: false, ...out };
 }
 
+/* ================= 多平台只读运营数据采集（0.4.42）================= */
+const num = v => {
+  if (v == null || v === '') return 0;
+  const s = String(v).replace(/,/g, '').trim();
+  const mW = s.match(/^([\d.]+)\s*万$/);
+  if (mW) return Math.round(parseFloat(mW[1]) * 10000);
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** 统一把各平台五花八门的时间格式归一化为本地 YYYY-MM-DD HH:mm（便于全网按时间排序） */
+function fmtLocalTs(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function normDate(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  // YYYY年MM月DD日 HH:mm(:ss)?
+  const mZh = s.match(/(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (mZh) {
+    const [, y, mo, d, h = '00', mi = '00'] = mZh;
+    return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}${mZh[4] ? ` ${h.padStart(2, '0')}:${mi}` : ''}`;
+  }
+  // YYYY/MM/DD HH:mm(:ss)? or YYYY-MM-DD HH:mm(:ss)?
+  const mStd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2}))?/);
+  if (mStd) {
+    const [, y, mo, d, h, mi] = mStd;
+    return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}${h != null ? ` ${h.padStart(2, '0')}:${mi}` : ''}`;
+  }
+  // 相对时间（YouTube 等：2小时前 / 35分钟前 / 3天前 / 2 hours ago）
+  const mRelZh = s.match(/^(\d+)\s*(分钟|小时|天|周|个?月)前$/);
+  if (mRelZh) {
+    const n = Number(mRelZh[1]);
+    const unitMs = { '分钟': 60e3, '小时': 3600e3, '天': 86400e3, '周': 7 * 86400e3, '月': 30 * 86400e3, '个月': 30 * 86400e3 }[mRelZh[2]] || 0;
+    return fmtLocalTs(new Date(Date.now() - n * unitMs));
+  }
+  const mRelEn = s.match(/^(\d+)\s*(minute|hour|day|week|month)s?\s+ago$/i);
+  if (mRelEn) {
+    const n = Number(mRelEn[1]);
+    const unitMs = { minute: 60e3, hour: 3600e3, day: 86400e3, week: 7 * 86400e3, month: 30 * 86400e3 }[mRelEn[2].toLowerCase()] || 0;
+    return fmtLocalTs(new Date(Date.now() - n * unitMs));
+  }
+  // RFC-2822 / ISO UTC（X / Twitter 等：Thu Dec 31 04:02:07 +0000 2026）
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) return fmtLocalTs(dt);
+  return s;
+}
+
+/** 剥离标题末尾成串 #标签 用于表格简洁展示，完整配文仍保存在 raw.desc 中 */
+function cleanTitle(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  const idx = s.indexOf(' #');
+  if (idx >= 8) return s.slice(0, idx).trim();
+  return s;
+}
+
+function kvToMap(arr) {
+  const m = {};
+  if (Array.isArray(arr)) {
+    for (const row of arr) {
+      if (row && row.field != null && row.field !== '---') m[String(row.field).trim()] = row.value;
+    }
+  }
+  return m;
+}
+
+async function ocJson(profile, args, timeout = 90000) {
+  let raw = '';
+  try {
+    raw = await oc(['--profile', profile, ...args, '-f', 'json'], timeout);
+  } catch (err) {
+    raw = String(err?.stdout || '');
+    if (!raw.trim()) throw err;
+  }
+  const parsed = parseOut(raw);
+  if (parsed && typeof parsed === 'object' && 'ok' in parsed) {
+    if (!parsed.ok) {
+      const err = new Error(parsed.error?.message || parsed.error || 'opencli 返回失败');
+      err.code = parsed.error?.code || 'CLI_ERROR';
+      throw err;
+    }
+    return parsed.data;
+  }
+  return parsed;
+}
+
+/** 多 Chrome Profile 自动试探：前一个 Profile 失败时自动顺延尝试其余 Profile */
+async function tryProfiles(profiles, fn) {
+  let lastErr = null;
+  for (const p of profiles) {
+    try { return await fn(p); }
+    catch (err) { lastErr = err; }
+  }
+  throw lastErr || new Error('没有可用的已连接浏览器 Profile');
+}
+
+async function collectDouyin(profiles) {
+  return tryProfiles(profiles, async p => {
+    let prof = null;
+    try { prof = await ocJson(p, ['douyin', 'profile'], 60000); } catch { /* 容错 */ }
+    const vids = (await ocJson(p, ['douyin', 'videos', '--limit', '15'], 90000)) || [];
+    const list = Array.isArray(vids) ? vids : [];
+    const posts = [];
+    // 对最新 3 条已发布视频补拉深层留存指标（5秒完播/2秒跳出/封面CTR/均播秒数）
+    let deepCount = 0;
+    for (const v of list) {
+      let deep = {};
+      if (v.status === 'published' && v.aweme_id && deepCount < 3) {
+        deepCount++;
+        try {
+          const st = await ocJson(p, ['douyin', 'stats', String(v.aweme_id)], 60000);
+          if (Array.isArray(st)) {
+            for (const row of st) deep[row.metric] = Number(row.value);
+          }
+        } catch { /* 深层指标非阻塞 */ }
+      }
+      const rawTitle = String(v.title || '').trim();
+      posts.push({
+        platform: 'douyin',
+        external_id: String(v.aweme_id || v.id || ''),
+        title: cleanTitle(rawTitle) || rawTitle,
+        url: v.aweme_id ? `https://www.douyin.com/video/${v.aweme_id}` : '',
+        cover_url: '',
+        published_at: normDate(v.create_time),
+        status: v.status || 'published',
+        duration_sec: v.duration ? Math.round(Number(v.duration) / 1000) : null,
+        views: deep.view_count ?? num(v.play_count),
+        likes: deep.like_count ?? num(v.digg_count),
+        comments: deep.comment_count ?? num(v.comment_count),
+        favorites: deep.favorite_count ?? num(v.collect_count),
+        shares: deep.share_count ?? num(v.share_count),
+        completion_5s: deep.completion_rate_5s ?? null,
+        bounce_2s: deep.bounce_rate_2s ?? null,
+        ctr: deep.cover_click_rate ?? null,
+        avg_view_sec: deep.avg_view_second ?? null,
+        raw: { ...v, desc: rawTitle, deep }
+      });
+    }
+    const pubPosts = posts.filter(x => x.status !== 'private');
+    const pObj = Array.isArray(prof) ? prof[0] : (prof || {});
+    return {
+      account: {
+        platform: 'douyin',
+        handle: pObj.unique_id || pObj.short_id || '',
+        display_name: pObj.nickname || '锵豪边做边说',
+        account_id: String(pObj.uid || pObj.sec_uid || ''),
+        profile_url: 'https://creator.douyin.com/creator-micro/content/manage',
+        followers: num(pObj.follower_count ?? pObj.fans),
+        following: num(pObj.following_count),
+        post_count: pubPosts.length,
+        total_views: pubPosts.reduce((s, x) => s + (x.views || 0), 0),
+        status: 'connected',
+        raw: pObj
+      },
+      posts
+    };
+  });
+}
+
+async function collectBilibili(profiles, opts = {}) {
+  return tryProfiles(profiles, async p => {
+    const me = await ocJson(p, ['bilibili', 'me'], 60000);
+    const uid = String(me?.uid || opts.bilibiliUid || '').trim();
+    if (!uid) throw new Error('未能识别 B 站 UID，请先登录 B 站或在账号配置里填写 UID');
+    const vids = (await ocJson(p, ['bilibili', 'user-videos', uid, '--limit', '15'], 90000)) || [];
+    const list = Array.isArray(vids) ? vids : [];
+    const posts = list.map(v => ({
+      platform: 'bilibili',
+      external_id: String(v.bvid || v.aid || ''),
+      title: String(v.title || '').trim(),
+      url: v.url || (v.bvid ? `https://www.bilibili.com/video/${v.bvid}` : ''),
+      cover_url: v.cover || '',
+      published_at: normDate(v.date || (v.created_ts ? new Date(Number(v.created_ts) * 1000).toISOString() : '')),
+      status: 'published',
+      duration_sec: v.duration_sec != null ? Number(v.duration_sec) : null,
+      views: num(v.plays),
+      likes: num(v.likes),
+      comments: num(v.comments),
+      favorites: num(v.favorites),
+      shares: num(v.shares),
+      completion_5s: null, bounce_2s: null, ctr: null, avg_view_sec: null,
+      raw: v
+    }));
+    return {
+      account: {
+        platform: 'bilibili',
+        handle: '',
+        display_name: me?.name || '锵豪边做边说',
+        account_id: uid,
+        profile_url: `https://space.bilibili.com/${uid}`,
+        followers: num(me?.followers),
+        following: num(me?.following),
+        post_count: posts.length,
+        total_views: posts.reduce((s, x) => s + (x.views || 0), 0),
+        status: 'connected',
+        raw: me || {}
+      },
+      posts
+    };
+  });
+}
+
+async function collectYoutube(profiles, opts = {}) {
+  return tryProfiles(profiles, async p => {
+    const channelId = String(opts.youtubeChannelId || 'UCbqZg7map5F5LifCYF-e_lw').trim();
+    if (!channelId) throw new Error('请在账号配置中填写 YouTube 频道 ID（如 UC...）');
+    let chMap = {};
+    try { chMap = kvToMap(await ocJson(p, ['youtube', 'channel', channelId], 45000)); } catch { /* 容错 */ }
+    const vids = (await ocJson(p, ['youtube', 'channel-videos', channelId], 90000)) || [];
+    const list = Array.isArray(vids) ? vids : [];
+    const parseDur = d => {
+      const ps = String(d || '').split(':').map(Number);
+      if (ps.some(Number.isNaN)) return null;
+      return ps.length === 3 ? ps[0] * 3600 + ps[1] * 60 + ps[2] : (ps.length === 2 ? ps[0] * 60 + ps[1] : null);
+    };
+    const posts = list.map(v => ({
+      platform: 'youtube',
+      external_id: String(v.video_id || ''),
+      title: String(v.title || '').trim(),
+      url: v.url || (v.video_id ? `https://www.youtube.com/watch?v=${v.video_id}` : ''),
+      cover_url: v.video_id ? `https://i.ytimg.com/vi/${v.video_id}/hqdefault.jpg` : '',
+      published_at: normDate(v.published),
+      status: 'published',
+      duration_sec: parseDur(v.duration),
+      views: num(v.views_count ?? v.views),
+      likes: num(v.likes),
+      comments: num(v.comments),
+      favorites: 0,
+      shares: 0,
+      completion_5s: null, bounce_2s: null, ctr: null, avg_view_sec: null,
+      raw: v
+    }));
+    return {
+      account: {
+        platform: 'youtube',
+        handle: String(chMap.handle || ''),
+        display_name: String(chMap.name || '锵豪边做边说'),
+        account_id: channelId,
+        profile_url: String(chMap.url || `https://www.youtube.com/channel/${channelId}`),
+        followers: num(chMap.subscribers_count ?? chMap.subscribers),
+        following: 0,
+        post_count: posts.length,
+        total_views: posts.reduce((s, x) => s + (x.views || 0), 0),
+        status: 'connected',
+        raw: chMap
+      },
+      posts
+    };
+  });
+}
+
+async function collectX(profiles, opts = {}) {
+  return tryProfiles(profiles, async p => {
+    let handle = String(opts.xHandle || '').replace(/^@/, '').trim();
+    if (!handle) {
+      let who = null;
+      try { who = await ocJson(p, ['twitter', 'whoami'], 45000); } catch { /* 忽略 */ }
+      handle = String(who?.username || '').replace(/^@/, '').trim();
+    }
+    if (!handle) throw new Error('请在账号配置填入 X 用户名（如 HassanHuang0127）或在 Chrome 登录 x.com');
+    const profArr = await ocJson(p, ['twitter', 'profile', handle], 60000);
+    const prof = Array.isArray(profArr) ? (profArr[0] || {}) : (profArr || {});
+    let tweets = [];
+    try {
+      const res = await ocJson(p, ['twitter', 'tweets', handle, '--limit', '15'], 60000);
+      tweets = Array.isArray(res) ? res : [];
+    } catch (err) {
+      // 新号 0 推文会返回 EMPTY_RESULT，不当成报错
+      if (!/EMPTY_RESULT|no recent tweets/i.test(String(err?.message || err))) throw err;
+    }
+    const posts = tweets.map(t => {
+      const rawTxt = String(t.text || t.content || '').replace(/\s+/g, ' ').trim();
+      const displayTxt = /^https?:\/\/t\.co\/\S+$/i.test(rawTxt)
+        ? `[链接/卡片推文] ${rawTxt}`
+        : rawTxt.slice(0, 140);
+      return {
+        platform: 'x',
+        external_id: String(t.id || t.tweet_id || t.url || ''),
+        title: displayTxt || '(无文字推文)',
+        url: t.url || (t.id ? `https://x.com/${handle}/status/${t.id}` : ''),
+        cover_url: Array.isArray(t.media_posters) && t.media_posters[0] ? t.media_posters[0] : (Array.isArray(t.media_urls) && t.media_urls[0] ? t.media_urls[0] : ''),
+        published_at: normDate(t.created_at || t.date),
+        status: 'published',
+        duration_sec: null,
+        views: num(t.views ?? t.view_count),
+        likes: num(t.likes ?? t.favorite_count),
+        comments: num(t.replies ?? t.reply_count),
+        favorites: num(t.bookmarks ?? t.bookmark_count),
+        shares: num(t.retweets ?? t.retweet_count),
+        completion_5s: null, bounce_2s: null, ctr: null, avg_view_sec: null,
+        raw: t
+      };
+    });
+    return {
+      account: {
+        platform: 'x',
+        handle: `@${prof.screen_name || handle}`,
+        display_name: prof.name || '锵豪边做边说',
+        account_id: String(prof.user_id || ''),
+        profile_url: `https://x.com/${prof.screen_name || handle}`,
+        followers: num(prof.followers),
+        following: num(prof.following),
+        post_count: num(prof.tweets) || posts.length,
+        total_views: posts.reduce((s, x) => s + (x.views || 0), 0),
+        status: 'connected',
+        raw: prof
+      },
+      posts
+    };
+  });
+}
+
+async function collectXiaohongshu(profiles) {
+  return tryProfiles(profiles, async p => {
+    try {
+      let profMap = {};
+      try { profMap = kvToMap(await ocJson(p, ['xiaohongshu', 'creator-profile'], 45000)); } catch { /* 容错 */ }
+      const notes = (await ocJson(p, ['xiaohongshu', 'creator-notes', '--limit', '15'], 75000)) || [];
+      const list = Array.isArray(notes) ? notes : [];
+      const posts = list.map((n, idx) => ({
+        platform: 'xiaohongshu',
+        external_id: String(n.id || n.note_id || `xhs-${idx}`),
+        title: String(n.title || n.display_title || '').trim(),
+        url: n.url || (n.id ? `https://www.xiaohongshu.com/explore/${n.id}` : ''),
+        cover_url: n.cover_url || n.cover || '',
+        published_at: normDate(n.time || n.date || n.publish_time),
+        status: 'published',
+        duration_sec: null,
+        views: num(n.views ?? n.view_count ?? n.read_count),
+        likes: num(n.likes ?? n.liked_count),
+        comments: num(n.comments ?? n.comment_count),
+        favorites: num(n.collects ?? n.collected_count),
+        shares: num(n.shares ?? n.share_count),
+        completion_5s: null,
+        bounce_2s: null,
+        ctr: n.cover_ctr != null && Number.isFinite(Number(n.cover_ctr)) ? Number(n.cover_ctr) : null,
+        avg_view_sec: n.avg_watch_sec != null && Number.isFinite(Number(n.avg_watch_sec)) ? Number(n.avg_watch_sec) : null,
+        raw: n
+      }));
+      return {
+        account: {
+          platform: 'xiaohongshu',
+          handle: '',
+          display_name: String(profMap['Name'] || '锵豪边做边说'),
+          account_id: String(profMap['Account ID'] || ''),
+          profile_url: 'https://creator.xiaohongshu.com/new/note-manager',
+          followers: num(profMap['Followers']),
+          following: num(profMap['Following']),
+          post_count: posts.length,
+          total_views: posts.reduce((s, x) => s + (x.views || 0), 0),
+          status: 'connected',
+          raw: profMap
+        },
+        posts
+      };
+    } catch {
+      // 兜底：只读打开小红书创作者「笔记管理」页抽取可见列表（不碰发布）
+      const sess = 'cs_multi_xhs';
+      await oc(['--profile', p, 'browser', '--session', sess, 'open', 'https://creator.xiaohongshu.com/new/note-manager'], 60000);
+      await sleep(3500);
+      const data = await evalJs(sess, `(() => {
+        if (/login/i.test(location.href)) return JSON.stringify({ needLogin: true });
+        const name = document.querySelector('.name-box, .user-name, [class*=account-name]')?.innerText?.trim() || '锵豪边做边说';
+        const cards = [...document.querySelectorAll('.note, .note-item, [class*=note-card], [class*=note_item]')];
+        const items = cards.slice(0, 15).map((el, i) => {
+          const t = el.querySelector('.title, [class*=title]')?.innerText?.trim() || el.innerText.split('\\n')[0]?.trim() || '';
+          const nums = [...el.querySelectorAll('[class*=icon] + span, [class*=count], .num')].map(s => s.innerText.trim()).filter(s => /^\\d/.test(s));
+          const dt = (el.innerText.match(/20\\d\\d[-/]\\d\\d[-/]\\d\\d(\\s+\\d\\d:\\d\\d)?/) || [''])[0];
+          return { id: 'xhs-' + i + '-' + t.slice(0, 10), title: t, date: dt, nums };
+        }).filter(x => x.title);
+        return JSON.stringify({ needLogin: false, name, items });
+      })()`, 45000, '', p);
+      try { await oc(['--profile', p, 'browser', '--session', sess, 'close'], 15000); } catch { /* 忽略 */ }
+      if (data?.needLogin) {
+        const err = new Error('小红书创作者后台未登录，请先在 Chrome 登录 creator.xiaohongshu.com');
+        err.code = 'AUTH_REQUIRED';
+        throw err;
+      }
+      const posts = (data?.items || []).map(x => ({
+        platform: 'xiaohongshu',
+        external_id: x.id,
+        title: x.title,
+        url: 'https://creator.xiaohongshu.com/new/note-manager',
+        cover_url: '',
+        published_at: x.date || '',
+        status: 'published',
+        duration_sec: null,
+        views: num(x.nums?.[0]),
+        likes: num(x.nums?.[1]),
+        comments: num(x.nums?.[2]),
+        favorites: num(x.nums?.[3]),
+        shares: num(x.nums?.[4]),
+        completion_5s: null, bounce_2s: null, ctr: null, avg_view_sec: null,
+        raw: x
+      }));
+      return {
+        account: {
+          platform: 'xiaohongshu',
+          handle: '边做边说',
+          display_name: data?.name || '锵豪边做边说',
+          account_id: '',
+          profile_url: 'https://creator.xiaohongshu.com/new/note-manager',
+          followers: 0, following: 0,
+          post_count: posts.length,
+          total_views: posts.reduce((s, x) => s + (x.views || 0), 0),
+          status: 'connected',
+          raw: {}
+        },
+        posts
+      };
+    }
+  });
+}
+
+async function collectWechatChannels(profiles) {
+  return tryProfiles(profiles, async p => {
+    const sess = `cs_multi_wc_${p}`;
+    // 先读首页拿真实昵称、视频号ID、关注者人数
+    await oc(['--profile', p, 'browser', '--session', sess, 'open', 'https://channels.weixin.qq.com/platform'], 60000);
+    await sleep(2800);
+    const homeInfo = await evalJs(sess, `(() => {
+      if (/login/i.test(location.href)) return JSON.stringify({ needLogin: true });
+      const txt = document.body?.innerText || '';
+      if (/微信扫码登录|扫描二维码|登录视频号助手/.test(txt)) return JSON.stringify({ needLogin: true });
+      const lines = txt.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+      const idIdx = lines.findIndex(l => /^视频号ID[:：]?$/.test(l));
+      const finderId = idIdx >= 0 ? (lines[idIdx + 1] || '') : '';
+      const folLine = lines.find(l => /^关注者\\s*\\d/.test(l)) || '';
+      const folMatch = folLine.match(/(\\d+(?:\\.\\d+)?万?)/);
+      const nick = idIdx >= 2
+        ? (lines[idIdx - 1] === '申请认证' ? lines[idIdx - 2] : lines[idIdx - 1])
+        : (document.querySelector('.finder-nickname,.nickname')?.textContent?.trim() || '');
+      return JSON.stringify({ needLogin: false, nickname: nick || '锵豪边做边说', finderId, followers: folMatch ? folMatch[1] : '0' });
+    })()`, 30000, '', p);
+    if (homeInfo?.needLogin) {
+      try { await oc(['--profile', p, 'browser', '--session', sess, 'close'], 15000); } catch { /* 忽略 */ }
+      const err = new Error('微信视频号助手未登录，请先在 Chrome 扫码登录 channels.weixin.qq.com');
+      err.code = 'AUTH_REQUIRED';
+      throw err;
+    }
+
+    await oc(['--profile', p, 'browser', '--session', sess, 'open', 'https://channels.weixin.qq.com/platform/post/list'], 60000);
+    // 轮询等待 Wujie Shadow DOM 挂载完成（最多 7.5 秒）
+    let data = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await sleep(attempt === 0 ? 3200 : 1200);
+      data = await evalJs(sess, `(() => {
+        if (/login/i.test(location.href)) return JSON.stringify({ ready: true, needLogin: true });
+        const sr = document.querySelector('wujie-app')?.shadowRoot;
+        const txt = (sr ? sr.body?.innerText : document.body?.innerText) || '';
+        if (/微信扫码登录|扫描二维码|登录视频号助手/.test(txt)) return JSON.stringify({ ready: true, needLogin: true });
+        if (!sr || txt.trim().length < 30) return JSON.stringify({ ready: false });
+        // 优先按已验证的 DOM 图标语义解析：eyes-on=播放, outlined-like=小红心推荐, outlined-comment=评论, #icon-share=转发, #icon-thumb=大拇指赞
+        const domCards = [...sr.querySelectorAll('.post-feed-item, .finder-post-item, [class*=post-item]')].filter(el => el.querySelector('.post-data'));
+        const items = [];
+        for (const el of domCards.slice(0, 15)) {
+          const fullTitle = (el.querySelector('.post-title')?.textContent || '').replace(/\\s+/g, ' ').trim();
+          const dateRaw = (el.querySelector('.time-label')?.textContent || '').trim();
+          const cover = el.querySelector('img.thumb')?.getAttribute('src') || '';
+          const m = { views: '0', heart_likes: '0', comments: '0', shares: '0', thumb_likes: '0' };
+          for (const d of el.querySelectorAll('.post-data .data-item')) {
+            const cnt = (d.querySelector('.count')?.textContent || '').trim();
+            const h = d.innerHTML || '';
+            if (h.includes('eyes-on')) m.views = cnt;
+            else if (h.includes('outlined-like')) m.heart_likes = cnt;
+            else if (h.includes('outlined-comment')) m.comments = cnt;
+            else if (h.includes('icon-share')) m.shares = cnt;
+            else if (h.includes('icon-thumb')) m.thumb_likes = cnt;
+          }
+          if (fullTitle) {
+            items.push({
+              id: 'wc-' + (dateRaw || String(items.length)).replace(/[^\\d]/g, ''),
+              title: fullTitle,
+              date: dateRaw,
+              cover,
+              metrics: m
+            });
+          }
+        }
+        return JSON.stringify({ ready: true, needLogin: false, items });
+      })()`, 45000, '', p);
+      if (data && data.ready) break;
+    }
+    try { await oc(['--profile', p, 'browser', '--session', sess, 'close'], 15000); } catch { /* 忽略 */ }
+    if (!data || data.needLogin) {
+      const err = new Error('微信视频号助手未登录，请先在 Chrome 扫码登录 channels.weixin.qq.com');
+      err.code = 'AUTH_REQUIRED';
+      throw err;
+    }
+    const posts = (data.items || []).map(x => {
+      const m = x.metrics || {};
+      const heartLikes = num(m.heart_likes);
+      const thumbLikes = num(m.thumb_likes);
+      return {
+        platform: 'wechat_channels',
+        external_id: x.id,
+        title: cleanTitle(x.title) || x.title.slice(0, 140),
+        url: 'https://channels.weixin.qq.com/platform/post/list',
+        cover_url: x.cover || '',
+        published_at: normDate(x.date),
+        status: 'published',
+        duration_sec: null,
+        views: num(m.views),
+        likes: heartLikes + thumbLikes,
+        comments: num(m.comments),
+        favorites: 0,
+        shares: num(m.shares),
+        completion_5s: null, bounce_2s: null, ctr: null, avg_view_sec: null,
+        raw: {
+          desc: x.title,
+          date: x.date,
+          views: num(m.views),
+          heart_likes: heartLikes,
+          thumb_likes: thumbLikes,
+          comments: num(m.comments),
+          shares: num(m.shares)
+        }
+      };
+    });
+    return {
+      account: {
+        platform: 'wechat_channels',
+        handle: '',
+        display_name: homeInfo?.nickname || '锵豪边做边说',
+        account_id: String(homeInfo?.finderId || ''),
+        profile_url: 'https://channels.weixin.qq.com/platform/post/list',
+        followers: num(homeInfo?.followers),
+        following: 0,
+        post_count: posts.length,
+        total_views: posts.reduce((s, x) => s + (x.views || 0), 0),
+        status: 'connected',
+        raw: { finderId: homeInfo?.finderId || '', followers: num(homeInfo?.followers), count: posts.length }
+      },
+      posts
+    };
+  });
+}
+
+const MULTI_COLLECTORS = {
+  douyin: collectDouyin,
+  bilibili: collectBilibili,
+  youtube: collectYoutube,
+  x: collectX,
+  xiaohongshu: collectXiaohongshu,
+  wechat_channels: collectWechatChannels
+};
+
+async function multiStatus() {
+  const profiles = await findProfiles();
+  return { ok: true, profiles, supported: Object.keys(MULTI_COLLECTORS), version: '0.4.42' };
+}
+
+async function multiPull(body = {}) {
+  const profiles = await findProfiles();
+  const reqList = Array.isArray(body.platforms) && body.platforms.length
+    ? body.platforms.filter(k => MULTI_COLLECTORS[k])
+    : Object.keys(MULTI_COLLECTORS);
+  const accounts = [];
+  const posts = [];
+  const errors = {};
+  for (const key of reqList) {
+    try {
+      const res = await MULTI_COLLECTORS[key](profiles, body);
+      if (res?.account) accounts.push(res.account);
+      if (Array.isArray(res?.posts)) posts.push(...res.posts);
+    } catch (err) {
+      errors[key] = String(err?.message || err).slice(0, 260);
+    }
+  }
+  return { ok: true, profiles, requested: reqList, accounts, posts, errors, pulledAt: new Date().toISOString() };
+}
+
 const ROUTES = {
-  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.24' }),
+  'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.42' }),
   'GET /status': () => status(),
   'GET /progress': () => PROGRESS,
   'POST /login': () => login(),
@@ -494,6 +1093,8 @@ const ROUTES = {
     }
     return refresh(scope);
   },
+  'GET /multi/status': () => multiStatus(),
+  'POST /multi/pull': body => multiPull(body),
   'POST /benchmark-search': body => benchmarkRoute(benchmarkSearch, body),
   'POST /benchmark-list': body => benchmarkRoute(benchmarkList, body),
   'POST /own-articles': body => benchmarkRoute(ownArticles, body),

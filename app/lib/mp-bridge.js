@@ -5,7 +5,11 @@
  * 本模块只负责转发，服务端路由拿到结果后复用 importMetrics() 写库。
  * 不走境外代理：host.docker.internal 是容器到宿主机的内网地址。
  */
-const BASE = (process.env.MP_BRIDGE_URL || 'http://host.docker.internal:19826').replace(/\/$/, '');
+import fs from 'node:fs';
+
+const IN_DOCKER = fs.existsSync('/.dockerenv');
+const DEFAULT_BRIDGE = IN_DOCKER ? 'http://host.docker.internal:19826' : 'http://127.0.0.1:19826';
+const BASE = (process.env.MP_BRIDGE_URL || DEFAULT_BRIDGE).replace(/\/$/, '');
 const TOKEN = process.env.MP_BRIDGE_TOKEN || 'contentstudio-bridge-local';
 
 export function bridgeInfo() {
@@ -90,4 +94,15 @@ export function ownArticles(nickname, count = 100) {
  */
 export function chatgptImage(prompt) {
   return call('/chatgpt-image', { method: 'POST', body: { prompt }, timeout: 330000 });
+}
+
+/** 多平台浏览器桥探活（抖音 / B站 / YouTube / X / 小红书 / 视频号）。 */
+export async function multiStatus() {
+  try { return { available: true, ...(await call('/multi/status', { timeout: 15000 })) }; }
+  catch (err) { return { available: false, error: friendly(err), url: BASE }; }
+}
+
+/** 多平台只读运营数据采集：由宿主机 opencli 拉回标准化账号与作品指标。 */
+export function multiPull(opts = {}) {
+  return call('/multi/pull', { method: 'POST', body: opts, timeout: 420000 });
 }

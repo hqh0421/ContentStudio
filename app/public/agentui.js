@@ -35,6 +35,8 @@ export async function openSettings(afterSave) {
   const wx = conn.wechat || {};
   const gate = conn.gate || {};
   const disc = conn.discover || {};
+  const runner = conn.runner || { mode: 'local_cli', cli_provider: 'agy', clis: {} };
+  const cliSummary = Object.values(runner.clis || {}).map(c => `${c.id}:${c.available ? '就绪' : '未装'}`).join(' · ');
   const opts = cfg.providers.map(p =>
     `<option value="${esc(p.id)}" ${p.id === cfg.provider ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
   const preset = cfg.providers.find(p => p.id === cfg.provider) || {};
@@ -99,6 +101,23 @@ export async function openSettings(afterSave) {
         <div class="hint">只读公开榜单与订阅流，不碰桥和公众号后台。${disc.auto_last_result ? `上次：${esc(disc.auto_last_result)}` : '还没自动刷新过。'}</div></div>
     </div>
 
+    <div class="settings-group">
+      <div class="settings-h"><b>⑦ 执行引擎与视频资产库（双模）</b>${statusLine(runner.ready, runner.mode === 'qianzhi_harness' ? `商业模式 · qianzhi-harness` : `本机强脑模式 · ${esc(runner.cli_provider)} (${cliSummary})`)}</div>
+      <div class="field"><label>执行模式</label><select id="r-mode">
+        <option value="local_cli" ${runner.mode === 'local_cli' ? 'selected' : ''}>本机 CLI 强脑模式（自用：直接调本机 AGY / GPT Codex）</option>
+        <option value="qianzhi_harness" ${runner.mode === 'qianzhi_harness' ? 'selected' : ''}>商业托管模式（客户交付：接入 qianzhi-harness 多 Agent 编排）</option>
+      </select></div>
+      <div class="field"><label>本机默认 CLI</label><select id="r-cli">
+        <option value="agy" ${runner.cli_provider === 'agy' ? 'selected' : ''}>Antigravity (agy) ${runner.clis?.agy?.available ? '✅ 已检测到' : '❌ 未检测到'}</option>
+        <option value="codex" ${runner.cli_provider === 'codex' ? 'selected' : ''}>OpenAI Codex / GPT (codex) ${runner.clis?.codex?.available ? '✅ 已检测到' : '（点顶栏「连接 CLI」可一键安装）'}</option>
+      </select></div>
+      <div class="field"><label>CLI 指定模型（可选，留空走 CLI 默认）</label><input type="text" id="r-model" value="${esc(runner.cli_model || '')}" placeholder="留空即可"></div>
+      <div class="field"><label>本地视频资产工坊根目录（CreatorVideoStudio）</label><input type="text" id="r-root" value="${esc(runner.studio_root || 'D:\\AI\\creator-video-studio')}">
+        <div class="hint">${runner.studio_exists ? '✅ 目录存在，资产中台可直接扫描预览' : '⚠️ 目录未找到，请核对路径'}</div></div>
+      <div class="field"><label>商业化 qianzhi-harness 接口地址（切商业模式时必填）</label><input type="text" id="r-harness-url" value="${esc(runner.harness_url || '')}" placeholder="http://127.0.0.1:8090/api/runs"></div>
+      <div class="field"><label>qianzhi-harness Token（可选）</label><input type="password" id="r-harness-token" autocomplete="off" placeholder="${runner.harness_has_token ? '已配置，留空不修改' : '留空不填'}"></div>
+    </div>
+
     <div class="conn-test"><button class="btn btn-sm" type="button" id="conn-test">检测全部连接</button><span id="conn-result" class="view-note"></span></div>
   `;
 
@@ -146,6 +165,14 @@ export async function openSettings(afterSave) {
       settings['discover.noise_keywords'] = wrap.querySelector('#d-noise').value.trim();
       const hm = wrap.querySelector('#d-time').value.trim();
       if (/^([01]\d|2[0-3]):[0-5]\d$/.test(hm)) settings['discover.auto_time'] = hm;
+      settings['runner.mode'] = wrap.querySelector('#r-mode').value;
+      settings['runner.cli_provider'] = wrap.querySelector('#r-cli').value;
+      settings['runner.cli_model'] = wrap.querySelector('#r-model').value.trim();
+      const studioRootVal = wrap.querySelector('#r-root').value.trim();
+      if (studioRootVal) settings['runner.studio_root'] = studioRootVal;
+      settings['runner.harness_url'] = wrap.querySelector('#r-harness-url').value.trim();
+      const hToken = wrap.querySelector('#r-harness-token').value.trim();
+      if (hToken) settings['runner.harness_token'] = hToken;
       await api.post('/settings', settings);
       window.dispatchEvent(new CustomEvent('cs:settings-saved')); // 赛道词表可能变了：「今天写什么」的缓存作废
       toast('设置已保存');

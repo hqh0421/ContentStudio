@@ -2,7 +2,14 @@ import { api } from '../api.js';
 import { esc, fmt, pct, shortDate, statusLabel } from '../format.js';
 import { card, badge, empty, toast, openModal, pager, bindPager } from '../ui.js';
 
-const state = { tab: 'articles', q: '', sort: 'reads', page: 1, notice: '' };
+const state = {
+  scope: 'multi',        // multi = 全网 7 端总览 | wechat = 公众号深度分析
+  mpPlat: 'all',         // 全网表格筛选：all | wechat | douyin | ...
+  mpSort: 'views',       // views | date | interact
+  mpQ: '',
+  mpNotice: '',
+  tab: 'articles', q: '', sort: 'reads', page: 1, notice: ''
+};
 const PAGE_SIZE = 15;        // 单篇表现每页行数
 const PUB_PAGE_SIZE = 10;    // 发布记录每页行数
 
@@ -39,7 +46,523 @@ const rhythmSub = rows => {
 const SRC_COLORS = ['#E0522D', '#F2A03D', '#E0A94B', '#D8836B', '#9FB7A8', '#8CA9C7', '#C4B8AC'];
 const FOL_COLORS = ['#0A78D1', '#4A9BD8', '#7DBBE0', '#AFD2EC'];
 
+function renderScopeSwitch() {
+  return `<div class="ops-scope-bar">
+    <div class="seg-switch" role="tablist">
+      <button class="seg-btn ${state.scope === 'multi' ? 'active' : ''}" data-scope="multi">全网 7 端总览</button>
+      <button class="seg-btn ${state.scope === 'wechat' ? 'active' : ''}" data-scope="wechat">公众号深度分析</button>
+    </div>
+    <span class="muted" style="font-size:11.5px">${state.scope === 'multi' ? '宿主机 opencli 统一只读采集 · 严守不自动发布红线' : '公众号 9 类导出 + 阅读来源 + 复盘结论回流'}</span>
+  </div>`;
+}
+
+function fmtSec(sec) {
+  if (sec == null || !Number.isFinite(Number(sec))) return '';
+  const s = Math.round(Number(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function accSubtitle(a) {
+  const name = a.display_name || a.name;
+  const h = String(a.handle || '').trim();
+  if (h && h.startsWith('@')) return `${name} · ${h}`;
+  return name;
+}
+
+function accIdLine(a) {
+  const parts = [];
+  if (a.handle && a.handle.startsWith('@')) parts.push(a.handle);
+  if (a.account_id) parts.push(`ID: ${a.account_id}`);
+  return parts.join(' · ');
+}
+
+function renderDeepMetrics(p) {
+  const chips = [];
+  if (p.platform === 'xiaohongshu' && p.raw?.impressions != null) {
+    chips.push(`<span>曝光 ${fmt(p.raw.impressions)}</span>`);
+  }
+  if (p.platform === 'wechat_channels' && p.raw?.heart_likes != null) {
+    chips.push(`<span>红心 ${fmt(p.raw.heart_likes)} · 赞 ${fmt(p.raw.thumb_likes)}</span>`);
+  }
+  if (p.completion_5s != null) chips.push(`<span class="${p.completion_5s >= 0.45 ? 'hi' : ''}">5s完播 ${(p.completion_5s * 100).toFixed(1)}%</span>`);
+  if (p.bounce_2s != null) chips.push(`<span>2s跳出 ${(p.bounce_2s * 100).toFixed(0)}%</span>`);
+  if (p.ctr != null) chips.push(`<span class="${p.ctr >= 0.06 ? 'hi' : ''}">CTR ${(p.ctr * 100).toFixed(1)}%</span>`);
+  if (p.avg_view_sec != null) chips.push(`<span>均看 ${Number(p.avg_view_sec).toFixed(1)}s</span>`);
+  if (!chips.length && p.share_rate != null && p.platform === 'wechat') chips.push(`<span>分享率 ${pct(p.share_rate * 100, 2)}</span>`);
+  if (!chips.length && p.duration_sec) chips.push(`<span>时长 ${fmtSec(p.duration_sec)}</span>`);
+  return chips.length ? `<div class="mp-deep">${chips.join('')}</div>` : '<span class="muted">—</span>';
+}
+
+function fmtPctRatio(v, digits = 1) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  return `${(Number(v) * 100).toFixed(digits)}%`;
+}
+
+function openMultiPostDetail(p, meta) {
+  const deep = p.raw?.deep || {};
+  const hasDeep = Object.keys(deep).length > 0;
+  const totalInteract = (p.likes || 0) + (p.comments || 0) + (p.favorites || 0) + (p.shares || 0);
+  const interactRate = p.views > 0 ? totalInteract / p.views : null;
+  const vLabel = meta.viewLabel || '播放';
+
+  let cells;
+  if (hasDeep) {
+    cells = [
+      ['播放量', fmt(p.views)],
+      ['5 秒完播率', fmtPctRatio(deep.completion_rate_5s)],
+      ['2 秒跳出率', fmtPctRatio(deep.bounce_rate_2s)],
+      ['全片完播率', fmtPctRatio(deep.completion_rate)],
+      ['平均播放秒数', deep.avg_view_second != null ? `${Number(deep.avg_view_second).toFixed(1)} 秒` : '—'],
+      ['平均播放占比', fmtPctRatio(deep.avg_view_proportion, 2)],
+      ['封面曝光', fmt(deep.cover_show)],
+      ['封面点击率 CTR', fmtPctRatio(deep.cover_click_rate)],
+      ['粉丝观看占比', fmtPctRatio(deep.fan_view_proportion)],
+      ['主页访问', fmt(deep.homepage_visit_count)],
+      ['净吸粉', fmt(deep.subscribe_count)],
+      ['赞 / 评 / 藏 / 转', `${fmt(p.likes)} / ${fmt(p.comments)} / ${fmt(p.favorites)} / ${fmt(p.shares)}`]
+    ];
+  } else if (p.platform === 'xiaohongshu' && p.raw?.impressions != null) {
+    cells = [
+      ['观看数', fmt(p.views)],
+      ['曝光量', fmt(p.raw.impressions)],
+      ['封面点击率 CTR', fmtPctRatio(p.ctr)],
+      ['平均观看时长', p.avg_view_sec != null ? `${Number(p.avg_view_sec).toFixed(1)} 秒` : '—'],
+      ['点赞', fmt(p.likes)],
+      ['收藏', fmt(p.favorites)],
+      ['评论', fmt(p.comments)],
+      ['分享', fmt(p.shares)],
+      ['本篇涨粉', fmt(p.raw.followers_gained || 0)],
+      ['发布时间', String(p.published_at || '—').slice(0, 16)]
+    ];
+  } else if (p.platform === 'wechat_channels' && p.raw?.heart_likes != null) {
+    cells = [
+      ['播放量', fmt(p.views)],
+      ['推荐（小红心）', fmt(p.raw.heart_likes)],
+      ['点赞（大拇指）', fmt(p.raw.thumb_likes)],
+      ['评论', fmt(p.comments)],
+      ['转发分享', fmt(p.shares)],
+      ['综合互动率', interactRate != null ? fmtPctRatio(interactRate, 2) : '—'],
+      ['发布时间', String(p.published_at || '—').slice(0, 16)],
+      ['口径来源', '视频号助手 DOM']
+    ];
+  } else if (p.platform === 'x') {
+    cells = [
+      ['曝光量 (Views)', fmt(p.views)],
+      ['点赞 (Likes)', fmt(p.likes)],
+      ['转发 (Retweets)', fmt(p.shares)],
+      ['回复 (Replies)', fmt(p.comments)],
+      ['收藏 (Bookmarks)', fmt(p.favorites)],
+      ['互动率', interactRate != null ? fmtPctRatio(interactRate, 2) : '—'],
+      ['发布时间 (UTC+8)', String(p.published_at || '—').slice(0, 16)],
+      ['口径说明', '推文信息流曝光，非视频播放']
+    ];
+  } else {
+    cells = [
+      [`${vLabel}量`, fmt(p.views)],
+      ['点赞', fmt(p.likes)],
+      ['评论', fmt(p.comments)],
+      ['收藏', fmt(p.favorites)],
+      ['转发 / 分享', fmt(p.shares)],
+      ['综合互动率', interactRate != null ? fmtPctRatio(interactRate, 2) : '—'],
+      ['视频时长', p.duration_sec ? fmtSec(p.duration_sec) : '—'],
+      ['发布时间', String(p.published_at || '—').slice(0, 16)]
+    ];
+  }
+
+  const diagNotes = [];
+  if (p.platform === 'x') {
+    diagNotes.push('X 的「曝光量 (Views)」是这条推文（含外链卡片）出现在信息流/搜索里的真实展示次数，不等同于视频播放。');
+  }
+  if (p.views < 50) {
+    diagNotes.push(`当前样本量较小（< 50 ${vLabel}），仍处于冷启动首波推荐窗口，建议发完 24h 后再复刷一次看真实曲线。`);
+  } else {
+    if (hasDeep && deep.bounce_rate_2s > 0.55) diagNotes.push('2 秒跳出率偏高（> 55%），下期需进一步压紧前 2 秒反常识打断句与首帧视觉冲击。');
+    if (hasDeep && deep.completion_rate_5s >= 0.45) diagNotes.push('5 秒完播率优秀（≥ 45%），说明前 5 秒黄金钩子有效，可复用同结构。');
+    if (p.ctr != null && p.ctr >= 0.06) diagNotes.push(`封面点击率达到 ${fmtPctRatio(p.ctr)}，说明封面构图与大字钩子吸睛，可保留同风格。`);
+    if (hasDeep && deep.cover_show > 100 && deep.cover_click_rate < 0.04) diagNotes.push('封面点击率偏低（< 4%），建议增大 3:4 封面红底主标题对比度。');
+    if (interactRate != null && interactRate >= 0.05) diagNotes.push(`综合互动率达到 ${fmtPctRatio(interactRate, 1)}，表现突出，建议在评论区置顶 A/B 站队互动继续放大权重。`);
+  }
+
+  const fullDesc = p.raw?.desc || p.raw?.text || p.raw?.content || '';
+  const isExt = /^https?:\/\//i.test(p.url || '');
+  const body = `
+    <div class="detail-wrap">
+      <div class="detail-meta">
+        <span class="mp-plat-tag" style="background:${meta.color}">${esc(meta.name)}</span>
+        · ID <code>${esc(p.external_id)}</code>
+        · 发布 ${esc(String(p.published_at || '—').slice(0, 16))}
+        ${isExt ? `· <a href="${esc(p.url)}" target="_blank" rel="noopener">打开原作品 ↗</a>` : ''}
+      </div>
+      ${meta.metricNote ? `<div class="muted" style="font-size:11.5px;margin-bottom:10px">口径：${esc(meta.metricNote)}</div>` : ''}
+      ${p.cover_url ? `<img class="mp-post-cover" src="${esc(p.cover_url)}" alt="封面预览" referrerpolicy="no-referrer">` : ''}
+      <div class="detail-grid">${cells.map(([k, v]) => `<div class="detail-cell"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>
+      ${diagNotes.length ? `<div class="mp-diag"><b>自动复盘诊断：</b><br>${diagNotes.map(n => `· ${esc(n)}`).join('<br>')}</div>` : ''}
+      ${fullDesc ? `<h4 class="detail-h">原文简介 / 配文</h4><div class="mp-raw-desc">${esc(fullDesc)}</div>` : ''}
+    </div>`;
+
+  const modal = openModal({
+    title: esc(String(p.title || '作品详情').slice(0, 44)),
+    sub: `${meta.name} · 单条${meta.postLabel || '作品'}深度体检`,
+    body,
+    okText: isExt ? '打开原作品 ↗' : '关闭',
+    cancelText: '关闭',
+    width: 740,
+    onOk: () => {
+      if (isExt) window.open(p.url, '_blank', 'noopener');
+      return true;
+    }
+  });
+  if (!isExt) modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
+}
+
+function openPlatformDetail(acc, platPosts, runPull, onGoWechat) {
+  const sumLikes = platPosts.reduce((s, p) => s + (p.likes || 0), 0);
+  const sumComments = platPosts.reduce((s, p) => s + (p.comments || 0), 0);
+  const sumFavs = platPosts.reduce((s, p) => s + (p.favorites || 0), 0);
+  const sumShares = platPosts.reduce((s, p) => s + (p.shares || 0), 0);
+  const totalInteract = sumLikes + sumComments + sumFavs + sumShares;
+  const iRate = acc.total_views > 0 ? totalInteract / acc.total_views : null;
+  const vLabel = acc.viewLabel || '播放';
+  const pLabel = acc.postLabel || '作品';
+
+  const cells = [
+    ['粉丝数', fmt(acc.followers)],
+    [`已入账${pLabel}`, fmt(acc.post_count)],
+    [`累计${vLabel}`, fmt(acc.total_views)],
+    ['累计互动', `${fmt(totalInteract)}${iRate != null ? ` (${fmtPctRatio(iRate, 1)})` : ''}`],
+    ['点赞 / 评论', `${fmt(sumLikes)} / ${fmt(sumComments)}`],
+    ['收藏 / 转发', `${fmt(sumFavs)} / ${fmt(sumShares)}`],
+    ['封面规范', acc.coverSpec],
+    ['标签策略', acc.tagStyle]
+  ];
+
+  const rowsHtml = platPosts.length ? `<div class="scroll-x"><table class="ops-table">
+    <thead><tr><th>标题</th><th>发布时间</th><th>${esc(vLabel)}</th><th>赞</th><th>评</th><th>藏/转</th><th>操作</th></tr></thead>
+    <tbody>${platPosts.slice(0, 20).map((p, idx) => `<tr>
+      <td class="title-cell">${esc(String(p.title).slice(0, 36))}</td>
+      <td class="mono">${esc(String(p.published_at || '—').slice(0, 16))}</td>
+      <td class="mono"><b>${fmt(p.views)}</b></td>
+      <td class="mono">${fmt(p.likes)}</td>
+      <td class="mono">${fmt(p.comments)}</td>
+      <td class="mono">${fmt((p.favorites || 0) + (p.shares || 0))}</td>
+      <td><button class="btn btn-sm" data-modal-post="${idx}">体检</button></td>
+    </tr>`).join('')}</tbody>
+  </table></div>` : empty('该平台暂无已采集作品，点下方「立即刷新该平台」拉取');
+
+  const idLine = accIdLine(acc);
+  const body = `
+    <div class="detail-wrap">
+      <div class="detail-meta">
+        账号 <b>${esc(acc.display_name || acc.name)}</b>
+        ${idLine ? `· <code>${esc(idLine)}</code>` : ''}
+        · 状态 ${acc.status === 'connected' ? '已同步' : (acc.status === 'error' ? '待检查' : '未采集')}
+        ${acc.synced_at ? `· 上次同步 ${esc(acc.synced_at)}` : ''}
+        ${acc.profile_url ? `· <a href="${esc(acc.profile_url)}" target="_blank" rel="noopener">打开创作者后台 ↗</a>` : ''}
+      </div>
+      ${acc.metricNote ? `<div class="muted" style="font-size:11.5px;margin-bottom:10px">口径：${esc(acc.metricNote)}</div>` : ''}
+      ${acc.last_error ? `<div class="mp-err-tip" style="margin-bottom:12px">${esc(acc.last_error)}</div>` : ''}
+      <div class="detail-grid">${cells.map(([k, v]) => `<div class="detail-cell"><div class="k">${esc(k)}</div><div class="v" style="font-size:13px">${esc(v)}</div></div>`).join('')}</div>
+      <h4 class="detail-h">已入账${esc(pLabel)}明细（${platPosts.length} 条）</h4>
+      ${rowsHtml}
+    </div>`;
+
+  const modal = openModal({
+    title: `${acc.name} · 平台深度看板`,
+    sub: `${accSubtitle(acc)} · ${acc.coverSpec}`,
+    body,
+    okText: acc.id === 'wechat' ? '进入公众号深度分析 →' : '立即刷新该平台',
+    cancelText: '关闭',
+    width: 780,
+    onOk: async () => {
+      modal.close();
+      if (acc.id === 'wechat') onGoWechat();
+      else await runPull([acc.id], null);
+      return false;
+    }
+  });
+  modal.wrap.querySelectorAll('[data-modal-post]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = platPosts[Number(btn.dataset.modalPost)];
+      if (p) openMultiPostDetail(p, acc);
+    });
+  });
+}
+
+async function renderMultiView(root, params, ctx) {
+  const ov = await api.get('/multi/overview');
+  const tot = ov.totals;
+  const metaMap = new Map(ov.accounts.map(a => [a.id, a]));
+  ctx.setContext(`全网 ${tot.connectedCount}/${tot.platformCount} 端 · 播放/阅读 ${fmt(tot.totalViews)}`);
+
+  const filtered = (ov.posts || [])
+    .filter(p => state.mpPlat === 'all' || p.platform === state.mpPlat)
+    .filter(p => !state.mpQ || String(p.title || '').toLowerCase().includes(state.mpQ.toLowerCase()))
+    .slice()
+    .sort((a, b) => {
+      if (state.mpSort === 'date') return String(b.published_at || '').localeCompare(String(a.published_at || ''));
+      if (state.mpSort === 'interact') {
+        const ia = (a.likes || 0) + (a.comments || 0) + (a.favorites || 0) + (a.shares || 0);
+        const ib = (b.likes || 0) + (b.comments || 0) + (b.favorites || 0) + (b.shares || 0);
+        return ib - ia;
+      }
+      return (b.views || 0) - (a.views || 0);
+    });
+
+  // 同题多端实测对照：自动抓取 6 个新媒体视频/短贴平台最新一条作品横向对比
+  const latestByPlat = [];
+  for (const a of ov.accounts) {
+    if (a.id === 'wechat') continue;
+    const pList = (ov.posts || []).filter(p => p.platform === a.id);
+    if (!pList.length) continue;
+    const newest = pList.find(p => /2026|企业AI|落地/.test(p.title || '')) || pList[0];
+    latestByPlat.push({ acc: a, post: newest });
+  }
+  latestByPlat.sort((a, b) => (b.post.views || 0) - (a.post.views || 0));
+  const cmpMax = Math.max(1, ...latestByPlat.map(x => x.post.views || 0));
+
+  // 各平台流量分布（聚焦 6 个短视频/海外平台，避免公众号历史 105 篇把其他平台压成 0%）
+  const nonWxAccs = ov.accounts.filter(a => a.id !== 'wechat');
+  const nonWxViews = nonWxAccs.reduce((s, a) => s + (a.total_views || 0), 0);
+  const nonWxMax = Math.max(1, ...nonWxAccs.map(a => a.total_views || 0));
+
+  const lastSyncTxt = ov.lastSyncAt ? `上次全网拉数 ${esc(ov.lastSyncAt.slice(5, 16))}` : '尚未拉取外部平台数据';
+
+  root.innerHTML = `
+  ${renderScopeSwitch()}
+
+  <div class="toolbar sync-bar">
+    <div class="toolbar-left">
+      <b>全网 7 端运营指挥台</b>
+      <span class="view-note">${lastSyncTxt} · 点击任意平台卡或作品行可钻取深度指标</span>
+    </div>
+    <div class="toolbar-right">
+      <button class="btn btn-sm" id="mp-cfg-btn">账号配置</button>
+      <button class="btn btn-primary btn-sm" id="mp-sync-all">一键拉取全网数据</button>
+    </div>
+  </div>
+  <div id="mp-sync-msg">${state.mpNotice ? `<div class="run-done" style="margin-bottom:14px">${esc(state.mpNotice)}</div>` : ''}</div>
+
+  <div class="stat-row">
+    <div class="stat t-peach"><div class="stat-top"><span class="stat-ico">触达</span></div><div class="stat-num">${fmt(tot.totalViews)}</div><div class="stat-label">全网累计触达</div><div class="stat-foot">公 ${fmt(tot.wxReads ?? 0)} 阅 · 视频 ${fmt(tot.videoViews ?? 0)} 播 · X ${fmt(tot.xImpressions ?? 0)} 曝光</div></div>
+    <div class="stat t-mint"><div class="stat-top"><span class="stat-ico">互动</span></div><div class="stat-num">${fmt(tot.totalInteractions)}</div><div class="stat-label">全网总互动</div><div class="stat-foot">点赞/红心 + 评论 + 收藏 + 转发</div></div>
+    <div class="stat t-lilac"><div class="stat-top"><span class="stat-ico">作品</span></div><div class="stat-num">${fmt(tot.totalPosts)}</div><div class="stat-label">已入账作品数</div><div class="stat-foot">公众号 ${ov.accounts[0]?.post_count || 0} + 新阵地 ${tot.totalPosts - (ov.accounts[0]?.post_count || 0)}</div></div>
+    <div class="stat t-sky"><div class="stat-top"><span class="stat-ico">阵地</span></div><div class="stat-num">${tot.connectedCount}/${tot.platformCount}</div><div class="stat-label">已连通平台</div><div class="stat-foot">均经本机 opencli 只读采集</div></div>
+  </div>
+
+  <div class="mp-bento">
+    ${card('新阵地 6 端触达分布', `不含公众号存量 · 视频 ${fmt(tot.videoViews ?? 0)} 播 + X ${fmt(tot.xImpressions ?? 0)} 曝光 · 点击行快速筛选`, nonWxViews > 0
+      ? `<div class="stack-bar" title="各新平台触达占比">${nonWxAccs.filter(a => a.total_views > 0).map(a => `<i style="width:${Math.max(2, Math.round(a.total_views / nonWxViews * 100))}%;background:${a.color}" title="${esc(a.name)} ${fmt(a.total_views)} ${esc(a.viewLabel || '播放')}"></i>`).join('')}</div>`
+        + nonWxAccs.slice().sort((a, b) => b.total_views - a.total_views).map(a => {
+          const share = nonWxViews ? Math.round(a.total_views / nonWxViews * 100) : 0;
+          return `<div class="source-row" data-plat="${a.id}" style="cursor:pointer" title="${esc(a.metricNote || '')}">
+            <span class="name"><i class="dot" style="background:${a.color}"></i>${esc(a.name)}</span>
+            <div class="bar"><i style="width:${Math.round((a.total_views || 0) / nonWxMax * 100)}%;background:${a.color}"></i></div>
+            <span class="n">${fmt(a.total_views)}<span class="muted" style="font-size:10px;margin-left:2px">${esc(a.viewLabel || '播')}</span></span>
+            <span class="pct">${share}%</span>
+          </div>`;
+        }).join('')
+      : empty('点击右上角「一键拉取全网数据」生成分布图'))}
+
+    ${card('最新首发多端实测对照（点击单行看深度体检）', '按各平台真实口径标注（播放 / 观看 / 曝光），杜绝混算误读', latestByPlat.length
+      ? latestByPlat.map((x, idx) => {
+          const inter = (x.post.likes || 0) + (x.post.comments || 0) + (x.post.favorites || 0) + (x.post.shares || 0);
+          const rate = x.post.views > 0 ? `${(inter / x.post.views * 100).toFixed(1)}%` : '—';
+          const vLab = x.acc.viewLabel || '播';
+          return `<div class="mp-cmp-row" data-cmp-plat="${x.acc.id}" data-cmp-id="${esc(x.post.external_id)}" title="${esc(x.acc.metricNote || '')}">
+            <span><span class="mp-plat-tag" style="background:${x.acc.color}">${esc(x.acc.name)}</span></span>
+            <div style="min-width:0">
+              <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${idx === 0 && x.post.views > 0 ? '🏆 ' : ''}${esc(x.post.title)}</div>
+              <div class="bar" style="margin-top:4px;height:5px"><i style="width:${Math.round((x.post.views || 0) / cmpMax * 100)}%;background:${x.acc.color}"></i></div>
+            </div>
+            <span class="mono" style="text-align:right"><b>${fmt(x.post.views)}</b> ${esc(vLab)}</span>
+            <span class="mono muted" style="text-align:right">${fmt(inter)} 互</span>
+            <span class="mono" style="text-align:right;color:${inter > 0 ? 'var(--green)' : 'var(--text-3)'}">互动 ${rate}</span>
+          </div>`;
+        }).join('')
+      : empty('暂无可对比的新阵地作品'))}
+  </div>
+
+  <div class="mp-grid">
+    ${ov.accounts.map(a => {
+      const stBadge = a.status === 'connected' ? badge('已同步', 'b-green')
+        : (a.status === 'error' ? badge('待检查', 'b-rose') : badge('未采集', 'b-amber'));
+      const canPull = a.id !== 'wechat';
+      const isSel = state.mpPlat === a.id;
+      const sub = accSubtitle(a);
+      const idTip = accIdLine(a);
+      return `<div class="mp-card ${a.status === 'error' ? 'is-err' : ''} ${isSel ? 'is-selected' : ''}" style="--mp-c:${a.color}" data-open-plat="${a.id}" title="${esc(sub)}${idTip ? ` (${esc(idTip)})` : ''} · ${esc(a.metricNote || '')}">
+        <div class="mp-head">
+          <div class="mp-brand">
+            <span class="mp-ico" style="background:${a.color}">${esc(a.short)}</span>
+            <div style="min-width:0">
+              <div class="mp-name">${esc(a.name)}</div>
+              <div class="mp-handle" title="${esc(sub)}${idTip ? ` · ${esc(idTip)}` : ''}">${esc(sub)}</div>
+            </div>
+          </div>
+          ${stBadge}
+        </div>
+        <div class="mp-metrics">
+          <div class="mp-m"><div class="k">粉丝</div><div class="v">${fmt(a.followers)}</div></div>
+          <div class="mp-m"><div class="k">${esc(a.postLabel || '作品')}</div><div class="v">${fmt(a.post_count)}</div></div>
+          <div class="mp-m" title="${esc(a.metricNote || '')}"><div class="k">${esc(a.viewLabel || '播放')}</div><div class="v">${fmt(a.total_views)}</div></div>
+        </div>
+        ${a.last_error ? `<div class="mp-err-tip">${esc(a.last_error)}</div>` : ''}
+        <div class="mp-foot">
+          <span class="mp-spec" title="${esc(a.tagStyle)}">${esc(a.coverSpec)}</span>
+          <div class="mp-foot-btns">
+            ${a.status === 'error' && a.profile_url ? `<a class="btn btn-sm" href="${esc(a.profile_url)}" target="_blank" rel="noopener" data-stop="1" style="padding:2px 8px;font-size:11px">去登录 ↗</a>` : ''}
+            ${canPull
+              ? `<button class="btn btn-sm" data-pull-one="${a.id}" data-stop="1" style="padding:2px 8px;font-size:11px">刷新</button>`
+              : `<button class="btn btn-sm" data-scope="wechat" data-stop="1" style="padding:2px 8px;font-size:11px">深度 →</button>`}
+          </div>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>
+
+  ${card('全网作品表现明细', `${filtered.length} 条记录 · 各端已按真实口径标注（阅读 / 播放 / 观看 / 曝光），点「体检」查原始字段`, `
+    <div class="toolbar" style="margin-bottom:10px;gap:10px;flex-wrap:wrap">
+      <div class="mp-filters">
+        <button class="mp-chip ${state.mpPlat === 'all' ? 'active' : ''}" data-plat="all">全部 ${ov.posts.length}</button>
+        ${ov.accounts.map(a => {
+          const cnt = ov.posts.filter(p => p.platform === a.id).length;
+          return `<button class="mp-chip ${state.mpPlat === a.id ? 'active' : ''}" data-plat="${a.id}">${esc(a.name)} ${cnt}</button>`;
+        }).join('')}
+      </div>
+      <div class="toolbar-right" style="gap:8px">
+        <input class="search" type="text" id="mp-q" placeholder="搜标题…" value="${esc(state.mpQ)}" style="width:170px">
+        <select id="mp-sort" style="width:auto">
+          <option value="views" ${state.mpSort === 'views' ? 'selected' : ''}>按播放/曝光</option>
+          <option value="date" ${state.mpSort === 'date' ? 'selected' : ''}>按发布时间</option>
+          <option value="interact" ${state.mpSort === 'interact' ? 'selected' : ''}>按互动总量</option>
+        </select>
+      </div>
+    </div>
+    <div class="scroll-x"><table class="ops-table">
+      <thead><tr><th>平台</th><th>标题</th><th>发布时间</th><th>触达量</th><th>赞</th><th>评</th><th>藏/转</th><th>深度留存指标</th><th>操作</th></tr></thead>
+      <tbody>${filtered.length ? filtered.slice(0, 60).map((p, idx) => {
+        const pm = metaMap.get(p.platform) || { name: p.platform, color: '#64748b', viewLabel: '播放' };
+        const isExt = /^https?:\/\//i.test(p.url || '');
+        const link = p.url
+          ? `<a href="${esc(p.url)}" ${isExt ? 'target="_blank" rel="noopener"' : ''} style="color:inherit">${esc(p.title)}</a>`
+          : esc(p.title);
+        const likeTip = (p.platform === 'wechat_channels' && p.raw?.heart_likes != null)
+          ? ` title="小红心推荐 ${p.raw.heart_likes} + 大拇指赞 ${p.raw.thumb_likes}"` : '';
+        return `<tr>
+          <td><span class="mp-plat-tag" style="background:${pm.color}">${esc(pm.name)}</span></td>
+          <td class="title-cell">${link}</td>
+          <td class="mono">${esc(String(p.published_at || '—').slice(0, 16))}</td>
+          <td class="mono" title="${esc(pm.metricNote || '')}"><b>${fmt(p.views)}</b> <span class="muted" style="font-size:10.5px">${esc(pm.viewLabel || '播')}</span></td>
+          <td class="mono"${likeTip}>${fmt(p.likes)}</td>
+          <td class="mono">${fmt(p.comments)}</td>
+          <td class="mono">${fmt((p.favorites || 0) + (p.shares || 0))}</td>
+          <td>${renderDeepMetrics(p)}</td>
+          <td><button class="btn btn-sm" data-post-idx="${idx}">体检</button></td>
+        </tr>`;
+      }).join('') : `<tr><td colspan="9">${empty('暂无作品数据，点右上角「一键拉取全网数据」即可从 Chrome 已登录后台采集')}</td></tr>`}</tbody>
+    </table></div>
+  `)}`;
+
+  const runPull = async (platforms, triggerBtn) => {
+    const msgBox = root.querySelector('#mp-sync-msg');
+    if (triggerBtn) triggerBtn.disabled = true;
+    const label = platforms ? platforms.map(k => metaMap.get(k)?.name || k).join(' / ') : '全网 6 端';
+    msgBox.innerHTML = `<div class="run-pending" style="margin-bottom:14px">正在通过宿主机 opencli 采集「${esc(label)}」实时数据，请稍候…</div>`;
+    try {
+      const { job } = await api.post('/multi/sync', { platforms });
+      let cur = job;
+      let elapsed = 0;
+      while (cur.status === 'running' && elapsed < 360000) {
+        await new Promise(r => setTimeout(r, 2000));
+        elapsed += 2000;
+        const r = await api.get(`/multi/sync/${cur.id}`);
+        cur = r.job;
+        msgBox.innerHTML = `<div class="run-pending" style="margin-bottom:14px">正在采集「${esc(label)}」… 已耗时 ${Math.round(elapsed / 1000)}s</div>`;
+      }
+      if (cur.status === 'error') throw new Error(cur.error || '采集失败');
+      const s = cur.summary || {};
+      const errKeys = Object.keys(s.errors || {});
+      state.mpNotice = `采集完成：成功同步 ${s.accountsSynced || 0} 个平台、入库 ${s.postsSaved || 0} 条作品`
+        + (errKeys.length ? `（${errKeys.map(k => metaMap.get(k)?.name || k).join('、')} 需检查登录态）` : ' · 全部正常');
+      toast(errKeys.length ? `完成，${errKeys.length} 端需核验登录` : '全网数据已更新');
+      await render(root, params, ctx);
+    } catch (err) {
+      msgBox.innerHTML = `<div class="run-fail" style="margin-bottom:14px">${esc(err.message)}</div>`;
+      toast('采集失败：' + err.message, 'err');
+    } finally {
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  };
+
+  root.querySelectorAll('[data-stop]').forEach(el => el.addEventListener('click', e => e.stopPropagation()));
+  root.querySelectorAll('[data-scope]').forEach(el => el.addEventListener('click', () => {
+    state.scope = el.dataset.scope;
+    render(root, params, ctx);
+  }));
+  root.querySelectorAll('[data-plat]').forEach(el => el.addEventListener('click', () => {
+    state.mpPlat = state.mpPlat === el.dataset.plat && el.dataset.plat !== 'all' ? 'all' : el.dataset.plat;
+    render(root, params, ctx);
+  }));
+  root.querySelectorAll('[data-open-plat]').forEach(el => el.addEventListener('click', () => {
+    const acc = metaMap.get(el.dataset.openPlat);
+    if (!acc) return;
+    const platPosts = (ov.posts || []).filter(p => p.platform === acc.id);
+    openPlatformDetail(acc, platPosts, runPull, () => { state.scope = 'wechat'; render(root, params, ctx); });
+  }));
+  root.querySelectorAll('[data-cmp-id]').forEach(el => el.addEventListener('click', () => {
+    const p = (ov.posts || []).find(x => x.platform === el.dataset.cmpPlat && String(x.external_id) === el.dataset.cmpId);
+    const meta = metaMap.get(el.dataset.cmpPlat);
+    if (p && meta) openMultiPostDetail(p, meta);
+  }));
+  root.querySelectorAll('[data-post-idx]').forEach(el => el.addEventListener('click', () => {
+    const p = filtered[Number(el.dataset.postIdx)];
+    const meta = p ? metaMap.get(p.platform) : null;
+    if (p && meta) openMultiPostDetail(p, meta);
+  }));
+  root.querySelector('#mp-sort')?.addEventListener('change', e => {
+    state.mpSort = e.target.value;
+    render(root, params, ctx);
+  });
+  const qIn = root.querySelector('#mp-q');
+  if (qIn) {
+    let tmr = null;
+    qIn.addEventListener('input', () => {
+      clearTimeout(tmr);
+      tmr = setTimeout(() => { state.mpQ = qIn.value.trim(); render(root, params, ctx); }, 240);
+    });
+  }
+
+  root.querySelector('#mp-sync-all')?.addEventListener('click', e => runPull(null, e.currentTarget));
+  root.querySelectorAll('[data-pull-one]').forEach(el => el.addEventListener('click', e => runPull([el.dataset.pullOne], e.currentTarget)));
+
+  root.querySelector('#mp-cfg-btn')?.addEventListener('click', () => {
+    const c = ov.config || {};
+    openModal({
+      title: '多平台账号标识配置',
+      sub: '用于精准拉取各平台作品清单（只需配一次，存在本地 SQLite）',
+      okText: '保存配置',
+      body: `
+        <div class="field"><label>B 站 UID（登录态会自动识别，填了更稳）</label><input id="mc-bili" value="${esc(c.bilibiliUid || '')}" placeholder="如：520489857"></div>
+        <div class="field"><label>YouTube 频道 ID</label><input id="mc-yt" value="${esc(c.youtubeChannelId || '')}" placeholder="如：UCbqZg7map5F5LifCYF-e_lw"></div>
+        <div class="field"><label>X (Twitter) 用户名（不含 @）</label><input id="mc-x" value="${esc(c.xHandle || '')}" placeholder="如：HassanHuang0127"></div>
+      `,
+      onOk: async wrap => {
+        await api.post('/multi/config', {
+          bilibiliUid: wrap.querySelector('#mc-bili').value,
+          youtubeChannelId: wrap.querySelector('#mc-yt').value,
+          xHandle: wrap.querySelector('#mc-x').value
+        });
+        toast('多平台配置已保存');
+        await render(root, params, ctx);
+      }
+    });
+  });
+}
+
 export async function render(root, params, ctx) {
+  if (state.scope === 'multi') {
+    return renderMultiView(root, params, ctx);
+  }
   const [m, ov, ins, pubs] = await Promise.all([
     api.get('/metrics'), api.get('/overview'), api.get('/insights'), api.get('/publications')
   ]);
@@ -169,6 +692,7 @@ export async function render(root, params, ctx) {
   }
 
   root.innerHTML = `
+  ${renderScopeSwitch()}
   <div class="toolbar sync-bar">
     <div class="toolbar-left"><b>公众号运营数据</b>
       <span class="view-note">${syncNote}</span></div>
@@ -598,6 +1122,7 @@ export async function render(root, params, ctx) {
   csvInput?.addEventListener('change', () => doUpload(csvInput, null));
 
   root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => openDetail(Number(el.dataset.detail))));
+  root.querySelectorAll('[data-scope]').forEach(el => el.addEventListener('click', () => { state.scope = el.dataset.scope; render(root, params, ctx); }));
 
   root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.tab; render(root, params, ctx); }));
 

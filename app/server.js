@@ -38,6 +38,12 @@ import { fetchArticlePage, upsertBenchmarkArticle, isMpArticleUrl } from './lib/
 import { searchIntel, intelSourceList } from './lib/intel.js';
 import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
+import {
+  publicRunnerConfig, startRunnerJob, getRunnerJob, listRunnerJobs, cancelRunnerJob,
+  installLocalCli, loginLocalCli, testRunnerConnection
+} from './lib/runner.js';
+import { listVideoAssets, getVideoProjectDetail, createVideoProject, runVideoProjectGate, resolveStudioFile } from './lib/video-assets.js';
+import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const APP_VERSION = process.env.APP_VERSION || '0.4.0';
@@ -633,7 +639,9 @@ const SETTING_KEYS = new Set([
   'image.provider', 'image.model', 'image.api_key',
   'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push', 'wechat.nickname',
   'sync.auto_time', 'discover.auto_time', 'discover.track_keywords', 'discover.noise_keywords',
-  'gate.banned_words', 'gate.digest_max', 'gate.overlap_fail', 'gate.overlap_warn'
+  'gate.banned_words', 'gate.digest_max', 'gate.overlap_fail', 'gate.overlap_warn',
+  'runner.mode', 'runner.cli_provider', 'runner.cli_model', 'runner.studio_root',
+  'runner.harness_url', 'runner.harness_token'
 ]);
 
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -662,7 +670,8 @@ function connections() {
     },
     pipeline: { steps: ALL_STEPS.map(k => ({ key: k, label: STEP_LABELS[k] })) },
     gate: publicGateConfig(),
-    discover: publicDiscover()
+    discover: publicDiscover(),
+    runner: publicRunnerConfig()
   };
 }
 
@@ -1660,6 +1669,145 @@ app.get('/api/benchmark/articles/:id', (req, res) => {
 app.delete('/api/benchmark/articles/:id', (req, res) => {
   const out = db.prepare('DELETE FROM benchmark_articles WHERE id = ?').run(Number(req.params.id));
   res.json({ ok: out.changes > 0 });
+});
+
+/* ---------- 双模执行引擎（本地 CLI: agy/codex/claude ↔ 商业化 qianzhi-harness）---------- */
+
+app.get('/api/runner/config', (req, res) => {
+  res.json(publicRunnerConfig(req.query.refresh === '1'));
+});
+
+app.get('/api/runner/jobs', (req, res) => {
+  res.json({ items: listRunnerJobs(req.query.limit) });
+});
+
+app.get('/api/runner/jobs/:id', (req, res) => {
+  const job = getRunnerJob(req.params.id);
+  if (!job) return res.status(404).json({ error: '执行任务不存在' });
+  res.json(job);
+});
+
+app.post('/api/runner/dispatch', wrap(async (req, res) => {
+  const b = req.body || {};
+  const job = startRunnerJob({
+    mode: b.mode,
+    provider: b.provider,
+    skill: String(b.skill || '').trim(),
+    title: String(b.title || '').trim(),
+    prompt: String(b.prompt || '').trim(),
+    workspace: String(b.workspace || '').trim()
+  });
+  res.status(202).json(job);
+}));
+
+app.post('/api/runner/jobs/:id/cancel', (req, res) => {
+  const job = cancelRunnerJob(req.params.id);
+  if (!job) return res.status(404).json({ error: '执行任务不存在' });
+  res.json(job);
+});
+
+app.post('/api/runner/install', wrap(async (req, res) => {
+  const provider = String((req.body || {}).provider || '').trim();
+  const job = installLocalCli(provider);
+  res.status(202).json(job);
+}));
+
+app.post('/api/runner/login', wrap(async (req, res) => {
+  const provider = String((req.body || {}).provider || '').trim();
+  const job = loginLocalCli(provider);
+  res.status(202).json(job);
+}));
+
+app.post('/api/runner/test', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(await testRunnerConnection({ mode: b.mode, provider: b.provider }));
+}));
+
+/* ---------- 本地视频与 AI 资产中台（对接 CreatorVideoStudio）---------- */
+
+app.get('/api/video-assets', (req, res) => {
+  res.json(listVideoAssets());
+});
+
+app.get('/api/video-assets/project/:slug', (req, res) => {
+  res.json(getVideoProjectDetail(req.params.slug));
+});
+
+app.post('/api/video-assets/projects', wrap(async (req, res) => {
+  const b = req.body || {};
+  const created = createVideoProject({
+    slug: b.slug,
+    title: b.title,
+    productHook: b.productHook,
+    hookLine: b.hookLine,
+    tags: b.tags
+  });
+  res.status(201).json(created);
+}));
+
+app.post('/api/video-assets/project/:slug/gate', wrap(async (req, res) => {
+  const result = await runVideoProjectGate(req.params.slug);
+  res.json(result);
+}));
+
+app.get('/api/video-assets/file', (req, res) => {
+  const full = resolveStudioFile(req.query.rel);
+  const ext = path.extname(full).toLowerCase();
+  const mimeMap = {
+    '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.srt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+    '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8'
+  };
+  const mime = mimeMap[ext] || 'application/octet-stream';
+  const stat = fs.statSync(full);
+
+  if (req.headers.range && (ext === '.mp4' || ext === '.webm' || ext === '.mov')) {
+    const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range);
+    const start = m ? Number(m[1]) : 0;
+    const end = m && m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1;
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      'Content-Type': mime
+    });
+    fs.createReadStream(full, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Length': stat.size,
+    'Accept-Ranges': 'bytes',
+    'Content-Type': mime
+  });
+  fs.createReadStream(full).pipe(res);
+});
+
+/* ---------- 多平台 7 端运营数据中台（0.4.42）---------- */
+
+app.get('/api/multi/overview', (req, res) => {
+  res.json(getMultiOverview());
+});
+
+app.get('/api/multi/status', wrap(async (req, res) => {
+  res.json(await multiStatus());
+}));
+
+app.post('/api/multi/config', (req, res) => {
+  res.json({ ok: true, config: saveMultiConfig(req.body || {}) });
+});
+
+app.post('/api/multi/sync', (req, res) => {
+  const b = req.body || {};
+  const platforms = Array.isArray(b.platforms) && b.platforms.length ? b.platforms : null;
+  const job = startMultiSync(platforms);
+  res.status(202).json({ ok: true, job });
+});
+
+app.get('/api/multi/sync/:id', (req, res) => {
+  const job = getMultiSyncJob(req.params.id);
+  if (!job) return res.status(404).json({ error: '采集任务不存在或已过期' });
+  res.json({ ok: true, job });
 });
 
 /* SPA fallback */

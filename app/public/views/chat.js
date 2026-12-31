@@ -3,6 +3,10 @@ import { esc } from '../format.js';
 import { badge, toast } from '../ui.js';
 import { openSampleDetail } from './assets.js';
 import { loadBrief, briefBlock, briefRail, bindBrief } from './brief.js';
+import { openRunnerCenter, openRunnerLogModal } from '../runnerui.js';
+
+const CHAT_ENGINE_KEY = 'cs.chat.engine'; // builtin | agy | codex | claude | qianzhi_harness
+const CHAT_SKILL_KEY = 'cs.chat.skill';
 
 /* 对话（C1-③ 0.4.30 建；0.4.38 极简高级风重排）：
    居中会话列、助手文档式排版、悬浮输入卡；大脑只做听懂/派活/汇报。 */
@@ -10,8 +14,9 @@ import { loadBrief, briefBlock, briefRail, bindBrief } from './brief.js';
 let pollTimer = null;
 let sending = false;
 let pendingAtts = []; // 已上传待随消息发出的附件 {id, name, bytes}
-let pollSig = ''; // 右栏轮询上次看到的状态签名：变了才重绘对话流（任务卡、汇报、确认卡跟着更新）
+let pollSig = ''; // 后台轮询上次看到的状态签名：变了才重绘对话流（任务卡、汇报、确认卡跟着更新）
 let stickBottom = true; // 用户往上翻历史时，后台刷新不把对话流拽回底部
+let drawerOpen = false; // 历史与任务侧栏默认收起，保持 Antigravity 级极简聚焦画布
 
 const CONV_KEY = 'cs.chat.conversation_id';
 function storedConversation() { const n = Number(localStorage.getItem(CONV_KEY) || 0); return n || null; }
@@ -45,9 +50,10 @@ function renderTaskPayload(payload, tasksById) {
   const rows = ids.map(id => {
     const t = tasksById.get(id);
     if (!t) return `<div class="taskcard-row"><span class="mono">任务 #${id}</span> <span class="muted">排队中</span></div>`;
+    const note = t.error || (t.progress && t.progress !== '完成' ? t.progress : '') || (t.status === 'done' ? '' : t.kind);
     return `<div class="taskcard-row">
       <span class="mono">任务 #${t.id}</span> ${statusBadge(t.status)}
-      <span class="muted">${esc(t.progress || t.error || t.kind)}</span>
+      ${note ? `<span class="muted">${esc(note)}</span>` : ''}
       ${['queued', 'running'].includes(t.status) ? `<button class="btn btn-sm" data-task-cancel="${t.id}">取消</button>` : ''}
     </div>`;
   }).join('');
@@ -85,8 +91,7 @@ function renderMsg(m, tasksById) {
     const attRow = atts.length ? `<div class="msg-atts">${atts.map(a => `
       <a class="attach-chip" href="/api/brain/attachments/${a.id}/download" target="_blank" rel="noopener">
         <span class="grow" title="${esc(a.name)}">${esc(a.name)}</span><span class="muted">${fmtBytes(a.bytes)}</span></a>`).join('')}</div>` : '';
-    return `<div class="msg msg-user">
-      <div class="msg-meta"><span>${esc(shortTime(m.created_at))}</span></div>
+    return `<div class="msg msg-user" title="${esc(shortTime(m.created_at))}">
       <div class="msg-body">${fmtBody(m.content)}</div>
       ${attRow}
     </div>`;
@@ -97,18 +102,20 @@ function renderMsg(m, tasksById) {
   return `<div class="msg msg-brain">
     <div class="brain-avatar">CS</div>
     <div class="brain-body">
-      <div class="msg-meta"><b>大脑</b><span>${esc(shortTime(m.created_at))}</span><button class="msg-copy" title="复制这条回复">复制</button></div>
       <div class="msg-body">${fmtBody(m.content)}</div>
       ${extra}
+      <div class="msg-actions">
+        <span class="msg-time">${esc(shortTime(m.created_at))}</span>
+        <button class="msg-copy" title="复制这条回复">复制</button>
+      </div>
     </div>
   </div>`;
 }
 
 const HERO_CHIPS = [
-  '拆这条视频：https://www.bilibili.com/video/BV…',
-  '让「管」巡检一下平台',
-  '查公众号近 30 天概览',
-  '看看今天有什么值得写的'
+  '策划并制作一期新视频（横竖版 + 剪映草稿）',
+  '录一段产品官网的 25 秒纯正片演示',
+  '看看今天全网有什么值得写的选题'
 ];
 
 /** 轮询签名：任务状态、待拍板、该会话最新一条消息。任一变化都说明对话流需要重绘。 */
@@ -151,11 +158,11 @@ function railBudget(state) {
 function railConversations(convs, activeId) {
   const rows = convs.items.map(c => `
     <div class="rail-row clickable${c.id === activeId ? ' active' : ''}" data-conv="${c.id}" title="${esc(c.title || '未命名对话')}">
-      <span class="grow">${esc((c.title || '未命名对话').slice(0, 16))}</span>
+      <span class="grow">${esc((c.title || '未命名对话').slice(0, 18))}</span>
       <span class="muted" style="font-size:10.5px;flex:0 0 auto">${c.message_count}条</span>
     </div>`).join('');
   return `<div class="rail-card" id="rail-history">
-    <div class="rail-title"><span>对话历史</span><button class="btn btn-sm" id="conv-new">＋ 新对话</button></div>
+    <div class="rail-title"><span>对话历史</span></div>
     ${rows || '<div class="rail-empty">还没有对话。</div>'}</div>`;
 }
 
@@ -164,64 +171,105 @@ export async function render(root, params, ctx) {
   const keepInput = root.querySelector('#chat-input')?.value || '';
 
   const storedId = storedConversation();
-  const [msgs, state, convs, cfg, brief] = await Promise.all([
+  const [msgs, state, convs, cfg, brief, runnerCfg] = await Promise.all([
     api.get('/brain/messages' + (storedId ? `?conversation_id=${storedId}` : '')),
     api.get('/brain/state' + (storedId ? `?conversation_id=${storedId}` : '')),
     api.get('/brain/conversations'),
     api.get('/agent/config').catch(() => ({ data: { config: {} } })),
-    loadBrief()
+    loadBrief(),
+    api.get('/runner/config').catch(() => ({ mode: 'local_cli', cli_provider: 'agy', clis: {} }))
   ]);
+  const activeEngine = localStorage.getItem(CHAT_ENGINE_KEY) || (runnerCfg.ready ? (runnerCfg.mode === 'qianzhi_harness' ? 'qianzhi_harness' : runnerCfg.cli_provider) : 'builtin');
+  const activeSkill = localStorage.getItem(CHAT_SKILL_KEY) || '';
   const activeId = (storedId && convs.items.some(c => c.id === storedId)) ? storedId : (msgs.conversationId || null);
   localStorage.setItem(CONV_KEY, String(activeId || ''));
   const modelName = cfg.data?.config?.model || '';
   const tasksById = new Map(state.tasks.map(t => [t.id, t]));
 
-  // 空会话：欢迎语 + 今天写什么（完整块）；有消息的会话：候选放右栏紧凑卡，不挤对话流
+  const activeConv = convs.items.find(c => c.id === activeId);
+  const convTitle = activeConv?.title || (msgs.items.length ? '当前对话' : '新对话');
+  const runningCnt = state.tasks.filter(t => ['queued', 'running'].includes(t.status)).length;
+  const pendingDecCnt = state.decisions.length;
+  const drawerBadge = runningCnt
+    ? `<i class="r-dot on" style="width:6px;height:6px;flex:0 0 6px"></i>${runningCnt} 进行中`
+    : (pendingDecCnt ? `<i class="r-dot warn" style="width:6px;height:6px;flex:0 0 6px"></i>${pendingDecCnt} 待确认` : `${convs.items.length} 条会话`);
+
+  // 空会话：Antigravity 式极简居中欢迎态，不堆大卡片
   const feed = msgs.items.length
     ? msgs.items.map(m => renderMsg(m, tasksById)).join('')
     : `<div class="chat-hero">
         <div class="chat-hero-mark">CS</div>
-        <h3>今天写什么？</h3>
-        <p>贴一条 B 站链接说「拆这条」，或者让「管」巡检平台、「数」查公众号数据——发完我来派活与汇报。</p>
+        <h3>今天想推进什么？</h3>
+        <p>直接发指令即可派活，支持粘贴截图、拖入附件，或随时展开右上角查看历史与任务。</p>
         <div class="chat-chips">${HERO_CHIPS.map(p => `<button class="chat-chip" data-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
-        ${briefBlock(brief)}
       </div>`;
 
   // 重绘前记下输入框是否有焦点、对话流滚在哪，重绘后还原（后台刷新不打断正在输入的人）
   const prevFeed = root.querySelector('#chat-feed');
-  if (!prevFeed) stickBottom = true; // 刚进对话页（别的页跳过来、或面板按钮刚派了活）：从最新一条看起
+  if (!prevFeed) stickBottom = true;
   const prevTop = prevFeed ? prevFeed.scrollTop : 0;
   const hadFocus = prevFeed && document.activeElement?.id === 'chat-input';
 
   root.innerHTML = `
-    <div class="chat-layout">
+    <div class="chat-layout ${drawerOpen ? 'drawer-open' : ''}">
       <section class="chat-main">
+        <div class="chat-subbar">
+          <div class="chat-subbar-left">
+            <span class="chat-conv-title" title="${esc(convTitle)}">${esc(convTitle.slice(0, 32))}</span>
+          </div>
+          <div class="chat-subbar-right">
+            <button class="chat-ghost-btn" id="conv-new" title="开启全新对话">＋ 新对话</button>
+            <button class="chat-ghost-btn ${drawerOpen ? 'active' : ''}" id="chat-drawer-toggle" title="展开/收起对话历史、任务账与今日选题">
+              <span>历史与任务</span>
+              <span class="chat-pill-meta">${drawerBadge}</span>
+            </button>
+          </div>
+        </div>
+
         <div class="chat-feed" id="chat-feed"><div class="chat-col">${feed}</div></div>
-        <div class="chat-composer">
-          ${attChipsHtml()}
-          <textarea id="chat-input" rows="1" placeholder="给大脑派活…（可粘贴截图或拖入附件，/ 后跟指令）">${esc(keepInput)}</textarea>
-          <div class="composer-foot">
-            <div class="composer-left">
-              <button class="composer-iconbtn" id="attach-add" title="添加附件（图片 / 文档 / 音视频）">＋</button>
-              <input type="file" id="attach-file" multiple hidden>
-              <button class="composer-iconbtn mic" id="attach-mic" disabled title="语音输入（ASR）即将开放">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-              </button>
-            </div>
-            <div class="composer-right">
-              <span class="composer-model" title="当前模型">${esc(modelName)}</span>
-              <span class="composer-context">会话 #${activeId ?? '—'} · Enter 发送 · 改稿与发布由你拍板</span>
-              <button class="composer-send" id="chat-send" title="发送" ${sending ? 'disabled' : ''}>↑</button>
+
+        <div class="chat-dock">
+          <div class="chat-composer">
+            ${attChipsHtml()}
+            <textarea id="chat-input" rows="1" placeholder="发消息给大脑…（Enter 发送，Shift+Enter 换行，支持粘贴图片）">${esc(keepInput)}</textarea>
+            <div class="composer-foot">
+              <div class="composer-left">
+                <button class="composer-iconbtn" id="attach-add" title="添加附件（图片 / 文档 / 音视频）">＋</button>
+                <input type="file" id="attach-file" multiple hidden>
+                <select class="chat-ghost-sel" id="chat-engine" title="切换执行大脑">
+                  <option value="agy" ${activeEngine === 'agy' ? 'selected' : ''}>本机 AGY${runnerCfg.clis?.agy?.available ? '' : ' (未装)'}</option>
+                  <option value="codex" ${activeEngine === 'codex' ? 'selected' : ''}>本机 Codex${runnerCfg.clis?.codex?.available ? '' : ' (未装)'}</option>
+                  <option value="qianzhi_harness" ${activeEngine === 'qianzhi_harness' ? 'selected' : ''}>商业 Harness</option>
+                  <option value="builtin" ${activeEngine === 'builtin' ? 'selected' : ''}>内置大脑${modelName ? ` · ${esc(modelName)}` : ''}</option>
+                </select>
+                ${activeEngine !== 'builtin' ? `<select class="chat-ghost-sel" id="chat-skill" title="可选：限定技能">
+                  <option value="" ${activeSkill === '' ? 'selected' : ''}>自动技能</option>
+                  <option value="video-studio-pipeline" ${activeSkill === 'video-studio-pipeline' ? 'selected' : ''}>视频全链路</option>
+                  <option value="agent-demo-video" ${activeSkill === 'agent-demo-video' ? 'selected' : ''}>产品录屏</option>
+                  <option value="video-publish-gate" ${activeSkill === 'video-publish-gate' ? 'selected' : ''}>发布闸门</option>
+                  <option value="wx-article-pipeline" ${activeSkill === 'wx-article-pipeline' ? 'selected' : ''}>公众号流水线</option>
+                </select>` : ''}
+              </div>
+              <div class="composer-right">
+                <button class="composer-send" id="chat-send" title="发送（Enter）" ${sending ? 'disabled' : ''}>↑</button>
+              </div>
             </div>
           </div>
         </div>
       </section>
-      <aside class="chat-rail">
-        ${msgs.items.length ? briefRail(brief) : ''}
-        ${railConversations(convs, activeId)}
-        ${railTasks(state)}
-        ${railDecisions(state)}
-        ${railBudget(state)}
+
+      <aside class="chat-drawer" id="chat-drawer" aria-hidden="${drawerOpen ? 'false' : 'true'}">
+        <div class="chat-drawer-head">
+          <b>历史与任务</b>
+          <button class="chat-ghost-btn" id="chat-drawer-close" title="收起侧栏">✕</button>
+        </div>
+        <div class="chat-drawer-body">
+          ${railConversations(convs, activeId)}
+          ${railTasks(state)}
+          ${state.decisions.length ? railDecisions(state) : '<div id="rail-decisions" hidden></div>'}
+          ${briefRail(brief)}
+          ${railBudget(state)}
+        </div>
       </aside>
     </div>`;
 
@@ -238,7 +286,13 @@ export async function render(root, params, ctx) {
 
   const inputEl = root.querySelector('#chat-input');
   const sendBtn = root.querySelector('#chat-send');
-  const autoSize = () => { if (!inputEl) return; inputEl.style.height = 'auto'; inputEl.style.height = Math.min(inputEl.scrollHeight, 180) + 'px'; };
+  const autoSize = () => {
+    if (!inputEl) return;
+    inputEl.style.height = 'auto';
+    const next = Math.min(inputEl.scrollHeight, 160);
+    inputEl.style.height = next + 'px';
+    inputEl.style.overflowY = inputEl.scrollHeight > 160 ? 'auto' : 'hidden';
+  };
   const syncSend = () => { if (sendBtn) sendBtn.disabled = sending || (!(inputEl?.value || '').trim() && !pendingAtts.length); };
   if (inputEl) {
     autoSize(); syncSend();
@@ -293,9 +347,41 @@ export async function render(root, params, ctx) {
     }));
   }
 
+  root.querySelector('#chat-engine')?.addEventListener('change', (e) => {
+    localStorage.setItem(CHAT_ENGINE_KEY, e.target.value);
+    refresh();
+  });
+  root.querySelector('#chat-skill')?.addEventListener('change', (e) => {
+    localStorage.setItem(CHAT_SKILL_KEY, e.target.value);
+  });
+  root.querySelector('#chat-cli-mgr')?.addEventListener('click', () => openRunnerCenter(refresh));
+
   root.querySelector('#chat-send')?.addEventListener('click', async () => {
     const text = (inputEl?.value || '').trim();
     if ((!text && !pendingAtts.length) || sending) return;
+    const pickedEngine = root.querySelector('#chat-engine')?.value || 'builtin';
+    if (pickedEngine !== 'builtin') {
+      const pickedSkill = root.querySelector('#chat-skill')?.value || '';
+      sending = true;
+      if (sendBtn) sendBtn.disabled = true;
+      try {
+        const job = await api.post('/runner/dispatch', {
+          mode: pickedEngine === 'qianzhi_harness' ? 'qianzhi_harness' : 'local_cli',
+          provider: pickedEngine,
+          skill: pickedSkill,
+          title: text.slice(0, 36),
+          prompt: text
+        });
+        if (inputEl) { inputEl.value = ''; autoSize(); }
+        toast(`已派发给 ${pickedEngine.toUpperCase()}（${job.id}）`);
+        openRunnerLogModal(job.id, { title: `${pickedEngine.toUpperCase()} 执行中 · ${text.slice(0, 24)}`, onDone: refresh });
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+      sending = false;
+      syncSend();
+      return;
+    }
     sending = true;
     stickBottom = true;
     if (sendBtn) sendBtn.disabled = true;
@@ -334,7 +420,19 @@ export async function render(root, params, ctx) {
     try { await navigator.clipboard.writeText(txt); toast('已复制'); } catch { toast('复制失败', 'err'); }
   }));
 
-  root.querySelector('#conv-new')?.addEventListener('click', async () => {
+  const toggleDrawer = (force) => {
+    drawerOpen = typeof force === 'boolean' ? force : !drawerOpen;
+    const lay = root.querySelector('.chat-layout');
+    const dr = root.querySelector('#chat-drawer');
+    const btn = root.querySelector('#chat-drawer-toggle');
+    lay?.classList.toggle('drawer-open', drawerOpen);
+    btn?.classList.toggle('active', drawerOpen);
+    dr?.setAttribute('aria-hidden', drawerOpen ? 'false' : 'true');
+  };
+  root.querySelector('#chat-drawer-toggle')?.addEventListener('click', () => toggleDrawer());
+  root.querySelector('#chat-drawer-close')?.addEventListener('click', () => toggleDrawer(false));
+
+  root.querySelectorAll('#conv-new').forEach(btn => btn.addEventListener('click', async () => {
     try {
       const r = await api.post('/brain/conversations', {});
       localStorage.setItem(CONV_KEY, String(r.id));
@@ -342,7 +440,7 @@ export async function render(root, params, ctx) {
       toast(`已开新对话 #${r.id}，上下文从零开始`);
       refresh();
     } catch (err) { toast(err.message, 'err'); }
-  });
+  }));
 
   // 事件委托：右栏每 6 秒被整块换掉，绑在按钮上的监听会随旧元素一起失效，所以统一挂在布局容器上
   root.querySelector('.chat-layout').addEventListener('click', async (e) => {

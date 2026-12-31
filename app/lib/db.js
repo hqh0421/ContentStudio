@@ -464,6 +464,70 @@ ensureColumn('discover_items', 'matched', "matched TEXT NOT NULL DEFAULT '[]'");
 
 /* 发现爆款表（C3 0.4.32）建在上方建表段内 */
 
+/* 双模外部执行任务账：本地 CLI（agy / codex / claude）与商业化 qianzhi-harness 共用 */
+db.exec(`
+CREATE TABLE IF NOT EXISTS runner_jobs (
+  id TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'local_cli',
+  provider TEXT NOT NULL DEFAULT 'agy',
+  skill TEXT DEFAULT '',
+  title TEXT DEFAULT '',
+  workspace TEXT DEFAULT '',
+  prompt TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  exit_code INTEGER,
+  log_text TEXT DEFAULT '',
+  error TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_runner_jobs_created ON runner_jobs(created_at DESC);
+
+/* 多平台运营总账（0.4.42）：抖音 / 视频号 / 小红书 / B站 / YouTube / X 统一落库，
+   公众号继续以既有 articles + metrics_* 为唯一真源并在查询层聚合。 */
+CREATE TABLE IF NOT EXISTS platform_accounts (
+  platform TEXT PRIMARY KEY,
+  handle TEXT DEFAULT '',
+  display_name TEXT DEFAULT '',
+  account_id TEXT DEFAULT '',
+  profile_url TEXT DEFAULT '',
+  followers INTEGER DEFAULT 0,
+  following INTEGER DEFAULT 0,
+  post_count INTEGER DEFAULT 0,
+  total_views INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'idle',
+  last_error TEXT DEFAULT '',
+  raw_json TEXT DEFAULT '{}',
+  synced_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS platform_posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT DEFAULT '',
+  cover_url TEXT DEFAULT '',
+  published_at TEXT DEFAULT '',
+  status TEXT DEFAULT 'published',
+  duration_sec INTEGER,
+  views INTEGER DEFAULT 0,
+  likes INTEGER DEFAULT 0,
+  comments INTEGER DEFAULT 0,
+  favorites INTEGER DEFAULT 0,
+  shares INTEGER DEFAULT 0,
+  completion_5s REAL,
+  bounce_2s REAL,
+  ctr REAL,
+  avg_view_sec REAL,
+  raw_json TEXT DEFAULT '{}',
+  synced_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(platform, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_platform_posts_plat ON platform_posts(platform, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_platform_posts_views ON platform_posts(views DESC);
+`);
+
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   return row ? row.value : fallback;
