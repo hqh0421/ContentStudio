@@ -110,6 +110,7 @@ export async function openSettings(afterSave) {
       <div class="field"><label>本机默认 CLI</label><select id="r-cli">
         <option value="agy" ${runner.cli_provider === 'agy' ? 'selected' : ''}>Antigravity (agy) ${runner.clis?.agy?.available ? '✅ 已检测到' : '❌ 未检测到'}</option>
         <option value="codex" ${runner.cli_provider === 'codex' ? 'selected' : ''}>OpenAI Codex / GPT (codex) ${runner.clis?.codex?.available ? '✅ 已检测到' : '（点顶栏「连接 CLI」可一键安装）'}</option>
+        <option value="codebuddy" ${runner.cli_provider === 'codebuddy' ? 'selected' : ''}>腾讯 WorkBuddy Code ${runner.clis?.codebuddy?.available ? '· 已安装' : '· 未安装'}</option>
       </select></div>
       <div class="field"><label>CLI 指定模型（可选，留空走 CLI 默认）</label><input type="text" id="r-model" value="${esc(runner.cli_model || '')}" placeholder="留空即可"></div>
       <div class="field"><label>本地视频资产工坊根目录（CreatorVideoStudio）</label><input type="text" id="r-root" value="${esc(runner.studio_root || 'D:\\AI\\creator-video-studio')}">

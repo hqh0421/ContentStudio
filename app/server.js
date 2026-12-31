@@ -1692,6 +1692,12 @@ app.delete('/api/benchmark/articles/:id', (req, res) => {
 
 /* ---------- 双模执行引擎（本地 CLI: agy/codex/claude ↔ 商业化 qianzhi-harness）---------- */
 
+function codebuddyLocalOnly(req,res,next){
+  const explicit=req.body?.provider;
+  const provider=explicit||publicRunnerConfig().cli_provider;
+  if(provider!=='codebuddy')return next();
+  return localNativeRequest(req,res,next);
+}
 app.get('/api/runner/config', (req, res) => {
   res.json(publicRunnerConfig(req.query.refresh === '1'));
 });
@@ -1706,7 +1712,7 @@ app.get('/api/runner/jobs/:id', (req, res) => {
   res.json(job);
 });
 
-app.post('/api/brain/cli-chat', wrap(async (req, res) => {
+app.post('/api/brain/cli-chat', codebuddyLocalOnly, wrap(async (req, res) => {
   const b = req.body || {};
   const text = String(b.text || '').trim();
   const attIds = Array.isArray(b.attachment_ids) ? b.attachment_ids.map(Number).filter(Boolean) : [];
@@ -1731,7 +1737,7 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
   // 原生会话续接（与 Orca / AGY CLI 相同原理）：每个 ContentStudio 会话绑定自己的原生 CLI session_id，
   // 后续轮次直接 --resume 续接，零手工拼提示词、完整保留工具记忆与服务端 prompt cache。
   const sessKey = `conv.cli_session.${cid}.${useProvider}`;
-  const savedSessionId = useMode === 'local_cli' ? String(getSetting(sessKey, '') || '').trim() : '';
+  const savedSessionId = useMode === 'local_cli' && useProvider!=='codebuddy' ? String(getSetting(sessKey, '') || '').trim() : '';
   if (useMode === 'local_cli' && db.prepare("SELECT 1 FROM settings WHERE key LIKE ? AND value='1' LIMIT 1").get(`conv.cli_deleted.${cid}.%`)) {
     return res.status(409).json({ error: '这条对话已开始清理原生会话，请先完成删除或新建对话' });
   }
@@ -1742,7 +1748,10 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
 
   let cliPrompt = `${text || '请查看附带文件'}${attBlock}`;
   // 仅当还没有原生 session_id 且该会话已有内置大脑历史消息时，首轮附带极简上下文交接
-  if (!savedSessionId) {
+  if(useProvider==='codebuddy'){
+    const prevMsgs=listMessages(cid,16).filter(m=>m.content&&(m.role==='user'||m.role==='brain')).slice(-12);
+    if(prevMsgs.length){const ctx=prevMsgs.map(m=>({role:m.role==='brain'?'assistant':'user',content:String(m.content).slice(0,1200)}));cliPrompt='当前对话的本地历史（仅用于理解上下文）：\n'+JSON.stringify(ctx)+'\n\n当前用户消息：'+cliPrompt;}
+  }else if (!savedSessionId) {
     const prevMsgs = listMessages(cid, 8).filter(m => m.content && (m.role === 'user' || m.role === 'brain')).slice(-4);
     if (prevMsgs.length) {
       const ctxLines = prevMsgs.map(m => `${m.role === 'user' ? '用户' : '助手'}：${String(m.content).slice(0, 260)}`).join('\n');
@@ -1756,7 +1765,7 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
   );
 
   const saveSession = (sid) => {
-    if (sid && useMode === 'local_cli') setSetting(sessKey, String(sid).trim());
+    if (sid && useMode === 'local_cli' && useProvider!=='codebuddy') setSetting(sessKey, String(sid).trim());
   };
 
   const job = startRunnerJob({
@@ -1799,7 +1808,7 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
   });
 }));
 
-app.post('/api/runner/dispatch', wrap(async (req, res) => {
+app.post('/api/runner/dispatch', codebuddyLocalOnly, wrap(async (req, res) => {
   const b = req.body || {};
   const job = startRunnerJob({
     mode: b.mode,
@@ -1818,19 +1827,19 @@ app.post('/api/runner/jobs/:id/cancel', (req, res) => {
   res.json(job);
 });
 
-app.post('/api/runner/install', wrap(async (req, res) => {
+app.post('/api/runner/install', codebuddyLocalOnly, wrap(async (req, res) => {
   const provider = String((req.body || {}).provider || '').trim();
   const job = installLocalCli(provider);
   res.status(202).json(job);
 }));
 
-app.post('/api/runner/login', wrap(async (req, res) => {
+app.post('/api/runner/login', codebuddyLocalOnly, wrap(async (req, res) => {
   const provider = String((req.body || {}).provider || '').trim();
   const job = loginLocalCli(provider);
   res.status(202).json(job);
 }));
 
-app.post('/api/runner/test', wrap(async (req, res) => {
+app.post('/api/runner/test', codebuddyLocalOnly, wrap(async (req, res) => {
   const b = req.body || {};
   res.json(await testRunnerConnection({ mode: b.mode, provider: b.provider }));
 }));

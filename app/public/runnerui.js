@@ -132,7 +132,7 @@ export async function openRunnerCenter(afterChange) {
       <div class="mode-grid">
         <div class="mode-card ${isLocal ? 'active' : ''}" data-pick-mode="local_cli">
           <div class="mode-title"><span>⚡ 本机强脑 CLI</span>${isLocal ? badge('使用中', 'b-primary') : ''}</div>
-          <div class="mode-desc">直接调用本机已装的 AGY / GPT Codex CLI 与全套本地 Skills，自用算力天花板。</div>
+          <div class="mode-desc">直接调用本机已装的 AGY / GPT Codex / WorkBuddy CLI 与全套本地 Skills，自用算力天花板。</div>
         </div>
         <div class="mode-card ${!isLocal ? 'active' : ''}" data-pick-mode="qianzhi_harness">
           <div class="mode-title"><span>🧠 内嵌 Qianzhi-Harness SDK</span>${!isLocal ? badge('使用中', 'b-primary') : ''}</div>
@@ -263,7 +263,7 @@ export async function openRunnerCenter(afterChange) {
         const job = await api.post('/runner/login', { provider: id });
         openRunnerLogModal(job.id, {
           title: `登录授权 · ${id.toUpperCase()} CLI`,
-          sub: '请在弹出的浏览器窗口完成授权（若未自动弹窗可点击下方日志中的链接）',
+          sub: id==='codebuddy'?'请在弹出的官方终端选择登录站点并完成认证；终端已打开不代表登录成功，回来后点测连通。':'请在弹出的浏览器窗口完成授权（若未自动弹窗可点击下方日志中的链接）',
           onDone: async () => { await paint(true); syncTop(); }
         });
       } catch (err) { toast(err.message, 'err'); }
