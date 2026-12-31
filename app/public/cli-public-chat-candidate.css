@@ -1,0 +1,19 @@
+/* Scoped, opt-in public CLI message view. No existing layout override. */
+.cli-public-chat { min-width: 0; max-width: 100%; }
+.cli-public-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 12.5px; }
+.cli-public-engine { font-weight: 650; color: var(--text-2, #62574d); }
+.cli-public-state { color: var(--text-3, #88796b); }
+.cli-public-state[data-state="running"] { color: var(--primary-dark, #ad3c1f); }
+.cli-public-state[data-state="done"] { color: #167b60; }
+.cli-public-state[data-state="unknown"], .cli-public-state[data-state="failed"] { color: #a35a08; }
+.cli-public-stop { margin-left: auto; }
+.cli-public-stop[disabled] { opacity: .5; cursor: default; }
+.cli-public-answer { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; color: var(--text, #28211d); font-size: 14px; }
+.cli-public-answer:empty { display: none; }
+.cli-public-activity { margin: 4px 0 9px; max-width: 100%; color: var(--text-3, #88796b); font-size: 12px; }
+.cli-public-activity summary { cursor: pointer; width: fit-content; max-width: 100%; }
+.cli-public-events { list-style: none; padding: 0 0 0 13px; margin: 7px 0 0; border-left: 1px solid var(--line, #e9d9cb); }
+.cli-public-events li { padding: 3px 0; line-height: 1.4; overflow-wrap: anywhere; }
+.cli-public-notice { margin-top: 8px; font-size: 12px; color: #9b5d19; line-height: 1.5; overflow-wrap: anywhere; }
+.cli-public-usage { margin-top: 6px; font-size: 11.5px; color: var(--text-3, #88796b); line-height: 1.5; overflow-wrap: anywhere; }
+.cli-public-chat [hidden] { display: none !important; }
