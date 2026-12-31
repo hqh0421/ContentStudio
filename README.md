@@ -1,134 +1,113 @@
-# ContentStudio · 自媒体运营创作工作台（真实 SOP 对齐版）
+<p align="center">
+  <img src="app/public/brand/logo.svg" width="84" height="84" alt="ContentStudio Logo">
+</p>
 
-**五大模块工作台** · 首版自用内部工具 · 平台：微信公众号 + 小红书 · 2026-11-14 · 由 v1 混合版拆分而来（v1 已合并清理） · **v1.4 结果导向 + 成稿预览 + 站外信源 + 暖色视觉**
+<h1 align="center">ContentStudio</h1>
 
-> 与 `GEO-Scope` 是两个平级独立产品，通过 `ContentOS-Shared` 的交接单契约联动。本产品**不含**可见度评分算法、AI 平台采集、信源监测看板。
->
-> **v1.1 变更**：创作主干换成真实 SOP 阶段 0 / 1 / 2 / 2b / 3–4 并行 / 5 / 6；发布闸门从流水线内 **P5 移到发布日 D-1**，检查项由 7 类扩为脚本 10 项 + 人工 3 项；新增发布 SOP 四阶段、回流四步、选题库 A–F 六分区、配置区占位符与 4 条口径冲突登记。逐节点依据见 `docs/business/真实SOP对照与产品映射.md`。
->
-> **v1.3 变更**：11 段视图收敛为**总览 / 选题 / 创作 / 运营**四个大模块；新增 10 个数据源与 5 类对标账号、选题 Agent 的多源参考依据、公众号数据分析 + 分析 Agent 结论回流、8 个 Agent 接力创作流水线；视觉密度再降一档。对标依据见 `docs/product/competitive-analysis/自媒体创作运营产品对标-2026-11-14.md`，落地决策见 `docs/product/.ompm/competitive-analysis.json`。
->
-> **v1.4 变更**：① 界面不再展示 Agent 数量与分工，只呈现稿件、素材、指标、结论与闸门结果；② 新增**成稿预览**（公众号手机框 / 小红书 3:4）与**素材模块**（站外内容流、拆解、收藏、转选题）；③ 数据源扩到 20 个，接入 X、Reddit、Discord、YouTube、Hacker News、Product Hunt、Threads、Bluesky、Substack、Google Trends，按官方限制标注「已接入 / 需审批 / 待接入」；④ 视觉换成暖色编辑部创作台。信源依据见 `docs/product/competitive-analysis/海外内容源接入可行性-2026-11-14.md`。
->
-> **v1.5 变更（2026-12-08 立项，待拍板）**：视频动效创作能力——完成 Vibe Motion 开源选型调研（`docs/research/`），产出独立模块 PRD（`docs/product/prd/content-studio-video-2026-12-08-v1.0.md`），拟把内容类型从图文扩展到视频号 / 抖音 / 小红书视频。内容形态、首期范围、PRD 章节三项已提问待答复；「是否安装 skill」已确认——HyperFrames 核心 6 个 skill 与讲解导演 skill 已装到用户级 skills 目录并验证到抽帧截图；ffprobe 已于 2026-12-09 补装，标准 render 仍未验证（记录见模块 PRD 附录 D）。PRD 附录 B 另列公司规模与对外交付、配音供应商等待确认项；本轮只做调研、PRD 与 skill 安装，不写产品代码。同日完成 16 条头部 UP 主视频的动效拆解，产出可进素材库的**文字配方库**（`docs/research/motion-teardown/`，不含任何画面素材）。
+<p align="center">
+  <strong>Local-First AI Content Creation &amp; 7-Platform Operations Studio</strong><br>
+  Zero-server SQLite persistence · Embedded <a href="https://github.com/hqh0421/qianzhi-harness">Qianzhi-Harness</a> SDK (BYOK) · Native Windows Installer
+</p>
 
-## 已落地：运行版 0.4.41（2026-12-10）
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a> | <a href="https://gitee.com/xiaohuanghexiaofu/ContentStudio">Gitee 镜像</a> | <a href="https://github.com/hqh0421/ContentStudio/releases">Download Windows Installer</a>
+</p>
 
-版本号以根目录 `VERSION` 为准；逐版变更见 `docs/ops/release-map.md`。
+---
 
-- **代码**：`app/`（Node 22 + Express 5 + SQLite + 原生 ES 模块单页应用，无前端构建链）。
-- **访问**：`http://127.0.0.1:8787`（Docker 容器 `contentstudio:<版本>`，数据卷 `app/data`，默认只绑本机）。
-- **打开就是对话**：对话大脑（`app/lib/brain.js`）是统一入口——贴 B 站链接说「拆这条」、问公众号数据、问「今天写什么」，它把活派给七个内嵌 agent（拆 / 找 / 定 / 写 / 发 / 管 / 数），在任务账里跟踪进度并汇报。大脑自己不写业务数据；发布类动作必须出确认卡，由你点确认才执行。设计见 `docs/architecture/05-对话大脑与任务账.md`。
-- **每天的开场**：「今天写什么」——赛道内热点聚成的候选方向 + 账号类型表现（样本小的类不下结论），一键转选题；对话页空状态、右栏、总览页都有。
-- **真实数据**：公众号文章 / 指标 / 发布记录 / 评论（后台导出 CSV 导入，或经宿主机桥走后台会话取数）；B 站公开榜单与 AI 订阅流热点。口径：不补 0、不覆盖、不编数。
-- **可写闭环**：新建 / 编辑草稿（自动保存）→ 站内预览 → D-1 闸门（六项脚本检查由服务端判定，人工项逐项确认）→ 发布登记 → 数据结论采纳。
-- **两台机器**：代码靠 git 同步，`app/data` 各机独立；一台有 Docker Desktop、公众号桥和媒体工具，另一台只有代码。`scripts\doctor.cmd` 逐项体检并给出修复命令。
+## Why ContentStudio?
 
-```bat
-cd /d D:\AI\ContentStudio
-scripts\start-contentstudio.cmd          一键：Docker → 构建镜像 → 起容器 → 起宿主机桥 → 打开浏览器
-scripts\doctor.cmd                       体检：代码 / 镜像 / 容器 / 平台 / 桥 / 工具 / 凭据 / 自启
-cd app && npm run check && npm run smoke  改代码后：静态检查 + 在真实数据的临时副本上冒烟（不碰 app/data）
+Creators and founder-led teams juggle **articles, videos, covers, voice profiles, scripts, pre-publish QA gates, and analytics across 7 platforms** — usually scattered across 20 folders and spreadsheets.
+
+**ContentStudio** puts the entire creation & operations loop into one clean, **local-first desktop workbench**:
+
+- **Local-First & Zero Lock-In**: All structured data lives in a single WAL-mode **SQLite** database (`contentstudio.db`), and large media/voice/video assets live in your own chosen local workspace folder. **Zero cookies or passwords are ever exported or stored by ContentStudio.**
+- **Dual-Mode AI Execution Engine**:
+  - **Embedded [Qianzhi-Harness](https://github.com/hqh0421/qianzhi-harness) SDK (Zero CLI, BYOK)**: Works out of the box with any OpenAI-compatible API Key (DeepSeek, GLM, OpenAI, Ollama, etc.) — featuring 5-layer deterministic harness, workspace path guardrails, and SQLite checkpoints.
+  - **Local CLI Power Mode**: Optionally delegates heavy multi-step production jobs directly to local `agy` (Antigravity) or `codex` (OpenAI Codex) CLIs.
+- **7-Platform Read-Only Operations Hub**: Unified dashboard & post-level analytics across **WeChat Official Account, Douyin, WeChat Channels, Xiaohongshu, Bilibili, YouTube, and X (Twitter)** with native metric definitions (Reads / Plays / Views / Impressions), QR login polling, and strict **zero auto-publish** guardrails.
+- **Video & Digital Asset Vault**: Manage video episodes (16:9 / 9:16 playback, 3-aspect covers, SRT, 5-platform publish packs, pre-publish gate), founder **Voice Bank** (206 HTTP audio streaming + Chinese TTS polyphone pre-check + Colab job generator), **Avatar Cutouts**, and reusable Demo / Motion / SFX libraries.
+- **Antigravity-Style Minimal Chat**: Fixed viewport bottom composer, collapsible History & Tasks drawer, file/image paste support.
+
+---
+
+## Quick Start
+
+### Option 1: Standalone Windows Installer (Recommended — Zero Setup)
+
+Download the latest `ContentStudio-Setup-x.y.z.exe` (~38 MB) from **[GitHub Releases](https://github.com/hqh0421/ContentStudio/releases)**:
+
+- Bundles **Node.js**, **Embeddable Python 3.12 + Qianzhi-Harness SDK**, and **OpenCLI** — no terminal or runtime installation required.
+- Installs per-user (zero UAC admin prompt) into `%LOCALAPPDATA%\Programs\ContentStudio`.
+- Stores user data separately in `%LOCALAPPDATA%\ContentStudio\data` so future version upgrades preserve 100% of your database and settings.
+- Automatically launches both the main server (`8787`) and host multi-platform bridge (`19826`) in a clean native desktop app window.
+
+### Option 2: Run from Source (Windows / macOS / Linux)
+
+Requires **Node.js 22+** (uses native `node:sqlite`).
+
+```bash
+git clone https://github.com/hqh0421/ContentStudio.git
+cd ContentStudio/app
+npm install
+npm start
+# Open http://127.0.0.1:8787
 ```
 
-**本版边界**：真实模型下「今天写什么 → 转选题 → 写 → 发」全链还没有在平台上走完过（等 3 篇真稿验收）；媒体工具（代下 / 转写）只在其中一台机器上；站外平台除公开榜单与订阅流外未接真实 API。
+Optional host bridge for multi-platform read-only analytics (requires Chrome + [OpenCLI](https://www.npmjs.com/package/@jackwener/opencli)):
 
-## 一句话结论
-
-把 **20 个站外与平台内信源 + 8 个对标账号**收成带依据的选题卡，写成可直接预览的公众号长文与小红书笔记；成稿过 **D-1 只读闸门 + 3 项人工确认**后由用户在平台手工发布，再把**公众号指标**变成可采纳的结论回流下一轮——**五个模块、一条闭环、一份外部配置、一条贯穿的 `question_id`**。Agent 只做背后的生产，不占界面。
-
-## 双向飞轮中的位置
-
-```
-站外信源(20) + 对标账号(8) ──▶ 选题卡 A–F ──▶ 稿件与双端预览 ──▶ D-1 闸门 ──▶ 手工发布
-        ▲                                                                  │
-        │                                                                  ▼
-        └──────── 数据结论回流（选题 / 创作） ◀── 公众号指标分析 ◀───────────┘
-
-GEO-Scope ──down 缺席问题句──▶ ContentStudio ──up 已发布资产──▶ GEO-Scope
-     ▲                                                              │
-     └──────────── reflex 规则建议（人工采纳，只写外部配置）───────────┘
+```bash
+cd ContentStudio/app
+node scripts/mp-bridge.mjs
 ```
 
-## 本轮交付物
+### Build the Standalone Windows Installer Yourself
 
-| 阶段 | 文件 | 内容 |
-|:---|:---|:---|
-| 拆分决策 | `docs/product/.ompm/clarification-result.json` | 用户三项拍板 + 继承 v1 + 待确认登记 |
-| 感知层 | `D:\AI\ContentOS-Shared\market-analysis-v2.json`、`感知层补充调研.md` | 运营工作台能力项、竞品格局、段落级反哺依据 |
-| **真实 SOP 基线** | **`docs/business/真实SOP对照与产品映射.md`** | **一手文件清单、0–6 → P0–P6 逐节点映射、发布 SOP 四阶段、回流产品化转换、4 条口径冲突、私有数据边界** |
-| 策略 | `docs/product/positioning.md`、`.ompm/prioritization.json`、`roadmap.md` | 定位、MoSCoW 18 项、Now/Next/Later |
-| PRD | `docs/product/prd/content-studio-v1.0.md` | 10 章完整 PRD + 假设声明 + **顶部 v1.1 流程对齐增补** |
-| 创作内核 | `D:\AI\ContentOS-Shared\创作内核契约.md` | 阶段状态机、四处拍板、闸门十项、回流、配置外置（唯一真源） |
-| **流程真源** | `D:\AI\ContentOS-Shared\contract.json → content_sop` | 技能链 / 选题库 / 发布 SOP / 闸门 / 回流 / 配置占位符 / 冲突登记（机器唯一真源） |
-| **原型** | **`docs/product/prototypes/content-studio.html`** | **5 大模块、高保真视觉、成稿双端预览、素材拆解、20 个数据源、交接单真实导出/导入** |
-| **运行版应用** | **`app/`** | **Express + SQLite + 原生 SPA；真实文章/指标、草稿编辑、10+3 闸门、发布登记、结论采纳、Agent 执行器** |
-| **Agent 执行器** | **`app/lib/agent.js`**、`llm.js`、`tools.js`、`skills.js`；`app/config/agents.json`、`app/config/skills/` | OpenAI 兼容多轮循环、工具白名单、SKILL.md 按小节注入、任务与用量落库 |
-| **对话大脑 + 任务账** | **`app/lib/brain.js`**、`tasks.js`、`brief.js`；设计见 `docs/architecture/05-对话大脑与任务账.md` | 统一入口：听懂 → 派活（七个内嵌 agent）→ 汇报；确认卡、日 token 预算、每日候选「今天写什么」 |
-| **执行器设计** | **`docs/architecture/03-Agent执行器设计.md`** | 为什么不自研引擎、ZCode/Codex/Claude 对比、工具表、注入策略、边界 |
-| **运行版验收** | **`docs/qa/test-report-0.4.41.md`**（历史报告同目录） | 静态检查、镜像内冒烟、隔离冒烟、浏览器回归、未验清单 |
-| **自检工具** | **`app/scripts/check-modules.mjs`**、`doctor.mjs`、`smoke-isolated.mjs`；入口 `scripts\doctor.cmd` | 模块图 / 版本 / 脚本编码检查；环境体检带修复命令；临时副本冒烟 |
-| **部署运维** | **`docs/ops/deploy.md`**、`docs/ops/release-map.md` | 导入 / 构建 / 认证 / 备份 / 更新 / 回滚 |
-| **视觉设计** | **`docs/product/prototypes/design/`** | design tokens / 组件清单与状态 / 前端交付说明（v1.4） |
-| **对标研究** | **`docs/product/competitive-analysis/自媒体创作运营产品对标-2026-11-14.md`** | 7 个对标产品、对比矩阵、差距与 5 条落地决策（含来源 URL / 置信度） |
-| **信源研究** | **`docs/product/competitive-analysis/海外内容源接入可行性-2026-11-14.md`** | 12 个站外 / 平台内来源的官方路径、关键限制、三条接入路线与风险 |
-| 原型说明 | `docs/product/prototypes/README.md` | 范围确认单、假设声明、演示路径、质量自评 |
-| 工作流状态 | `docs/product/.ompm/current-workflow.json` | 阶段、产物、待办 |
-| **选型调研（v1.5）** | **`docs/research/vibe-motion-开源调研-2026-12-08.md`**、`vibe-motion-harvest.json` | Vibe Motion 品类定义、16 个候选的事实核验（star / 许可证 / 活跃度 / 安装量）、能力矩阵、组合策略、中文链路缺口、风险与未验证清单 |
-| **视频模块 PRD（v1.5）** | **`docs/product/prd/content-studio-video-2026-12-08-v1.0.md`** | 15 项功能需求、8 个用户故事、视频版闸门建议清单、四档分期与待确认清单（Draft，顶部有假设声明） |
-| **动效拆解与配方库（v1.5）** | **`docs/research/motion-teardown/`**（从 `README.md` 或汇总报告读起） | 16 条头部 UP 主视频的拆解卡（带时间戳）、71 个动效手法与 243 处实例、11 种开头钩子、8 种结构骨架、节奏基准、两份调研（制作方法与工具链 / 动效市场与平台规则）、拆解流水线；只含文字，不含画面 |
+Requires Rust (`cargo`), `uv`, and Inno Setup:
 
-## 怎么打开原型
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop/build-installer.ps1
+```
 
-双击 `docs/product/prototypes/content-studio.html` —— **单文件自包含**：样式、契约、公共框架、演示种子在构建时全部内联，无需联网、无需起服务，单独拷走也能打开。口径的唯一真源仍在 `D:\AI\ContentOS-Shared`；改契约或改模板 `content-studio.src.html` 后运行 `node D:\AI\ContentOS-Shared\build.js` 重新生成，再跑 `verify-prototypes.js` 校验。
+Outputs `desktop/dist/ContentStudio-Setup-<version>.exe` and `desktop/dist/latest.json` (with SHA256).
 
-建议演示路径：**总览**（导入 GEO-Scope 的 down 单 / 导出 up 单 / 导入 reflex 单）→ **选题**（数据源、对标账号页签 → 抓取并生成选题 → 拍板）→ **创作**（切公众号 / 小红书看预览 → 跑 D-1 闸门 → 勾 3 项人工确认 → 登记手工发布）→ **素材**（按来源筛选 → 拆解 → 收藏 / 转成选题卡）→ **运营**（公众号指标 → 刷新结论 → 逐条采纳，看回流去向）。
+---
 
-## 5 大模块（v1.4）
+## Architecture Overview
 
-| 模块 | 内容 |
-|:---|:---|
-| 总览 | 本周焦点 hero、4 张结果数字卡、四步闭环、当前主线、本周待办、运营快照、跨产品交接单 |
-| 选题 | 采集摘要（142 条 → 6 张卡）、选题卡 A–F（多源依据 / 五维 / 风险）、20 个数据源、8 个对标账号 |
-| 创作 | 稿件列表、公众号手机预览 / 小红书 3:4 预览、本篇数据、D-1 闸门、本轮交付 |
-| 素材 | 站外素材流（来源筛选）、我的收藏、拆解卡（钩子 / 结构 / 依据 / 借壳 / 风险）、转成选题卡 |
-| 运营 | 公众号 4 项指标、8 篇单篇表现、阅读来源、关键比率、数据结论与回流采纳 |
+```text
+ContentStudio/
+├── app/
+│   ├── server.js                      # Express 5 + SQLite (WAL) API server
+│   ├── lib/
+│   │   ├── db.js                      # Local SQLite schema (articles, multi-platform, video vault)
+│   │   ├── runner.js                  # Dual-mode engine: Local CLI (AGY/Codex) + Embedded Qianzhi-Harness SDK
+│   │   ├── multi-platform.js          # 7-platform overview & normalized metrics aggregator
+│   │   ├── video-assets.js            # Workspace vault scanner, TTS guard, Colab job builder, folder picker
+│   │   └── llm.js                     # OpenAI-compatible BYOK model adapter
+│   ├── scripts/
+│   │   ├── mp-bridge.mjs              # Local read-only browser bridge (opencli v2.2+ multi-profile)
+│   │   └── qianzhi_harness_runner.py  # In-process Qianzhi-Harness SDK worker with workspace guardrails
+│   └── public/                        # Zero-build native ES Module SPA
+└── desktop/
+    ├── src/main.rs                    # ~245 KB native Rust launcher (hidden server+bridge, app window)
+    ├── installer.iss                  # Inno Setup standalone installer specification
+    └── build-installer.ps1            # One-command Windows release builder
+```
 
-> 界面不展示 Agent 数量、角色、阶段代码、绑定 skill、输入输出清单；这些仍是 `contract.json` 与共享层里的工程真源，只不在产品界面出现。适配包、发布节奏、配置冲突、闸门逐项表等支撑信息也不单独成屏。
+---
 
-## 已确认决策（本轮 + 继承 v1）
+## Safety & Privacy Boundaries
 
-1. 两个产品拆干净但可联动，内容创作要能反哺 GEO 优化。
-2. 创作平台做成**完整运营工作台**：账号矩阵 / 选题库 / 内容日历 / 素材库 / 多维数据看板 + 创作流水线。
-3. 流程**完整对齐现有自媒体运营 SOP**（`D:\千智启源\BaiduSyncdisk\千智启源\自媒体运营\`）：阶段编排、检查项、台账纪律只在共享契约定义一次；公众号与小红书只做适配包；账号私有值一律外部配置注入、不进产品包。
-4. 首版自用内部工具；平台为微信公众号 + 小红书；全链路可交互原型。
-5. **不自动发布、不上传草稿、不改后台设置**——沿用现有 SOP 红线；闸门只读，发现问题只写打回项。
-6. 观测来源可插拔、参考产品用调研清单、小红书规则标【待验证】、首版定性验收。
-7. 真实 SOP 的「回写 skill 正文」在产品里映射为「写外部配置 + 规则版本留痕」，不改内核。
-8. **v1.3 按用户反馈收敛为 4 大模块**：选题需引入多数据源与分类型对标账号、由选题 Agent 参考；创作是流水线 Agent 生成；运营只做公众号数据分析 + Agent 结论回流内容创作；支撑信息不再单开视图。借鉴 7 个对标产品，见 `docs/product/competitive-analysis/`。
-9. **v1.4 按用户反馈改成结果导向 + 可预览 + 可看素材 + 站外信源 + 暖色视觉**：界面不再解释 Agent；创作产出必须能在站内预览；素材库里能看别人的文章并拆解；接入 X / Reddit / Discord 等站外来源；视觉从纸面极简换成编辑部创作台。新增「素材」为第 5 个模块。
+1. **No Auto-Publish**: ContentStudio prepares drafts, covers, scripts, QA gate reports, and publish packs, but **never clicks final Publish** on any platform.
+2. **Zero Credential Storage**: Platform login sessions remain strictly inside your own local Chrome profile; ContentStudio never exports or stores cookies or passwords.
+3. **Workspace Sandboxing**: Embedded `qianzhi-harness` file tools are constrained by `GuardrailMiddleware` strictly inside your selected workspace folder.
 
-## 明确不做的（来自竞品调研的取舍）
+---
 
-对标研究覆盖新榜、易撰、壹伴、西瓜数据、BuzzSumo、Semrush Content Toolkit、扣子 Coze。它们分别强在选题情报与账号对标、成稿与数据复盘、多 Agent 编排。本产品**采纳**：多源选题数据、分类型对标账号、数据驱动选题卡 / Brief、公众号后台常用指标、分析结论回流、多 Agent 接力、结论带打分与依据；**明确排除**一键发布、任务派发与积分考核、多租户权限、广告投放与报价、跨平台一键分发。差异化在「真实 SOP 阶段编排 + 人工拍板 + D-1 只读闸门 + 证据链 + 反哺闭环」。数据源与对标账号做成可插拔配置、不自研采集，真实 API 接入列为 Later。
+## Related Projects & License
 
-## 待确认 / 未验证（不得被静默填默认值）
+- **[Qianzhi-Harness](https://github.com/hqh0421/qianzhi-harness)**: Embeddable Python agent runtime & 5-layer harness SDK (Apache-2.0).
+- **[Qianzhi AgentOS](https://github.com/hqh0421/qianzhi)**: Self-hosted multi-tenant enterprise AgentOS platform.
 
-| 项 | 状态 | 下一步 |
-|:---|:---|:---|
-| **周末发布口径三处冲突**（发布SOP / 内容规则 §0 / 系列进度禁写清单） | ⚠️【待确认】 | 按基线「后日期覆盖前日期」，由用户拍板；原型并列展示三处出处 |
-| 小红书字数 / 标签 / 封面 / 导流 / 社区规范 | ❓【待验证】 | 查官方创作者规范 + 实测，由用户拍板写入外部配置 |
-| 小红书数据回流字段口径（`5-数据台账/` 尚未建立） | ⚠️【待确认】 | 开始发布后按公众号周复盘三问格式定 |
-| 量化目标与基线 | ⚠️【待确认】 | M2 跑通后由用户填写 |
-| 中文 AI 平台信源偏好 | ❓【未验证】 | 归 GEO-Scope 侧真机复测 |
-| 原型风格 / 主色 | ✅ v1.4 按用户反馈更换 | 暖色编辑部创作台 + 珊瑚橙 `#E0522D`；规范见 `docs/product/prototypes/design/`，改共享层 `body.theme-studio` 一处即可 |
-| 站外信源接入 | ⏳ 已登记未接入 | X 计费、Reddit / Threads 审批、Discord Bot 授权、YouTube 配额均需真实资质；见信源研究 |
-
-## 边界与红线
-
-- 不展示、不计算 GEO 可见度分数；复测由 GEO-Scope 负责。
-- 发布动作永远由用户手工完成；`manual_publish=confirmed_by_user` 才允许登记已发布资产并导出 up 单。
-- 闸门 FAIL 只出现打回项，不出现「已自动修复」；四处人工拍板系统不代拍。
-- 回流建议 `adopted_by_user` 默认未决，采纳只写外部配置，不回写内核 / 技能正文。
-- 运行时包（契约 / 原型）内零账号口径、零真实运营数据、零凭据值、零本机路径、零真实文章标题与编号；人读文档中的基线路径仅作来源标注。
-- v1.4 的数据源、素材、稿件、公众号指标与结论全部为虚构演示数据；站外平台均未真实接入、不拉真实流量；接入方式与限制按 2026-11 官方文档标注，真实接入列为 Later。
+Licensed under the [Apache License 2.0](LICENSE).
