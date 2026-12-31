@@ -12,6 +12,10 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(target_os = "windows")]
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+#[cfg(target_os = "windows")]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 fn locate_app_dir() -> Option<PathBuf> {
     if let Ok(explicit) = env::var("CONTENTSTUDIO_APP_DIR") {
@@ -122,7 +126,7 @@ fn spawn_hidden(bin: &Path, args: &[&str], cwd: &Path, envs: &[(&str, String)]) 
         cmd.env(k, v);
     }
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     cmd.spawn().ok()
 }
 
@@ -190,41 +194,32 @@ fn main() {
         }
     };
 
+    let background_only = args.iter().any(|a| a == "--background");
     let install_root = app_dir.parent().unwrap_or(&app_dir).to_path_buf();
     let data_dir = resolve_data_dir(&install_root, &app_dir);
     let node_bin = locate_node(&install_root);
     let shared_envs = build_runtime_envs(&install_root, &data_dir, port);
-    let mut server_child: Option<Child> = None;
-    let mut bridge_child: Option<Child> = None;
 
-    // 1) Quietly start host opencli bridge if not already listening on 19826
+    // 1) Quietly start host opencli bridge if not already listening on 19826 (stays alive detached)
     if !is_port_open(19826) && app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
-        bridge_child = spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &shared_envs);
+        let _ = spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &shared_envs);
     }
 
-    // 2) Quietly start ContentStudio server if not already listening on target port
-    let spawned_server = !is_port_open(port);
-    if spawned_server {
-        server_child = spawn_hidden(&node_bin, &["server.js"], &app_dir, &shared_envs);
+    // 2) Quietly start ContentStudio server if not already listening on target port (stays alive detached)
+    if !is_port_open(port) {
+        let _ = spawn_hidden(&node_bin, &["server.js"], &app_dir, &shared_envs);
         let deadline = Instant::now() + Duration::from_secs(12);
         while Instant::now() < deadline && !is_port_open(port) {
             thread::sleep(Duration::from_millis(150));
         }
     }
 
-    // 3) Launch clean native desktop app window (zero browser address bar)
-    let url = format!("http://127.0.0.1:{port}/#/chat");
-    if let Some(mut win) = open_desktop_window(&url, &data_dir) {
-        let _ = win.wait();
-    }
-
-    // 4) If we own the server process and window closed, shut down cleanly
-    if spawned_server {
-        if let Some(mut ch) = server_child {
-            let _ = ch.kill();
-        }
-        if let Some(mut br) = bridge_child {
-            let _ = br.kill();
-        }
+    // 3) Launch clean native desktop app window unless --background was requested.
+    // Note: Chromium/Edge single-instance handoff may exit the launcher PID immediately while the
+    // window remains open, so we intentionally keep server.js & mp-bridge.mjs alive in background
+    // for instant re-opening and uninterrupted local API / browser-bridge availability.
+    if !background_only {
+        let url = format!("http://127.0.0.1:{port}/#/chat");
+        let _ = open_desktop_window(&url, &data_dir);
     }
 }
