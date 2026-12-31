@@ -10,9 +10,10 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { db, DATA_DIR, getSetting } from './db.js';
+import { db, DATA_DIR, getSetting, setSetting } from './db.js';
 import { resolveConfig as resolveLlmConfig } from './llm.js';
 import { log } from './logger.js';
+import { CODEBUDDY_PACKAGE, codebuddyPrefix, codebuddyEntry, codebuddyInvocation, codebuddyCommand, codebuddyEnv, codebuddyEvent, codebuddyDecoder } from './codebuddy-cli.js';
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HARNESS_WORKER_PY = path.join(APP_DIR, 'scripts', 'qianzhi_harness_runner.py');
@@ -36,7 +37,7 @@ export function extractCleanCliReply(logText = '') {
   for (const line of lines) {
     if (/^\[(runner|cli|qianzhi-harness|harness-remote|exit)\]\s/.test(line)) continue;
     // Skip raw NDJSON stream-json lines when falling back to DB log_text
-    if (/^\{"event":"(init|step_update|result)"/.test(line.trim()) || /^\{"type":"(?:thread\.|turn\.|item\.|error)/.test(line.trim())) continue;
+    if (/^\{"event":"(init|step_update|result)"/.test(line.trim()) || /^\{"type":"(?:thread\.|turn\.|item\.|error|system|assistant|user|result|stream_event)/.test(line.trim())) continue;
     kept.push(line);
   }
   return kept.join('\n').trim();
@@ -51,7 +52,7 @@ export function extractReplyFromStreamJsonLog(logText = '') {
     if (!t.startsWith('{')) continue;
     try {
       const ev = JSON.parse(t);
-      if (ev.event === 'result' && typeof ev.result?.response === 'string') {
+      if(ev.type==='result'&&typeof ev.result==='string'&&ev.is_error!==true){finalResp=ev.result;} else if(ev.type==='assistant'&&Array.isArray(ev.message?.content)){const u=codebuddyEvent(ev);if(u.text)finalResp=u.text;} else if (ev.event === 'result' && typeof ev.result?.response === 'string') {
         finalResp = ev.result.response;
       } else if (ev.type === 'item.completed' && ev.item?.type === 'agent_message' && typeof ev.item.text === 'string') {
         finalResp = ev.item.text;
@@ -153,21 +154,25 @@ function probeVersion(binPath) {
   } catch { return ''; }
 }
 
+function probeCodebuddy(bin){try{const c=codebuddyInvocation(bin,['--version']);const r=spawnSync(c.cmd,c.args,{encoding:'utf8',timeout:5000,windowsHide:true,shell:false,env:codebuddyEnv()});return r.status===0?String(r.stdout||'').trim().split(/\r?\n/)[0].slice(0,64):'';}catch{return '';}}
+
 export function detectLocalClis(force = false) {
   if (!force && cliCache && Date.now() - cliCacheAt < 60000) return cliCache;
   const defs = [
     { id: 'agy', label: 'Antigravity (AGY)', sub: 'Google Antigravity 本机 CLI', installPkg: '', loginArgs: ['login'] },
-    { id: 'codex', label: 'OpenAI Codex (GPT)', sub: 'OpenAI 官方 GPT CLI', installPkg: '@openai/codex', loginArgs: ['login'] }
+    { id: 'codex', label: 'OpenAI Codex (GPT)', sub: 'OpenAI 官方 GPT CLI', installPkg: '@openai/codex', loginArgs: ['login'] },
+    { id: 'codebuddy', label: '腾讯 WorkBuddy Code', sub: '本地官方 CLI · 登录后使用 · 对话历史由 ContentStudio 管理', installPkg: CODEBUDDY_PACKAGE, loginArgs: [] }
   ];
   cliCache = {};
   for (const d of defs) {
-    const bin = whichBin(d.id);
-    cliCache[d.id] = {
-      ...d,
-      path: bin,
-      available: Boolean(bin),
-      version: bin ? probeVersion(bin) : ''
-    };
+    let bin = whichBin(d.id);
+    if(d.id==='codebuddy'){
+      const entry=codebuddyEntry(codebuddyPrefix(DATA_DIR));
+      const npmEntry=bin&&/\.(cmd|bat|ps1)$/i.test(bin)?codebuddyEntry(path.dirname(bin)):'';
+      bin=entry||npmEntry||(bin&&(!/\.(cmd|bat|ps1)$/i.test(bin))?bin:'');
+    }
+    const version=bin?(d.id==='codebuddy'?probeCodebuddy(bin):probeVersion(bin)):'';
+    cliCache[d.id] = { ...d,path:bin,available:Boolean(bin)&&(d.id!=='codebuddy'||Boolean(version)),version };
   }
   cliCacheAt = Date.now();
   return cliCache;
@@ -237,7 +242,7 @@ export function publicRunnerConfig(forceDetect = false) {
   const harnessReady = Boolean(harnessUrl) || (embedded.available && llm.ready);
   const ready = mode === 'qianzhi_harness'
     ? harnessReady
-    : Boolean(clis[cliProvider]?.available);
+    : Boolean(clis[cliProvider]?.available)&&(cliProvider!=='codebuddy'||getSetting('runner.codebuddy_verified','')==='1');
 
   return {
     mode,
@@ -323,6 +328,7 @@ export function deleteNativeCliSession(provider, id) {
 }
 
 export function buildCliCommand(provider, cliBin, { prompt, workspace, model, resumeSessionId = '' }) {
+  if(provider==='codebuddy')return codebuddyCommand(cliBin,prompt);
   if (provider === 'agy') {
     const args = ['--print', prompt, '--mode', 'auto', '--output-format', 'stream-json'];
     if (resumeSessionId) args.push('--resume', resumeSessionId);
@@ -410,7 +416,7 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
     cwd: opts.workspace,
     shell: useShell,
     windowsHide: true,
-    env: { ...process.env, FORCE_COLOR: '0' }
+    env: provider==='codebuddy'?codebuddyEnv():{ ...process.env, FORCE_COLOR: '0' }
   });
   activeProcs.set(id, { kind: 'proc', proc: child });
   if (stdinText != null && child.stdin) {
@@ -418,7 +424,8 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
     child.stdin.end();
   }
 
-  let ndjsonBuf = '';
+  let ndjsonBuf = '', codebuddyTerminal=false, codebuddyFailed=false;
+  const decoder=provider==='codebuddy'?codebuddyDecoder():null;
   const handleStreamJsonLine = (rawLine) => {
     const t = rawLine.trim();
     if (!t.startsWith('{')) return;
@@ -426,6 +433,7 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
     try { ev = JSON.parse(t); } catch { return; }
     const live = liveJobReplies.get(id);
     if (!live) return;
+    if(provider==='codebuddy'){const update=codebuddyEvent(ev);if(update.text)live.text=update.text;if(update.status!==undefined)live.statusText=update.status;if(update.final){codebuddyTerminal=true;codebuddyFailed=update.error||!update.text;}return;}
     const sid = provider === 'codex' ? (ev.type === 'thread.started' ? ev.thread_id : '') : (ev.conversation_id || ev.step_update?.conversation_id || ev.result?.conversation_id || '');
     if (isNativeSessionId(sid) && sid !== live.sessionId) {
       live.sessionId = sid;
@@ -461,7 +469,7 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
   };
 
   child.stdout?.on('data', d => {
-    const s = d.toString('utf8');
+    const s = decoder?decoder.write(d):d.toString('utf8');
     if (streamJson) {
       ndjsonBuf += s;
       const parts = ndjsonBuf.split(/\r?\n/);
@@ -476,7 +484,9 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
     finishJob(id, { status: 'failed', exitCode: -1, error: err.message });
   });
   child.on('close', code => {
+    if(decoder)ndjsonBuf+=decoder.end();
     if (streamJson && ndjsonBuf.trim()) handleStreamJsonLine(ndjsonBuf);
+    if(provider==='codebuddy'&&code===0&&(!codebuddyTerminal||codebuddyFailed)){finishJob(id,{status:'failed',exitCode:code,error:'WorkBuddy 未返回可确认的成功终态，请检查登录和权限'});return;}
     appendJobLog(id, `\n[exit] code=${code}\n`);
     finishJob(id, {
       status: code === 0 ? 'done' : 'failed',
@@ -622,8 +632,12 @@ export function installLocalCli(provider) {
   `).run(id, provider, `安装 ${info.label}`, process.cwd(), `npm install -g ${info.installPkg}`, `[install] npm install -g ${info.installPkg}\n`);
 
   const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(npmBin);
-  const child = spawn(npmBin, ['install', '-g', info.installPkg, '--no-audit', '--no-fund'], {
-    shell: useShell, windowsHide: true, env: { ...process.env, FORCE_COLOR: '0' }
+  const installArgs=provider==='codebuddy'?['install','--prefix',codebuddyPrefix(DATA_DIR),'--ignore-scripts','--registry=https://registry.npmjs.org',info.installPkg,'--no-audit','--no-fund']:['install','-g',info.installPkg,'--no-audit','--no-fund'];
+  if(provider==='codebuddy'){fs.mkdirSync(codebuddyPrefix(DATA_DIR),{recursive:true});setSetting('runner.codebuddy_verified','');}
+  const npmEntry=provider==='codebuddy'&&process.platform==='win32'?path.join(path.dirname(npmBin),'node_modules','npm','bin','npm-cli.js'):'';
+  if(npmEntry&&!fs.existsSync(npmEntry)){finishJob(id,{status:'failed',error:'未找到可信的 npm CLI 入口'});return getRunnerJob(id);}
+  const child = spawn(npmEntry?process.execPath:npmBin, npmEntry?[npmEntry,...installArgs]:installArgs, {
+    shell:npmEntry?false:useShell, windowsHide: true, env: { ...process.env, FORCE_COLOR: '0' }
   });
   activeProcs.set(id, { kind: 'proc', proc: child });
   child.stdout?.on('data', d => appendJobLog(id, d.toString('utf8')));
@@ -646,6 +660,20 @@ export function loginLocalCli(provider) {
   const info = clis[provider];
   if (!info || !info.available) {
     throw Object.assign(new Error(`本机未检测到 ${provider} CLI，请先安装`), { status: 400 });
+  }
+  if(provider==='codebuddy'){
+    setSetting('runner.codebuddy_verified','');
+    if(process.platform!=='win32')throw Object.assign(Error('请在本机终端运行 codebuddy 完成官方交互登录'),{status:400});
+    const c=codebuddyInvocation(info.path);
+    const quote=x=>"'"+String(x).replace(/'/g,"''")+"'";
+    const script='& '+[c.cmd,...c.args].map(quote).join(' ');
+    const encoded=Buffer.from(script,'utf16le').toString('base64');
+    const id='rj_auth_'+crypto.randomBytes(5).toString('hex');
+    db.prepare("INSERT INTO runner_jobs (id,mode,provider,skill,title,workspace,prompt,status,log_text) VALUES (?,'local_cli',?,'cli-login',?,?,?,'running',?)").run(id,provider,'打开 WorkBuddy 登录终端',process.cwd(),'官方交互登录','请在弹出的终端完成登录；完成后手动测试连通。');
+    const child=spawn('powershell.exe',['-NoProfile','-NoExit','-EncodedCommand',encoded],{detached:true,windowsHide:false,stdio:'ignore',env:codebuddyEnv()});
+    child.once('spawn',()=>{child.unref();finishJob(id,{status:'done',exitCode:0});});
+    child.once('error',()=>finishJob(id,{status:'failed',error:'无法打开官方登录终端'}));
+    return getRunnerJob(id);
   }
   const id = 'rj_auth_' + crypto.randomBytes(5).toString('hex');
   db.prepare(`
@@ -741,11 +769,13 @@ export async function testRunnerConnection({ mode, provider }) {
     stdinText = probePrompt;
   }
 
-  const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(info.path);
+  const c=useProvider==='codebuddy'?codebuddyCommand(info.path,probePrompt,{probe:true}):{cmd:info.path,args,stdinText};
+  stdinText=c.stdinText;
+  const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(c.cmd);
   return new Promise((resolve) => {
-    const child = spawn(info.path, args, {
+    const child = spawn(c.cmd, c.args, {
       cwd: fs.existsSync(cfg.studio_root) ? cfg.studio_root : process.cwd(),
-      shell: useShell, windowsHide: true, env: { ...process.env, FORCE_COLOR: '0' }
+      shell: useShell, windowsHide: true, env: useProvider==='codebuddy'?codebuddyEnv():{ ...process.env, FORCE_COLOR: '0' }
     });
     if (stdinText != null && child.stdin) {
       child.stdin.write(stdinText);
@@ -762,8 +792,10 @@ export async function testRunnerConnection({ mode, provider }) {
     child.on('close', code => {
       clearTimeout(timer);
       const reply = out.trim().slice(0, 120);
+      const probeOk=code===0&&(useProvider!=='codebuddy'||reply.includes('连通'));
+      if(useProvider==='codebuddy')setSetting('runner.codebuddy_verified',probeOk?'1':'');
       resolve({
-        ok: code === 0,
+        ok: probeOk,
         ms: Date.now() - t0,
         reply: reply || (code === 0 ? 'CLI 已响应' : ''),
         error: code === 0 ? '' : (err.trim() || out.trim() || `退出码 ${code}`).slice(0, 220)

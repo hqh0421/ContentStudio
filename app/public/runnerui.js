@@ -132,7 +132,7 @@ export async function openRunnerCenter(afterChange) {
       <div class="mode-grid">
         <div class="mode-card ${isLocal ? 'active' : ''}" data-pick-mode="local_cli">
           <div class="mode-title"><span>⚡ 本机强脑 CLI</span>${isLocal ? badge('使用中', 'b-primary') : ''}</div>
-          <div class="mode-desc">直接调用本机已装的 AGY / GPT Codex CLI 与全套本地 Skills，自用算力天花板。</div>
+          <div class="mode-desc">直接调用本机已装的 AGY / GPT Codex / WorkBuddy CLI 与全套本地 Skills，自用算力天花板。</div>
         </div>
         <div class="mode-card ${!isLocal ? 'active' : ''}" data-pick-mode="qianzhi_harness">
           <div class="mode-title"><span>🧠 内嵌 Qianzhi-Harness SDK</span>${!isLocal ? badge('使用中', 'b-primary') : ''}</div>

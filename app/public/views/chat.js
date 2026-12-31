@@ -23,6 +23,7 @@ const ENGINE_LABELS = {
   agy: '本机 AGY',
   codex: '本机 Codex',
   claude: '本机 Claude',
+  codebuddy: '本机 WorkBuddy',
   qianzhi_harness: '内嵌 Qianzhi-Harness',
   builtin: '内置大脑'
 };
@@ -271,6 +272,7 @@ export async function render(root, params, ctx) {
                 <select class="chat-ghost-sel" id="chat-engine" title="切换执行大脑">
                   <option value="agy" ${activeEngine === 'agy' ? 'selected' : ''}>本机 AGY${runnerCfg.clis?.agy?.available ? '' : ' (未装)'}</option>
                   <option value="codex" ${activeEngine === 'codex' ? 'selected' : ''}>本机 Codex${runnerCfg.clis?.codex?.available ? '' : ' (未装)'}</option>
+                  <option value="codebuddy" ${activeEngine === 'codebuddy' ? 'selected' : ''}>本机 WorkBuddy${runnerCfg.clis?.codebuddy?.available ? '' : ' (未装)'}</option>
                   <option value="qianzhi_harness" ${activeEngine === 'qianzhi_harness' ? 'selected' : ''}>内嵌 Qianzhi-Harness</option>
                   <option value="builtin" ${activeEngine === 'builtin' ? 'selected' : ''}>内置大脑${modelName ? ` · ${esc(modelName)}` : ''}</option>
                 </select>
