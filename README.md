@@ -6,11 +6,11 @@
 
 <p align="center">
   <strong>Local-First AI Content Creation &amp; 7-Platform Operations Studio</strong><br>
-  Zero-server SQLite persistence · Embedded <a href="https://github.com/hqh0421/qianzhi-harness">Qianzhi-Harness</a> SDK (BYOK) · Native Windows Installer
+  本地优先的 AI 图文 × 视频全链路创作与全网 7 端运营工作台 · 内嵌 <a href="https://github.com/hqh0421/qianzhi-harness">Qianzhi-Harness</a> SDK（自带 API）· Windows 一键安装包
 </p>
 
 <p align="center">
-  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a> | <a href="https://gitee.com/xiaohuanghexiaofu/ContentStudio">Gitee 镜像</a> | <a href="https://github.com/hqh0421/ContentStudio/releases">Download Windows Installer</a>
+  <strong>English</strong> · <a href="README.zh-CN.md"><strong>📖 简体中文文档（推荐国内/Gitee 用户阅读）</strong></a> · <a href="https://github.com/hqh0421/ContentStudio/releases">Windows Installer (v0.4.45)</a> · <a href="https://gitee.com/xiaohuanghexiaofu/ContentStudio">Gitee</a>
 </p>
 
 ---
