@@ -1,0 +1,106 @@
+/** Isolated real browser and HTTP regression for safe unpublished project removal. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const app=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const box=fs.mkdtempSync(path.join(os.tmpdir(),'contentstudio-video-delete-'));
+const vault=path.join(box,'vault'), data=path.join(box,'data'), slug='qa-colab-handoff';
+const project=path.join(vault,'projects',slug);
+fs.mkdirSync(project,{recursive:true});
+const initial='# QA synthetic video\n\n1. Alpha fixture\n2. Beta fixture\n';
+fs.writeFileSync(path.join(project,'project.json'),JSON.stringify({title:'QA synthetic',episodeId:slug}), 'utf8');
+fs.writeFileSync(path.join(project,'script.md'),initial,'utf8');
+const projects=path.join(vault,'projects');
+function fixture(id,metadata) {
+  const dir=path.join(projects,id);fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir,'project.json'),typeof metadata==='string'?metadata:JSON.stringify({title:id,episodeId:id,...metadata}),'utf8');
+  fs.writeFileSync(path.join(dir,'script.md'),'synthetic protected fragment','utf8');return dir;
+}
+const published=fixture('qa-posted',{status:'published',publishedAt:'2026-01-01'});
+const partial=fixture('qa-partial',{status:'draft',publishedPlatforms:[{platform:'douyin',external_id:'qa'}]});
+const dated=fixture('qa-dated',{status:'draft',publishedAt:'2026-01-01'});
+const corrupt=fixture('qa-corrupt','not JSON');
+const rollback=fixture('qa-rollback',{status:'draft'});
+const detailDraft=fixture('qa-detail-draft',{status:'draft'});
+const outside=path.join(box,'outside');fs.mkdirSync(outside);fs.writeFileSync(path.join(outside,'project.json'),JSON.stringify({status:'draft'}));fs.writeFileSync(path.join(outside,'script.md'),'outside fixture');
+fs.symlinkSync(outside,path.join(projects,'qa-link'),process.platform==='win32'?'junction':'dir');
+
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const freePort=()=>new Promise((resolve,reject)=>{const s=net.createServer().once('error',reject).listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>resolve(port));});});
+const port=await freePort(), cdpPort=await freePort(), base='http://127.0.0.1:'+port, cdp='http://127.0.0.1:'+cdpPort;
+const env={...process.env,DATA_DIR:data,DB_PATH:path.join(data,'qa.db'),PORT:String(port),VIDEO_STUDIO_ROOT:vault,MP_BRIDGE_URL:'http://127.0.0.1:1',MEDIA_BRIDGE_URL:'http://127.0.0.1:1',AUTH_USER:'',AUTH_PASS:''};
+for(const key of Object.keys(env))if(/^(GLM_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|MOONSHOT_API_KEY|LLM_API_KEY|WECHAT_APPID|WECHAT_APPSECRET)$/.test(key))delete env[key];
+Object.assign(process.env,{DATA_DIR:data,DB_PATH:env.DB_PATH,VIDEO_STUDIO_ROOT:vault});
+const {db,setSetting}=await import('../lib/db.js');
+const now=new Date(),today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+for(const key of ['sync.auto_last_date','discover.auto_last_date','media.sweep_last_date'])setSetting(key,today);
+for(const key of ['sync.auto_time','discover.auto_time'])setSetting(key,'23:59');
+const until=async(fn,label,ms=20000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(150);}throw Error('timeout: '+label);};
+let server,chrome,ws,closeBrowser;
+try {
+ server=spawn(process.execPath,['server.js'],{cwd:app,env,windowsHide:true,stdio:['ignore','ignore','ignore','ipc']});
+ await until(async()=> (await fetch(base+'/api/health').then(r=>r.json())).ok,'server');
+ const browser=process.env.CHAT_TEST_BROWSER||(process.platform==='win32'?'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe':'chromium');
+ chrome=spawn(browser,['--headless=new','--disable-gpu','--disable-background-networking','--no-first-run','--remote-debugging-port='+cdpPort,'--remote-debugging-address=127.0.0.1','--user-data-dir='+path.join(box,'browser'),'--window-size=1280,760','about:blank'],{windowsHide:true,stdio:'ignore'});
+ let target;await until(async()=>{target=(await fetch(cdp+'/json/list').then(r=>r.json())).find(t=>t.type==='page');return !!target;},'browser');
+ ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
+ let seq=0;const pending=new Map(),requests=[];
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id);}if(m.method==='Network.requestWillBeSent')requests.push({url:m.params.request.url,method:m.params.request.method});};
+ const send=(method,params={})=>new Promise(r=>{let id=++seq;pending.set(id,r);ws.send(JSON.stringify({id,method,params}));});
+ closeBrowser=()=>Promise.race([send('Browser.close'),sleep(1000)]);
+ const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.error||r.result?.exceptionDetails)throw Error(JSON.stringify(r.error||r.result.exceptionDetails));return r.result.result.value;};
+ const click=async selector=>assert.equal(await ev(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)return false;n.click();return true})()`),true,selector);
+ await send('Page.enable');await send('Runtime.enable');await send('Network.enable');
+ await send('Page.navigate',{url:base+'/#/videos'});
+ await until(()=>ev(`!!document.querySelector('[data-detail="${slug}"]')`),'project card');
+ assert.equal(await ev("!!document.querySelector('[data-delete-project=qa-posted]')"),false);
+ assert.equal(await ev("!!document.querySelector('[data-delete-project=qa-partial]')"),false);
+ assert.equal(await ev("!!document.querySelector('[data-delete-project=qa-dated]')"),false);
+ assert.equal(await ev("!!document.querySelector('[data-delete-project=qa-corrupt]')"),false);
+ console.log('PASS published, partial, dated, corrupt metadata have no delete button');
+ const del=(id,headers={})=>fetch(base+'/api/video-assets/project/'+encodeURIComponent(id),{method:'DELETE',headers});
+ for(const id of ['qa-posted','qa-partial','qa-dated','qa-corrupt'])assert.equal((await del(id)).status,409,id);
+ assert.equal((await del('qa-link')).status,403);
+ assert.equal((await del('../outside')).status,400);
+ assert.equal((await del(slug,{'Origin':'http://outside.test'})).status,403);
+ assert.equal(fs.existsSync(path.join(outside,'script.md')),true);
+ console.log('PASS backend published, invalid metadata, traversal, junction, foreign origin protection');
+ db.prepare("INSERT INTO runner_jobs(id,prompt,status) VALUES('qa-active','synthetic','running')").run();
+ assert.equal((await del(slug)).status,409);
+ db.prepare("UPDATE runner_jobs SET status='done' WHERE id='qa-active'").run();
+ console.log('PASS active CLI operation prevents project removal');
+ db.exec("CREATE TRIGGER qa_delete_index_failure BEFORE DELETE ON video_projects WHEN OLD.slug='qa-rollback' BEGIN SELECT RAISE(ABORT,'qa failure'); END;");
+ assert.equal((await del('qa-rollback')).status,500);
+ assert.equal(fs.existsSync(path.join(rollback,'script.md')),true);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM video_projects WHERE slug='qa-rollback'").get().n,1);
+ db.exec('DROP TRIGGER qa_delete_index_failure');
+ console.log('PASS index failure restores original local directory');
+ await click('[data-delete-project="'+slug+'"]');await until(()=>ev("!!document.querySelector('.modal-backdrop [data-close]')"),'confirmation');
+ await click('.modal-backdrop [data-close]');
+ assert.equal(fs.existsSync(path.join(project,'script.md')),true);
+ await click('[data-delete-project="'+slug+'"]');await click('.modal-backdrop [data-ok]');
+ await until(()=>ev("!document.querySelector('[data-detail=qa-colab-handoff]')"),'row removed');
+ assert.equal(fs.existsSync(project),false);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM video_projects WHERE slug=?").get(slug).n,0);
+ const trash=path.join(vault,'.trash','video-projects');
+ const recycled=fs.readdirSync(trash).find(n=>n.startsWith(slug+'-'));
+ assert.ok(recycled);assert.equal(fs.readFileSync(path.join(trash,recycled,'script.md'),'utf8'),initial);
+ assert.equal((await fetch(base+'/api/video-assets/project/'+slug)).status,404);
+ assert.equal((await fetch(base+'/api/video-assets/file?rel='+encodeURIComponent('.trash/video-projects/'+recycled+'/script.md'))).status,403);
+ console.log('PASS confirmed local move, source/index removed, contents retained, recycled preview blocked');
+ await click('[data-detail=qa-detail-draft]');await until(()=>ev("!!document.querySelector('#pd-delete-project')"),'detail deletion');
+ await click('#pd-delete-project');await click('.modal-backdrop:last-child [data-ok]');
+ await until(()=>ev("!document.querySelector('[data-detail=qa-detail-draft]')"),'detail project removed');
+ assert.equal(fs.existsSync(detailDraft),false);
+ for(const dir of [published,partial,dated,corrupt,rollback,outside])assert.ok(fs.existsSync(dir));
+ assert.equal(requests.some(r=>r.url.includes('/tts/prepare-job')||r.url.includes('/colab/pull')),false);
+ console.log('PASS detail modal deletion and unrelated assets protected');
+}finally{
+ if(closeBrowser){try{await closeBrowser();}catch{}}
+ ws?.close();if(chrome?.exitCode===null){await Promise.race([new Promise(r=>chrome.once('exit',r)),sleep(2000)]);if(chrome.exitCode===null)chrome.kill();}
+ server?.kill();db.close();console.log('Isolated test directory:',box);
+}

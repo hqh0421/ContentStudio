@@ -45,7 +45,7 @@ import {
 import {
   listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
-  saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative
+  saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative, deleteVideoProject
 } from './lib/video-assets.js';
 import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
 import { multiLogin, multiLoginCheck } from './lib/mp-bridge.js';
@@ -1838,6 +1838,20 @@ app.get('/api/video-assets', (req, res) => {
 app.get('/api/video-assets/project/:slug', (req, res) => {
   res.json(getVideoProjectDetail(req.params.slug));
 });
+
+app.delete('/api/video-assets/project/:slug', wrap(async (req, res) => {
+  // Local filesystem mutation is explicitly a same-origin loopback action.
+  const peer=req.socket.remoteAddress || '';
+  let allowed=false;
+  try {
+    const host=new URL('http://'+req.headers.host);
+    allowed=['127.0.0.1','localhost','[::1]'].includes(host.hostname)
+      && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(peer)
+      && (!req.headers.origin || new URL(req.headers.origin).host===host.host);
+  } catch {}
+  if (!allowed) return res.status(403).json({error:'请在本机 ContentStudio 操作视频工程删除'});
+  res.json(deleteVideoProject(req.params.slug));
+}));
 
 app.put('/api/video-assets/project/:slug/script', wrap(async (req, res) => {
   const b = req.body || {};

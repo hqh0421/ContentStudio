@@ -123,6 +123,16 @@ function renderLivePills(livePlatforms = []) {
   }).join('')}</div>`;
 }
 
+function confirmVideoProjectDelete(project, refresh, after=null) {
+  if(!project?.canDelete){toast(project?.deleteReason || '该工程不能删除','err');return;}
+  openModal({
+    title:'删除未发表视频工程？',
+    body:`<p>确定移除「${esc(project.title)}」？工程目录及其脚本、视频、封面和工程内剪映草稿会一起移至工作区 <code>.trash/video-projects</code>，并从资产台账移除。</p><p class="muted">共享声纹、形象素材及已发布平台内容不会被删除。需要时可以从回收区人工恢复。</p>`,
+    okText:'删除', cancelText:'取消', width:480,
+    onOk:async()=>{await api.del(`/video-assets/project/${encodeURIComponent(project.slug)}`);after?.();toast('已删除工程并同步本地回收区');await refresh();}
+  });
+}
+
 async function openProjectDetail(slug, refresh) {
   const d = await api.get(`/video-assets/project/${encodeURIComponent(slug)}`);
   const findings = (d.gateReport?.findings || []).map(f =>
@@ -136,10 +146,11 @@ async function openProjectDetail(slug, refresh) {
 
   const body = `
     <div class="bm-meta">
-      目录：<code>${esc(d.dir)}</code> · ${d.status === 'published' ? badge('已全网发布', 'b-green') : badge('制作中', 'b-amber')}
+      目录：<code>${esc(d.dir)}</code> · ${d.publicationProtected ? badge('已发表 · 保护', 'b-green') : badge('制作中', 'b-amber')}
       ${gateBadge(d.gateStatus)} ${d.hasJianying ? badge('含剪映草稿', 'b-green') : ''}
       ${d.publishedAt ? `· 发布日 ${esc(d.publishedAt)}` : ''}
       ${d.voiceRef ? `· 声纹 <code>${esc(d.voiceRef)}</code>` : ''}
+      ${d.canDelete ? '<button type="button" class="btn btn-sm" id="pd-delete-project">删除工程</button>' : ''}
     </div>
     ${d.livePlatforms?.length ? `<div class="field"><label>全网分发实况（关联运营中台 SQLite 实时数据 · 合计 ${d.totalLiveViews} 触达 / ${d.totalLiveInteractions} 互动）</label>${renderLivePills(d.livePlatforms)}</div>` : ''}
     ${covers.length ? `<div class="field"><label>三规格配套封面（${covers.length} 张）</label><div class="vh-cover-strip">${covers.map(([lab, u]) => `<a class="vh-cover-box" href="${esc(u)}" target="_blank"><img src="${esc(u)}" alt="${esc(lab)}"><span>${esc(lab)}</span></a>`).join('')}</div></div>` : ''}
@@ -178,6 +189,7 @@ async function openProjectDetail(slug, refresh) {
 
   const modal = openModal({ title: d.title, sub: `视频工程 · ${d.episodeId}`, body, okText: '关闭', cancelText: '关闭', width: 780 });
   modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
+  modal.wrap.querySelector('#pd-delete-project')?.addEventListener('click',()=>confirmVideoProjectDelete(d,refresh,()=>modal.close()));
   const scriptEl = modal.wrap.querySelector('#pd-script-txt');
   const scriptView = modal.wrap.querySelector('#pd-script-view');
   const scriptModeBtn = modal.wrap.querySelector('#pd-script-mode');
@@ -503,7 +515,7 @@ export async function render(root, params, ctx) {
       <tr>
         <td class="title-cell">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            ${p.status === 'published' ? badge('已全网发布', 'b-green') : badge('制作中', 'b-amber')}
+            ${p.publicationProtected ? badge('已发表 · 保护', 'b-green') : badge('制作中', 'b-amber')}
             <b>${esc(p.title)}</b>
           </div>
           <div class="muted" style="font-size:11px;margin-top:2px">${esc(p.episodeId)}${p.publishedAt ? ` · 发布 ${esc(p.publishedAt)}` : ''} · 承接：${esc(p.productHook || '未填')}</div>
@@ -521,6 +533,7 @@ export async function render(root, params, ctx) {
           ${p.video16x9Url || p.video9x16Url ? `<button class="btn btn-sm" data-play="${esc(p.slug)}">播放</button>` : ''}
           <button class="btn btn-sm" data-detail="${esc(p.slug)}">详情 / 发布包</button>
           <button class="btn btn-sm" data-gate="${esc(p.slug)}">过闸门</button>
+          ${p.canDelete ? `<button class="btn btn-sm" data-delete-project="${esc(p.slug)}" style="color:#b43421" title="移入本地回收区">删除</button>` : `<span class="muted" style="font-size:11px" title="${esc(p.deleteReason || '禁止删除')}">${p.publicationProtected ? '发表保护' : '不可删除'}</span>`}
         </td>
       </tr>`).join('');
     bodyHtml = card('视频工程与已发台账（已入 SQLite 索引）', `统一真源 ${data.root}\\projects · 实时关联 6 端播放与曝光数据`, `
@@ -883,6 +896,7 @@ export async function render(root, params, ctx) {
     if (p) openVideoPlayer(p.title, p.video16x9Url, p.video9x16Url);
   }));
   root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => openProjectDetail(el.dataset.detail, refresh)));
+  root.querySelectorAll('[data-delete-project]').forEach(el=>el.addEventListener('click',()=>confirmVideoProjectDelete(data.projects.find(p=>p.slug===el.dataset.deleteProject),refresh)));
   root.querySelectorAll('[data-gate]').forEach(el => el.addEventListener('click', async () => {
     el.disabled = true; el.textContent = '体检中…';
     try {

@@ -58,7 +58,7 @@ export function resolveStudioFile(relPath) {
   const clean = String(relPath || '').replace(/^\/+/, '');
   const full = path.resolve(root, clean);
   const rel = path.relative(root, full);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || /^\.trash(?:[\\/]|$)/i.test(rel)) {
     const err = new Error('非法路径');
     err.status = 403;
     throw err;
@@ -77,9 +77,32 @@ export function resolveStudioFile(relPath) {
   return full;
 }
 
+const DRAFT_STATUSES = new Set(['draft','unpublished','ready','producing','production','making','in_progress','review','pending','failed','rendered']);
+const PROJECT_DELETE_ERROR = (message,status=409) => Object.assign(new Error(message),{status});
+let activeVideoOperations = 0;
+async function withVideoOperation(fn) {
+  activeVideoOperations++;
+  try { return await fn(); } finally { activeVideoOperations--; }
+}
+function publicationPolicy(project) {
+  if (!project || typeof project !== 'object' || Array.isArray(project)) return { canDelete:false, publicationProtected:false, deleteReason:'工程状态无法确认' };
+  const status = typeof project.status === 'string' ? project.status.trim().toLowerCase() : (project.status == null ? 'draft' : '');
+  const platforms = project.publishedPlatforms;
+  if (['published','posted','released','live','partially_published','published_partial'].includes(status) ||
+      Boolean(project.publishedAt || project.published_at) || (Array.isArray(platforms) && platforms.length>0)) {
+    return { canDelete:false, publicationProtected:true, deleteReason:'已发表工程不允许删除' };
+  }
+  if ((project.status != null && typeof project.status !== 'string') || (platforms != null && !Array.isArray(platforms)) || !DRAFT_STATUSES.has(status || 'draft')) {
+    return { canDelete:false, publicationProtected:false, deleteReason:'工程发布状态待确认' };
+  }
+  return { canDelete:true, publicationProtected:false, deleteReason:'' };
+}
+
 function scanProjectDir(root, dirPath) {
   const slug = path.basename(dirPath);
-  const proj = safeJson(path.join(dirPath, 'project.json')) || {};
+  const metadata = safeJson(path.join(dirPath, 'project.json'));
+  const proj = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+  const publication = publicationPolicy(metadata);
   const gate = safeJson(path.join(dirPath, 'gate-report.json'));
   const ledger = safeJson(path.join(dirPath, 'asset-ledger.json'));
   const files = fs.readdirSync(dirPath);
@@ -106,7 +129,8 @@ function scanProjectDir(root, dirPath) {
     dir: dirPath,
     episodeId: proj.episodeId || slug,
     title: proj.title || slug,
-    status: proj.status || (pubPlatforms.length ? 'published' : 'draft'),
+    status: publication.publicationProtected ? 'published' : (proj.status || 'draft'),
+    ...publication,
     publishedAt: proj.publishedAt || '',
     durationSec: proj.durationSec ?? null,
     voiceRef: proj.voiceRef || '',
@@ -779,7 +803,8 @@ function parseScriptToSegments(cleanText, normalizedText) {
 }
 
 /** 生成标准 Colab T4 口播克隆任务单（cloud-studio/jobs/current_job.json + timeline）并可选一键同步 Google Drive */
-export async function prepareTtsJob({ episodeId = 'ep_next', title = '', scriptText = '', voiceId = '', syncDrive = true }) {
+export function prepareTtsJob(args) { return withVideoOperation(() => prepareTtsJobImpl(args)); }
+async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText = '', voiceId = '', syncDrive = true }) {
   const root = path.resolve(studioRoot());
   const cleanText = String(scriptText || '').trim();
   if (!cleanText) throw Object.assign(new Error('请先输入口播脚本文本'), { status: 400 });
@@ -864,7 +889,8 @@ export async function prepareTtsJob({ episodeId = 'ep_next', title = '', scriptT
 }
 
 /** 从 Google Drive AI_Studio/outputs/audio 拉回 Colab 克隆成品 WAV，并可选无损替换到指定工程的 16:9 横屏母版 */
-export async function pullColabAudio({ jobId = '', projectSlug = '', remix = false } = {}) {
+export function pullColabAudio(args) { return withVideoOperation(() => pullColabAudioImpl(args)); }
+async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false } = {}) {
   const root = path.resolve(studioRoot());
   const colab = getColabState(root);
   const manifest = getDriveManifest(root);
@@ -991,6 +1017,68 @@ export function saveVideoProjectScript(slug, { scriptMd, title, hookLine, expect
   return getVideoProjectDetail(safeSlug);
 }
 
+function safeDirectDirectory(parent, name, { create=false } = {}) {
+  const target=path.join(parent,name);
+  if (!fs.existsSync(target)) {
+    if (!create) throw PROJECT_DELETE_ERROR('视频工程不存在',404);
+    fs.mkdirSync(target);
+  }
+  const stat=fs.lstatSync(target);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw PROJECT_DELETE_ERROR('拒绝移动链接或非目录工程',403);
+  const resolved=fs.realpathSync(target);
+  if (path.relative(parent,resolved)!==name) throw PROJECT_DELETE_ERROR('工程目录越出允许范围',403);
+  return resolved;
+}
+
+/** Move an unpublished local project out of the active vault, then remove its exact index row.
+ * No recursive deletion, remote publish deletion, or shared asset cleanup.
+ */
+export function deleteVideoProject(slug) {
+  if (typeof slug !== 'string' || !/^[a-zA-Z0-9\-\u4e00-\u9fa5][a-zA-Z0-9_\-\u4e00-\u9fa5]{0,127}$/.test(slug)) {
+    throw PROJECT_DELETE_ERROR('非法工程目录名',400);
+  }
+  if (activeVideoOperations || db.prepare("SELECT 1 FROM runner_jobs WHERE status='running' LIMIT 1").get()) {
+    throw PROJECT_DELETE_ERROR('视频或本机 CLI 正在处理任务，请先等待完成后再删除');
+  }
+  const root=fs.realpathSync(path.resolve(studioRoot()));
+  const projects=safeDirectDirectory(root,'projects');
+  const dir=safeDirectDirectory(projects,slug);
+  const metadataFile=path.join(dir,'project.json');
+  if (!fs.existsSync(metadataFile) || !fs.lstatSync(metadataFile).isFile() || fs.lstatSync(metadataFile).isSymbolicLink()) {
+    throw PROJECT_DELETE_ERROR('工程元数据缺失或不是普通文件，不能确认未发表状态');
+  }
+  const metadata=safeJson(metadataFile);
+  const policy=publicationPolicy(metadata);
+  if (!policy.canDelete) throw PROJECT_DELETE_ERROR(policy.deleteReason);
+  const row=db.prepare('SELECT status,published_at,published_platforms_json FROM video_projects WHERE slug=?').get(slug);
+  if (row) {
+    let platforms; try { platforms=JSON.parse(row.published_platforms_json || '[]'); } catch { throw PROJECT_DELETE_ERROR('本地发布台账无法确认'); }
+    if (!publicationPolicy({status:row.status,publishedAt:row.published_at,publishedPlatforms:platforms}).canDelete) {
+      throw PROJECT_DELETE_ERROR('本地发布台账已记录发表或状态待核，禁止删除');
+    }
+  }
+  // Separate hidden directory, same filesystem; no traversal or reparse points.
+  const trash=safeDirectDirectory(root,'.trash',{create:true});
+  const bucket=safeDirectDirectory(trash,'video-projects',{create:true});
+  const destination=path.join(bucket,`${slug}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`);
+  if (fs.existsSync(destination) || path.dirname(destination)!==bucket) throw PROJECT_DELETE_ERROR('回收目录冲突',409);
+  // Fresh proof immediately before the atomic move. No await in this operation.
+  if (!publicationPolicy(safeJson(metadataFile)).canDelete) throw PROJECT_DELETE_ERROR('工程已发生发表状态变化，禁止删除');
+  fs.renameSync(dir,destination);
+  try {
+    transaction(() => db.prepare('DELETE FROM video_projects WHERE slug=?').run(slug));
+  } catch (err) {
+    try {
+      if (!fs.existsSync(dir)) fs.renameSync(destination,dir);
+      else throw Error('源位置已被占用');
+    } catch {
+      throw PROJECT_DELETE_ERROR('本地索引更新失败，工程完整保留在工作区 .trash/video-projects 中；请手动恢复',500);
+    }
+    throw err;
+  }
+  return {ok:true,slug,recyclePath:path.relative(root,destination).replace(/\\/g,'/'),localRemoved:!fs.existsSync(dir)};
+}
+
 export function createVideoProject({ slug, title, productHook = '', hookLine = '', tags = [] }) {
   const root = path.resolve(studioRoot());
   const cleanSlug = String(slug || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
@@ -1022,7 +1110,8 @@ export function createVideoProject({ slug, title, productHook = '', hookLine = '
   return getVideoProjectDetail(cleanSlug);
 }
 
-export function runVideoProjectGate(slug) {
+export function runVideoProjectGate(slug) { return withVideoOperation(() => runVideoProjectGateImpl(slug)); }
+function runVideoProjectGateImpl(slug) {
   const root = path.resolve(studioRoot());
   const detail = getVideoProjectDetail(slug);
   const pyBin = path.join(root, '.venv', 'Scripts', 'python.exe');
