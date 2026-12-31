@@ -1,3 +1,4 @@
+import { modelOptions, effortOptions } from '../cli-model-ui.js';
 import { api } from '../api.js';
 import { esc, renderMd } from '../format.js';
 import { badge, toast, openModal } from '../ui.js';
@@ -211,6 +212,7 @@ export async function render(root, params, ctx) {
     loadBrief(),
     api.get('/runner/config').catch(() => ({ mode: 'local_cli', cli_provider: 'agy', clis: {} }))
   ]);
+  const profiles=runnerCfg.cli_model_profiles||{};
   const activeEngine = localStorage.getItem(CHAT_ENGINE_KEY) || (runnerCfg.ready ? (runnerCfg.mode === 'qianzhi_harness' ? 'qianzhi_harness' : runnerCfg.cli_provider) : 'builtin');
   const activeSkill = localStorage.getItem(CHAT_SKILL_KEY) || '';
   const activeId = (storedId && convs.items.some(c => c.id === storedId)) ? storedId : (msgs.conversationId || null);
@@ -276,6 +278,7 @@ export async function render(root, params, ctx) {
                   <option value="qianzhi_harness" ${activeEngine === 'qianzhi_harness' ? 'selected' : ''}>内嵌 Qianzhi-Harness</option>
                   <option value="builtin" ${activeEngine === 'builtin' ? 'selected' : ''}>内置大脑${modelName ? ` · ${esc(modelName)}` : ''}</option>
                 </select>
+                ${profiles[activeEngine] ? `<select class="chat-ghost-sel" id="chat-model" title="模型：在连接设置登记目录">${modelOptions(profiles[activeEngine])}</select><select class="chat-ghost-sel" id="chat-effort" title="思考强度">${effortOptions(profiles[activeEngine])}</select>` : ''}
                 ${activeEngine !== 'builtin' ? `<select class="chat-ghost-sel" id="chat-skill" title="可选：限定技能">
                   <option value="" ${activeSkill === '' ? 'selected' : ''}>自动技能</option>
                   <option value="video-studio-pipeline" ${activeSkill === 'video-studio-pipeline' ? 'selected' : ''}>视频全链路</option>
@@ -386,6 +389,18 @@ export async function render(root, params, ctx) {
     localStorage.setItem(CHAT_ENGINE_KEY, e.target.value);
     refresh();
   });
+  const modelPick=root.querySelector('#chat-model'), effortPick=root.querySelector('#chat-effort');
+  async function saveSelection(model,effort){
+    modelPick.disabled=true;effortPick.disabled=true;
+    try{
+      const r=await api.post('/runner/model-selection',{provider:activeEngine,model,effort});
+      profiles[activeEngine]=r.selection;
+      effortPick.innerHTML=effortOptions(r.selection);
+    }catch(err){toast(err.message,'err');refresh();}
+    finally{modelPick.disabled=false;effortPick.disabled=false;}
+  }
+  modelPick?.addEventListener('change',()=>saveSelection(modelPick.value,''));
+  effortPick?.addEventListener('change',()=>saveSelection(modelPick.value,effortPick.value));
   root.querySelector('#chat-skill')?.addEventListener('change', (e) => {
     localStorage.setItem(CHAT_SKILL_KEY, e.target.value);
   });
@@ -393,7 +408,7 @@ export async function render(root, params, ctx) {
 
   root.querySelector('#chat-send')?.addEventListener('click', async () => {
     const text = (inputEl?.value || '').trim();
-    if ((!text && !pendingAtts.length) || sending) return;
+    if ((!text && !pendingAtts.length) || sending || modelPick?.disabled || effortPick?.disabled) return;
     const pickedEngine = root.querySelector('#chat-engine')?.value || 'builtin';
     if (pickedEngine !== 'builtin') {
       const pickedSkill = root.querySelector('#chat-skill')?.value || '';

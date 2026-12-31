@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { cliModelArgs } from './cli-model-options.js';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
@@ -20,11 +21,12 @@ export function codebuddyInvocation(binary,args=[]){
   if(process.platform==='win32'&&!/\.exe$/i.test(binary))throw Error('仅支持官方原生 exe 或 npm 包入口，不执行未知命令脚本');
   return {cmd:binary,args};
 }
-export function codebuddyCommand(binary,prompt,{probe=false}={}){
+export function codebuddyCommand(binary,prompt,{probe=false,model='',effort=''}={}){
   // Never persist a duplicate vendor transcript. ContentStudio supplies only the
   // current conversation's own bounded history. No broad permission bypass.
   const args=['--print','--output-format',probe?'text':'stream-json','--input-format','text','--no-session-persistence','--permission-mode',probe?'plan':'dontAsk','--agent','cli'];
   if(!probe)args.push('--verbose');
+  args.push(...cliModelArgs('codebuddy',model,effort));
   return {...codebuddyInvocation(binary,args),stdinText:String(prompt||''),streamJson:!probe};
 }
 export function codebuddyEnv(){
