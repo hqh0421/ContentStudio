@@ -50,9 +50,9 @@ try {
  assert.equal(requests.filter(r=>r.method==='PUT'&&r.url.endsWith('/project/'+slug+'/script')).length,1);
  assert.equal(requests.some(r=>r.url.includes('/tts/prepare-job')||r.url.includes('/colab/pull')),false);
  console.log('PASS project detail -> PUT script -> Colab tab, preserves Markdown and preselects project');
- await ev("document.querySelector('#tts-input').value='QA changed synthetic speech'");
+ await ev("document.querySelector('#tts-input').value='1. QA changed synthetic speech\\n2. QA second line'");
  await click('#tts-save-script-btn');
- await until(()=>fs.readFileSync(path.join(project,'script.md'),'utf8')==='QA changed synthetic speech','save back');
+ await until(()=>fs.readFileSync(path.join(project,'script.md'),'utf8')==='# QA synthetic video\n\n1. QA changed synthetic speech\n2. QA second line\n','save back');
  assert.equal(requests.filter(r=>r.method==='PUT'&&r.url.endsWith('/project/'+slug+'/script')).length,2);
  console.log('PASS save from TTS page writes only isolated project');
  await click('[data-vtab="projects"]');

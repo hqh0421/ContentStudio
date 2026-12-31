@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { db, getSetting, setSetting, transaction } from './db.js';
 import { studioRoot } from './runner.js';
+import { speechSpans, reviewSuggestion, applyEdits, spokenLines } from '../public/tts-script.js';
 
 const ALLOWED_EXT = new Set([
   '.mp4', '.webm', '.mov', '.wav', '.mp3', '.m4a',
@@ -647,26 +648,53 @@ export function checkScriptPronunciation(text) {
   if (!fs.existsSync(pyBin) || !fs.existsSync(guardFile)) {
     throw Object.assign(new Error('未找到 gate/tts_pronunciation_guard.py 或 .venv'), { status: 400 });
   }
+  const source = String(text || '');
+  const spans = speechSpans(source);
+  if (!spans.length) return Promise.resolve({ tts_text: source, warnings: [], suggestions: [], speechLines: 0 });
   const pyCode = [
-    'import json, sys',
+    'import json, sys, re',
     'sys.path.insert(0, "gate")',
-    'from tts_pronunciation_guard import normalize_for_tts',
-    'raw = sys.stdin.read()',
-    'tts_text, warnings = normalize_for_tts(raw)',
-    'print(json.dumps({"tts_text": tts_text, "warnings": warnings}, ensure_ascii=False))'
+    'from tts_pronunciation_guard import normalize_for_tts, AUTO_TTS_RULES, POLYPHONE_TRAPS',
+    'def pos(t, i): return len(t[:i].encode("utf-16-le")) // 2',
+    'rows = json.load(sys.stdin)',
+    'out = []',
+    'for row in rows:',
+    '    text = row["text"]',
+    '    base = row["start"]',
+    '    normalized, _ = normalize_for_tts(text)',
+    '    findings = []',
+    '    for pat, repl, reason in AUTO_TTS_RULES:',
+    '        for m in re.finditer(pat, text):',
+    '            after = repl(m) if callable(repl) else m.expand(repl)',
+    '            if after != m.group(0): findings.append({"start":base+pos(text,m.start()),"end":base+pos(text,m.end()),"before":m.group(0),"replacement":after,"safe":True,"rule":reason,"context":text[max(0,m.start()-8):m.end()+8]})',
+    '    for pat, risk, suggestion in POLYPHONE_TRAPS:',
+    '        for m in re.finditer(pat, text):',
+    '            findings.append({"start":base+pos(text,m.start()),"end":base+pos(text,m.end()),"before":m.group(0),"risk":risk,"suggestion":suggestion,"context":text[max(0,m.start()-8):m.end()+8]})',
+    '    out.append({"normalized":normalized,"findings":findings})',
+    'print(json.dumps(out, ensure_ascii=False))'
   ].join('\n');
   return new Promise((resolve, reject) => {
     const p = spawn(pyBin, ['-X', 'utf8', '-c', pyCode], { cwd: root, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
     let out = '', err = '';
-    p.stdout.on('data', d => (out += d.toString('utf8')));
-    p.stderr.on('data', d => (err += d.toString('utf8')));
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+    p.stdout.on('data', d => (out += d));
+    p.stderr.on('data', d => (err += d));
     p.on('error', reject);
     p.on('close', code => {
       if (code !== 0) return reject(new Error(`多音字预检失败 (${code}): ${(err || out).slice(0, 300)}`));
-      try { resolve(JSON.parse(out.trim())); }
-      catch { reject(new Error('多音字预检返回解析失败')); }
+      try {
+        const rows = JSON.parse(out.trim());
+        if (!Array.isArray(rows) || rows.length !== spans.length) throw Error('invalid review');
+        const findings = rows.flatMap(row => row.findings);
+        const suggestions = findings.map(f => reviewSuggestion(f, source));
+        const warnings = suggestions.map(f => ({ ...f, match: f.before }));
+        const normalization = spans.flatMap((span, i) => rows[i].normalized === span.text ? [] :
+          [{ start:span.start, end:span.end, before:span.text, replacement:rows[i].normalized }]);
+        const tts_text = applyEdits(source, normalization);
+        resolve({ tts_text, warnings, suggestions, speechLines:spans.length });
+      } catch { reject(new Error('多音字预检返回解析失败')); }
     });
-    p.stdin.write(String(text || ''));
+    p.stdin.write(JSON.stringify(spans.map(({start,text})=>({start,text}))));
     p.stdin.end();
   });
 }
@@ -765,7 +793,7 @@ export async function prepareTtsJob({ episodeId = 'ep_next', title = '', scriptT
   const voiceBase = path.basename(voice.file_rel);
   const epSlug = String(episodeId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
   const jobId = `${epSlug}_${Date.now().toString(36)}`;
-  const { segments, totalDuration } = parseScriptToSegments(cleanText, check.tts_text);
+  const { segments, totalDuration } = parseScriptToSegments(spokenLines(cleanText), spokenLines(check.tts_text));
   if (!segments.length) throw Object.assign(new Error('未解析出有效口播台词段落'), { status: 400 });
 
   const jobsDir = path.join(root, 'cloud-studio', 'jobs');
@@ -928,7 +956,7 @@ export function getVideoProjectDetail(slug) {
   };
 }
 
-export function saveVideoProjectScript(slug, { scriptMd, title, hookLine } = {}) {
+export function saveVideoProjectScript(slug, { scriptMd, title, hookLine, expectedScriptMd } = {}) {
   const root = path.resolve(studioRoot());
   const safeSlug = String(slug || '').replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '');
   if (!safeSlug) throw Object.assign(new Error('非法项目名'), { status: 400 });
@@ -936,7 +964,14 @@ export function saveVideoProjectScript(slug, { scriptMd, title, hookLine } = {})
   if (!fs.existsSync(dir)) throw Object.assign(new Error('视频工程不存在'), { status: 404 });
 
   if (typeof scriptMd === 'string') {
-    fs.writeFileSync(path.join(dir, 'script.md'), scriptMd, 'utf8');
+    const file = path.join(dir, 'script.md');
+    if (typeof expectedScriptMd === 'string') {
+      const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+      if (existing !== expectedScriptMd) {
+        throw Object.assign(new Error('工程脚本已被其他程序修改，请重新打开后再应用建议'), { status: 409 });
+      }
+    }
+    fs.writeFileSync(file, scriptMd, 'utf8');
   }
   const projFile = path.join(dir, 'project.json');
   const proj = safeJson(projFile) || {};
@@ -998,8 +1033,9 @@ export function runVideoProjectGate(slug) {
   return new Promise((resolve, reject) => {
     const p = spawn(pyBin, [gateScript, detail.dir], { cwd: root, windowsHide: true });
     let out = '', err = '';
-    p.stdout.on('data', d => (out += d.toString('utf8')));
-    p.stderr.on('data', d => (err += d.toString('utf8')));
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+    p.stdout.on('data', d => (out += d));
+    p.stderr.on('data', d => (err += d));
     p.on('error', reject);
     p.on('close', code => {
       // Exit code 2 means gate ran cleanly and returned FAIL verdict (not a crash)

@@ -3,6 +3,54 @@ import { esc, renderMd } from '../format.js';
 import { card, badge, empty, openModal, toast } from '../ui.js';
 import { openSettings } from '../agentui.js';
 import { openRunnerCenter, openRunnerLogModal, jobStatusBadge } from '../runnerui.js';
+import { applyEdits, spokenLines, mergeSpokenLines } from '../tts-script.js';
+
+/** Review concrete, offset-bound edits. Applying is an explicit user action. */
+async function showPronunciationReview(box, input, persist) {
+  const snapshot = input?.value || '';
+  if (!snapshot.trim()) { toast('脚本为空', 'err'); return; }
+  const review = await api.post('/video-assets/tts/check', { text: snapshot });
+  if (input.value !== snapshot || !box.isConnected) return;
+  const suggestions = Array.isArray(review.suggestions) ? review.suggestions : [];
+  if (!review.speechLines) { box.innerHTML='<div class="muted">未识别到可预检的口播段落，请确认口播稿格式。</div>'; return; }
+  if (!suggestions.length) {
+    box.innerHTML = `<div class="muted" style="font-size:12px">${badge('预检通过', 'b-green')} ${review.speechLines || 0} 段口播中未命中多音字或数字误读规则，非口播信息已跳过。</div>`;
+    return;
+  }
+  const rows = suggestions.map((f,i) => `<div class="tts-review-row" data-review-row="${i}" style="padding:8px 0;border-bottom:1px solid var(--line-soft)">
+    <div style="font-size:12px">${badge(f.safe ? '可直接应用' : '请核对','b-amber')} <b>${esc(f.before)}</b>（…${esc(f.context || '')}…）</div>
+    <div class="muted" style="font-size:11px;margin:4px 0">${esc(f.risk || f.rule || '')} · ${esc(f.suggestion || '')}</div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <span class="muted">替换为</span><input aria-label="替换 ${esc(f.before)}" data-review-value="${i}" value="${esc(f.replacement || '')}" placeholder="输入确认的口语替换" style="min-width:105px;flex:1;max-width:260px">
+      <button class="btn btn-sm btn-primary" data-review-accept="${i}">接受并应用</button>
+      <button class="btn btn-sm" data-review-keep="${i}">保留原文</button>
+    </div>
+  </div>`).join('');
+  box.innerHTML = `<div class="vh-tts-res">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>口播预检 · ${suggestions.length} 处</b>
+      <button class="btn btn-sm btn-primary" data-review-all ${suggestions.some(f=>f.safe && f.replacement) ? '' : 'disabled'}>批量应用明确替换</button></div>
+    <div class="muted" style="font-size:11px">仅修改口播内容；不修改时间码、标题、分镜与实机节点。语义相关建议需逐条确认。</div>${rows}</div>`;
+  const apply = async indexes => {
+    if(!indexes.length)return;
+    if (input.value !== snapshot) { toast('稿件已修改，请重新预检', 'err'); return; }
+    const edits = indexes.map(i => ({ ...suggestions[i], replacement: box.querySelector(`[data-review-value="${i}"]`)?.value.trim() || '' }));
+    if (edits.some(e=>!e.replacement)) { toast('请先填写接受的替换内容，或选择保留原文', 'err'); return; }
+    let next;
+    try { next=applyEdits(snapshot, edits); } catch(err) { toast(err.message,'err');return; }
+    const buttons=[...box.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
+    const wasDisabled=input.disabled;input.disabled=true;
+    try {
+      await persist(next);
+      input.value=next;
+      toast(`已应用 ${edits.length} 处修改`);
+      await showPronunciationReview(box,input,persist);
+    } catch(err) { toast(err.message || '应用失败','err');buttons.forEach(b=>b.disabled=false); }
+    finally { input.disabled=wasDisabled; }
+  };
+  box.querySelectorAll('[data-review-accept]').forEach(btn=>btn.addEventListener('click',()=>apply([Number(btn.dataset.reviewAccept)])));
+  box.querySelectorAll('[data-review-keep]').forEach(btn=>btn.addEventListener('click',()=>{btn.closest('[data-review-row]')?.remove();}));
+  box.querySelector('[data-review-all]')?.addEventListener('click',()=>apply(suggestions.flatMap((f,i)=>f.safe&&f.replacement&&box.querySelector(`[data-review-row="${i}"]`)?[i]:[])));
+}
 
 const state = { tab: 'projects', prefillSlug: '' };
 let jobPollTimer = null;
@@ -161,10 +209,13 @@ async function openProjectDetail(slug, refresh) {
     packModeBtn.textContent = showPackRaw ? '👁 排版预览' : '查看原文';
   });
 
-  const saveScriptNow = async () => {
-    const scriptMd = scriptEl?.value ?? '';
-    await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`, { scriptMd });
+  let savedScript = d.scriptMd || '';
+  const persistScript = async scriptMd => {
+    const saved = await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`, { scriptMd, expectedScriptMd: savedScript });
+    savedScript = saved.scriptMd ?? scriptMd;
+    if(scriptView)scriptView.innerHTML=renderMd(scriptMd);
   };
+  const saveScriptNow = async () => persistScript(scriptEl?.value ?? '');
   saveScriptBtn?.addEventListener('click', async (e) => {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = '保存中…';
     try {
@@ -176,19 +227,10 @@ async function openProjectDetail(slug, refresh) {
     finally { btn.disabled = false; btn.textContent = '💾 保存脚本'; }
   });
   modal.wrap.querySelector('#pd-check-script')?.addEventListener('click', async (e) => {
-    const text = scriptEl?.value.trim();
-    if (!text) return toast('脚本为空', 'err');
-    const btn = e.currentTarget; btn.disabled = true;
-    try {
-      const r = await api.post('/video-assets/tts/check', { text });
-      const warns = (r.warnings || []).map(w =>
-        `<div style="font-size:12px;margin:3px 0">${badge('风险', 'b-amber')} <b>${esc(w.match)}</b>（…${esc(w.context || '')}…）→ ${esc(w.suggestion)}</div>`
-      ).join('');
-      scriptCheckBox.innerHTML = warns
-        ? `<div class="vh-tts-res">${warns}</div>`
-        : `<div class="muted" style="font-size:12px">${badge('零多音字风险', 'b-green')} 可直接送 Colab T4 合成原声。</div>`;
-    } catch (err) { toast(err.message, 'err'); }
-    finally { btn.disabled = false; }
+    const btn=e.currentTarget;btn.disabled=true;
+    try { await showPronunciationReview(scriptCheckBox,scriptEl,persistScript); }
+    catch(err){toast(err.message,'err');}
+    finally{btn.disabled=false;}
   });
   modal.wrap.querySelector('#pd-to-colab')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget; btn.disabled = true;
@@ -716,6 +758,7 @@ export async function render(root, params, ctx) {
 
   // TTS pronunciation guard & Colab T4 direct-jump loop
   const ttsBox = root.querySelector('#tts-result');
+  let loadedScript = null;
   const loadProjScript = async (slug, silent = false) => {
     if (!slug) return;
     try {
@@ -725,9 +768,9 @@ export async function render(root, params, ctx) {
       const selEl = root.querySelector('#tts-proj');
       if (selEl) selEl.value = slug;
       if (epInput) epInput.value = slug;
-      if (txtEl && detail.scriptMd) {
-        const lines = detail.scriptMd.split(/\r?\n/).filter(l => /^\d+\.\s/.test(l.trim()));
-        txtEl.value = lines.length ? lines.join('\n') : detail.scriptMd;
+      if (txtEl) {
+        loadedScript = { slug, full:detail.scriptMd || '' };
+        txtEl.value=spokenLines(loadedScript.full);
       }
       if (!silent) toast(`已载入工程脚本：${detail.title}`);
     } catch (err) { if (!silent) toast(err.message, 'err'); }
@@ -738,13 +781,21 @@ export async function render(root, params, ctx) {
     state.prefillSlug = '';
     loadProjScript(targetSlug, true);
   }
+  const persistTtsScript = async text => {
+    const slug=root.querySelector('#tts-proj')?.value || '';
+    if (!slug) return; // standalone draft stays editable in the TTS textarea
+    if (!loadedScript || loadedScript.slug!==slug) throw Error('请先重新选择关联视频工程');
+    const scriptMd=mergeSpokenLines(loadedScript.full,text);
+    const saved=await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`,{scriptMd,expectedScriptMd:loadedScript.full});
+    loadedScript={slug,full:saved.scriptMd??scriptMd};
+  };
   root.querySelector('#tts-save-script-btn')?.addEventListener('click', async (e) => {
     const slug = root.querySelector('#tts-proj')?.value || '';
     if (!slug) return toast('请先在上方「关联视频工程」选择要保存回哪个工程', 'err');
     const scriptMd = root.querySelector('#tts-input')?.value ?? '';
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = '保存中…';
     try {
-      await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`, { scriptMd });
+      await persistTtsScript(scriptMd);
       toast(`已写回 ${slug}/script.md`);
     } catch (err) { toast(err.message, 'err'); }
     finally { btn.disabled = false; btn.textContent = '💾 保存回工程脚本'; }
@@ -765,21 +816,10 @@ export async function render(root, params, ctx) {
     });
   });
   root.querySelector('#tts-check-btn')?.addEventListener('click', async (e) => {
-    const text = root.querySelector('#tts-input')?.value.trim();
-    if (!text) return toast('请先选择工程或粘贴口播稿', 'err');
-    const btn = e.currentTarget; btn.disabled = true;
-    try {
-      const r = await api.post('/video-assets/tts/check', { text });
-      const warns = (r.warnings || []).map(w =>
-        `<div style="font-size:12px;margin:4px 0">${badge('风险', 'b-amber')} <b>${esc(w.match)}</b>（…${esc(w.context || '')}…）→ ${esc(w.risk)} · 建议：${esc(w.suggestion)}</div>`
-      ).join('');
-      ttsBox.innerHTML = `<div class="vh-tts-res">
-        <div style="margin-bottom:6px"><b>读音清洗后（tts_text）：</b>${r.warnings?.length ? badge(`${r.warnings.length} 处提醒`, 'b-amber') : badge('零多音字风险', 'b-green')}</div>
-        <div class="mp-raw-desc" style="margin-bottom:8px">${esc(r.tts_text)}</div>
-        ${warns || '<div class="muted" style="font-size:12px">未命中高危多音字或年份误读陷阱，可直接同步 Drive 去 Colab T4 合成。</div>'}
-      </div>`;
-    } catch (err) { toast(err.message, 'err'); }
-    finally { btn.disabled = false; }
+    const btn=e.currentTarget;btn.disabled=true;
+    try { await showPronunciationReview(ttsBox,root.querySelector('#tts-input'),persistTtsScript); }
+    catch(err){toast(err.message,'err');}
+    finally{btn.disabled=false;}
   });
   root.querySelector('#tts-job-btn')?.addEventListener('click', async (e) => {
     const scriptText = root.querySelector('#tts-input')?.value.trim();

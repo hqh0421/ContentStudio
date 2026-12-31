@@ -1844,7 +1844,8 @@ app.put('/api/video-assets/project/:slug/script', wrap(async (req, res) => {
   res.json(saveVideoProjectScript(req.params.slug, {
     scriptMd: b.scriptMd,
     title: b.title,
-    hookLine: b.hookLine
+    hookLine: b.hookLine,
+    expectedScriptMd: b.expectedScriptMd
   }));
 }));
 
