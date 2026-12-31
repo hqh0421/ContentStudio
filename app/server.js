@@ -1937,6 +1937,7 @@ app.post('/api/video-assets/project/:slug/stage-publish', wrap(async (req, res) 
         platform: item.id,
         videoPath: item.videoPath,
         coverPath: item.coverPath,
+        coverPathVert: item.coverPathVert || '',
         srtPath: item.srtPath,
         title: item.title,
         shortTitle: item.shortTitle,

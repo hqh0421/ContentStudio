@@ -1375,8 +1375,9 @@ export function getProjectPublishManifest(slug) {
 
   const specs = [
     {
-      id: 'douyin', name: '抖音', account: '锵豪边做边说', coverSpec: '4:3 横封面',
+      id: 'douyin', name: '抖音', account: '锵豪边做边说', coverSpec: '4:3 横 + 3:4 竖',
       coverFile: plats.douyin?.cover || raw.cover4x3 || 'cover-4x3.png',
+      coverFileVert: plats.douyin?.coverVert || raw.cover3x4 || 'cover-3x4.png',
       title: plats.douyin?.title || title.slice(0, 30),
       shortTitle: '',
       tags: plats.douyin?.tags || baseTags,
@@ -1431,10 +1432,12 @@ export function getProjectPublishManifest(slug) {
     srtPath,
     platforms: specs.map(s => {
       const coverPath = resolveProjFile(s.coverFile);
+      const coverPathVert = s.coverFileVert ? resolveProjFile(s.coverFileVert) : '';
       return {
         ...s,
         videoPath,
         coverPath,
+        coverPathVert,
         coverUrl: fileUrlFor(coverPath),
         srtPath: s.id === 'youtube' ? srtPath : ''
       };
