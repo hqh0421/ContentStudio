@@ -135,7 +135,11 @@ function confirmVideoProjectDelete(project, refresh, after=null) {
 }
 
 async function openProjectDetail(slug, refresh) {
-  const d = await api.get(`/video-assets/project/${encodeURIComponent(slug)}`);
+  const [d, manifest] = await Promise.all([
+    api.get(`/video-assets/project/${encodeURIComponent(slug)}`),
+    api.get(`/video-assets/project/${encodeURIComponent(slug)}/publish-manifest`).catch(() => ({ platforms: [] }))
+  ]);
+  const pubPlatforms = Array.isArray(manifest?.platforms) ? manifest.platforms : [];
   const findings = (d.gateReport?.findings || []).map(f =>
     `<div style="font-size:12px;margin:4px 0">${badge(f.level, f.level === 'PASS' ? 'b-green' : f.level === 'WARN' ? 'b-amber' : 'b-rose')} <b>${esc(f.rule)}</b> · ${esc(f.msg)}</div>`
   ).join('');
@@ -173,6 +177,30 @@ async function openProjectDetail(slug, refresh) {
     ${recordingPanel(d)}
     ${findings ? `<div class="field"><label>发布闸门明细（${esc(d.gateReport?.checkedAt || '')}）</label>
       <div style="max-height:170px;overflow:auto;border:1px solid var(--line,#e5e5e5);border-radius:8px;padding:8px">${findings}</div></div>` : ''}
+    ${pubPlatforms.length ? `<div class="field">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <label style="margin:0">🚀 多平台待发布铺稿（自动上传填表 · 严禁自动点最终发布）</label>
+        <button class="btn btn-primary btn-sm" id="pd-stage-all" type="button" ${!manifest?.videoPath ? 'disabled' : ''}>🚀 一键铺稿 5 大平台</button>
+      </div>
+      <div id="pd-stage-list" style="display:grid;gap:8px">
+        ${pubPlatforms.map(p => `<div data-stage-row="${esc(p.id)}" style="border:1px solid var(--line,#e5e5e5);border-radius:10px;padding:10px 12px;background:#fff;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+          <div style="flex:1;min-width:260px">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+              <b>${esc(p.name)}</b>
+              ${badge(p.coverSpec, 'b-blue')}
+              <span class="muted" style="font-size:11.5px">${esc(p.account || '')}</span>
+              <span data-stage-status="${esc(p.id)}" class="muted" style="font-size:11.5px"></span>
+            </div>
+            <div style="font-size:12.5px;font-weight:600;color:#111827;margin-bottom:2px">${esc(p.title || '')}</div>
+            <div class="muted" style="font-size:11.5px;line-height:1.45">${esc((p.tags || []).map(t => '#' + t).join(' '))}</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+            <button class="btn btn-sm" type="button" data-copy-plat="${esc(p.id)}">复制文案</button>
+            <button class="btn btn-sm" type="button" data-stage-plat="${esc(p.id)}" ${!manifest?.videoPath ? 'disabled' : ''}>铺稿到后台</button>
+          </div>
+        </div>`).join('')}
+      </div>
+    </div>` : ''}
     <div class="field">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
         <label style="margin:0">5 平台发布包（publish-pack.md）</label>
@@ -262,6 +290,57 @@ async function openProjectDetail(slug, refresh) {
   modal.wrap.querySelector('#pd-copy')?.addEventListener('click', async () => {
     await navigator.clipboard.writeText(d.publishPackMd);
     toast('已复制 5 平台发布包到剪贴板');
+  });
+  const platById = new Map(pubPlatforms.map(p => [p.id, p]));
+  modal.wrap.querySelectorAll('[data-copy-plat]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const p = platById.get(btn.dataset.copyPlat);
+      if (!p) return;
+      const lines = [
+        p.title ? `标题：${p.title}` : '',
+        p.shortTitle && p.shortTitle !== p.title ? `短标题：${p.shortTitle}` : '',
+        p.description ? `\n${p.description}` : '',
+        p.pinnedComment ? `\n置顶评论：${p.pinnedComment}` : ''
+      ].filter(Boolean).join('\n');
+      await navigator.clipboard.writeText(lines);
+      toast(`已复制 ${p.name} 专属标题与差异化文案`);
+    });
+  });
+  const runStage = async (platformIds, triggerBtn) => {
+    const oldTxt = triggerBtn?.textContent || '';
+    if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '铺稿中…'; }
+    for (const id of platformIds) {
+      const st = modal.wrap.querySelector(`[data-stage-status="${id}"]`);
+      if (st) { st.textContent = '⏳ 正在打开后台并上传填表…'; st.style.color = '#d97706'; }
+    }
+    try {
+      const res = await api.post(`/video-assets/project/${encodeURIComponent(slug)}/stage-publish`, { platforms: platformIds });
+      for (const r of (res.results || [])) {
+        const st = modal.wrap.querySelector(`[data-stage-status="${r.platform}"]`);
+        if (!st) continue;
+        if (r.ok && !r.needsLogin) {
+          st.textContent = `✅ ${r.message || '已铺稿，停在发布确认页'}`;
+          st.style.color = '#059669';
+        } else if (r.needsLogin) {
+          st.textContent = `🔐 ${r.message || '未登录，已打开登录页'}`;
+          st.style.color = '#d97706';
+        } else {
+          st.textContent = `❌ ${r.error || '铺稿失败'}`;
+          st.style.color = '#dc2626';
+        }
+      }
+      toast(res.ok ? '铺稿完成：已在 Chrome 停在发布确认页，请核对后手动点发布' : '部分平台待登录或需手动补传，请查看状态', res.ok ? 'ok' : 'err');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = oldTxt; }
+    }
+  };
+  modal.wrap.querySelectorAll('[data-stage-plat]').forEach(btn => {
+    btn.addEventListener('click', () => runStage([btn.dataset.stagePlat], btn));
+  });
+  modal.wrap.querySelector('#pd-stage-all')?.addEventListener('click', e => {
+    runStage(pubPlatforms.map(p => p.id), e.currentTarget);
   });
   modal.wrap.querySelector('#pd-gate')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;

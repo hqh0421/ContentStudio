@@ -1350,6 +1350,98 @@ export function createVideoProject({ slug, title, productHook = '', hookLine = '
   return getVideoProjectDetail(cleanSlug);
 }
 
+export function getProjectPublishManifest(slug) {
+  const d = getVideoProjectDetail(slug);
+  const root = path.resolve(studioRoot());
+  const raw = d.rawProject || {};
+  const plats = raw.platforms || {};
+  const title = d.title || slug;
+  const hook = d.hookLine || '';
+  const product = d.productHook || '';
+  const baseTags = Array.isArray(raw.tags) && raw.tags.length ? raw.tags : ['AI工具', '效率工具', '开源神器', '办公技巧', 'AI实战'];
+  const fmtHash = (ts) => (ts || []).map(t => `#${String(t).replace(/^#/, '')}`).join(' ');
+  const resolveProjFile = (relName) => {
+    if (!relName) return '';
+    const abs = path.resolve(d.dir, relName);
+    return fs.existsSync(abs) ? abs : '';
+  };
+  const fileUrlFor = (absPath) => {
+    if (!absPath) return '';
+    const rel = path.relative(root, absPath).replace(/\\/g, '/');
+    return `/api/video-assets/file?rel=${encodeURIComponent(rel)}`;
+  };
+  const videoPath = resolveProjFile(raw.video16x9 || d.video16x9 || '') || resolveProjFile(raw.video9x16 || '');
+  const srtPath = resolveProjFile(raw.srtFile || d.srtFile || '');
+
+  const specs = [
+    {
+      id: 'douyin', name: '抖音', account: '锵豪边做边说', coverSpec: '4:3 横封面',
+      coverFile: plats.douyin?.cover || raw.cover4x3 || 'cover-4x3.png',
+      title: plats.douyin?.title || title.slice(0, 30),
+      shortTitle: '',
+      tags: plats.douyin?.tags || baseTags,
+      description: plats.douyin?.description || `${(plats.douyin?.title || title).slice(0, 30)} ${fmtHash(plats.douyin?.tags || baseTags)}`,
+      pinnedComment: plats.douyin?.pinnedComment || raw.commentQuestion || ''
+    },
+    {
+      id: 'wechat_channels', name: '微信视频号', account: '锵豪边做边说', coverSpec: '3:4 竖封面',
+      coverFile: plats.wechat_channels?.cover || raw.cover3x4 || 'cover-3x4.png',
+      title: plats.wechat_channels?.title || title.slice(0, 16),
+      shortTitle: plats.wechat_channels?.shortTitle || title.slice(0, 16),
+      tags: plats.wechat_channels?.tags || ['老板思维', '企业数字化', '实用小工具', 'AI实战'],
+      description: plats.wechat_channels?.description || `${hook || title} ${fmtHash(plats.wechat_channels?.tags || ['老板思维', '企业数字化', '实用小工具', 'AI实战'])}`,
+      pinnedComment: ''
+    },
+    {
+      id: 'xiaohongshu', name: '小红书', account: '边做边说', coverSpec: '3:4 竖封面',
+      coverFile: plats.xiaohongshu?.cover || raw.cover3x4 || 'cover-3x4.png',
+      title: (plats.xiaohongshu?.title || title).slice(0, 20),
+      shortTitle: '',
+      tags: plats.xiaohongshu?.tags || ['宝藏软件分享', '免费软件', '职场避坑', '开源工具'],
+      description: plats.xiaohongshu?.description || `${hook || title}\n\n${product}\n\n${fmtHash(plats.xiaohongshu?.tags || ['宝藏软件分享', '免费软件', '职场避坑', '开源工具'])}`,
+      pinnedComment: ''
+    },
+    {
+      id: 'bilibili', name: 'B 站', account: '锵豪边做边说', coverSpec: '16:9 横封面',
+      coverFile: plats.bilibili?.cover || raw.cover16x9 || 'cover-16x9.png',
+      title: plats.bilibili?.title || title,
+      shortTitle: '',
+      tags: plats.bilibili?.tags || ['开源软件', 'AI编程', '桌面工具', '效率神器', '独立开发'],
+      description: plats.bilibili?.description || `${hook || title}\n\n相关产品与工具：${product}`,
+      partition: plats.bilibili?.partition || '科技 -> 软件应用',
+      pinnedComment: ''
+    },
+    {
+      id: 'youtube', name: 'YouTube', account: '锵豪边做边说', coverSpec: '16:9 + .srt',
+      coverFile: plats.youtube?.cover || raw.cover16x9 || 'cover-16x9.png',
+      title: plats.youtube?.title || title,
+      shortTitle: '',
+      tags: plats.youtube?.tags || ['OpenSource', 'OfflineTool', 'Productivity', 'AITools'],
+      description: plats.youtube?.description || `${hook || title}\n\nProduct: ${product}`,
+      pinnedComment: ''
+    }
+  ];
+
+  return {
+    ok: true,
+    slug: d.slug,
+    episodeId: d.episodeId,
+    title,
+    videoPath,
+    srtPath,
+    platforms: specs.map(s => {
+      const coverPath = resolveProjFile(s.coverFile);
+      return {
+        ...s,
+        videoPath,
+        coverPath,
+        coverUrl: fileUrlFor(coverPath),
+        srtPath: s.id === 'youtube' ? srtPath : ''
+      };
+    })
+  };
+}
+
 export function runVideoProjectGate(slug) { return withVideoOperation(() => runVideoProjectGateImpl(slug)); }
 function runVideoProjectGateImpl(slug) {
   const root = path.resolve(studioRoot());

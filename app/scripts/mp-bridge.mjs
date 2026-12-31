@@ -1293,6 +1293,202 @@ async function multiPull(body = {}) {
   return { ok: true, profiles, requested: reqList, accounts, posts, errors, pulledAt: new Date().toISOString() };
 }
 
+const MULTI_STAGE_SPECS = {
+  douyin: {
+    name: '抖音创作者中心',
+    uploadUrl: 'https://creator.douyin.com/creator-micro/content/upload',
+    videoInputSel: 'input[type="file"][accept*="video"], input[type="file"]'
+  },
+  wechat_channels: {
+    name: '微信视频号助手',
+    uploadUrl: 'https://channels.weixin.qq.com/platform/post/create',
+    videoInputSel: 'input[type="file"][accept*="video"], input[type="file"]'
+  },
+  xiaohongshu: {
+    name: '小红书创作者中心',
+    uploadUrl: 'https://creator.xiaohongshu.com/publish/publish?from=tab_switch&target=video',
+    videoInputSel: 'input[type="file"][accept*="mp4"], input[type="file"][accept*="video"], input[type="file"]'
+  },
+  bilibili: {
+    name: 'B 站创作中心',
+    uploadUrl: 'https://member.bilibili.com/platform/upload/video/frame',
+    videoInputSel: 'input[type="file"][accept*="mp4"], input[type="file"][accept*="video"], input[type="file"]'
+  },
+  youtube: {
+    name: 'YouTube Studio',
+    uploadUrl: 'https://studio.youtube.com/',
+    videoInputSel: 'input[type="file"][name="Filedata"], input[type="file"]'
+  }
+};
+
+/**
+ * 辅助铺稿（绝不点击最终发布按钮）：
+ * 打开已登录 Chrome 的对应创作者上传页 -> 自动上传视频 -> 填写标题/简介/标签 -> --handoff 保留页面交由人工核对点发布。
+ */
+async function multiStagePublish(body = {}) {
+  const platform = String(body.platform || '').trim();
+  const stageSpec = MULTI_STAGE_SPECS[platform];
+  const loginSpec = MULTI_LOGIN_SPECS[platform];
+  if (!stageSpec || !loginSpec) {
+    throw Object.assign(new Error(`暂不支持自动铺稿的平台：${platform}`), { status: 400 });
+  }
+  const videoPath = String(body.videoPath || '').trim();
+  const coverPath = String(body.coverPath || '').trim();
+  const srtPath = String(body.srtPath || '').trim();
+  const title = String(body.title || '').trim();
+  const shortTitle = String(body.shortTitle || '').trim();
+  const description = String(body.description || '').trim();
+  const tags = Array.isArray(body.tags) ? body.tags.map(t => String(t).replace(/^#/, '').trim()).filter(Boolean) : [];
+  if (!videoPath || !fs.existsSync(videoPath)) {
+    throw Object.assign(new Error(`找不到待上传视频文件：${videoPath || '(空)'}`), { status: 400 });
+  }
+
+  const profiles = await findProfiles();
+  const profile = activeLoginProfiles.get(platform) || profiles[0];
+  const sess = `cs_pub_${platform}`;
+
+  await oc(['--profile', profile, 'browser', '--session', sess, 'open', stageSpec.uploadUrl, '--window', 'foreground'], 90000);
+  await sleep(3500);
+
+  let loggedIn = false;
+  try { loggedIn = Boolean(await evalJs(sess, loginSpec.checkJs, 20000, '', profile)); } catch { /* 容错 */ }
+  if (!loggedIn) {
+    try { await oc(['--profile', profile, 'browser', '--session', sess, 'finish', '--handoff'], 15000); } catch {}
+    return {
+      ok: true, platform, name: stageSpec.name, loggedIn: false, needsLogin: true,
+      uploadedVideo: false, filledTitle: false, filledDesc: false,
+      url: stageSpec.uploadUrl,
+      message: `${stageSpec.name} 未登录，已在 Chrome 前台打开登录页；扫码登录后再点「铺稿到后台」即可`
+    };
+  }
+
+  // YouTube Studio 需要先点「创建 / 上传视频」弹出文件上传框
+  if (platform === 'youtube') {
+    const clickUploadJs = `(() => {
+      const btn = document.querySelector('#create-icon, ytcp-button#create-icon, [aria-label*="创建"], [aria-label*="Create"], #upload-icon, [aria-label*="上传视频"], [aria-label*="Upload videos"]');
+      if (btn) { btn.click(); return 'clicked_create'; }
+      return 'no_btn';
+    })()`;
+    try { await evalJs(sess, clickUploadJs, 15000, '', profile); } catch {}
+    await sleep(1400);
+    const clickItemJs = `(() => {
+      const item = Array.from(document.querySelectorAll('tp-yt-paper-item, ytcp-text-menu-item, [role="menuitem"]'))
+        .find(el => /上传视频|Upload videos/i.test(el.innerText || ''));
+      if (item) { item.click(); return 'clicked_upload_item'; }
+      return 'no_item';
+    })()`;
+    try { await evalJs(sess, clickItemJs, 15000, '', profile); } catch {}
+    await sleep(1600);
+  }
+
+  // 1) 上传视频文件（支持主文档与 iframe）
+  let uploadedVideo = false;
+  let uploadNote = '';
+  try {
+    await oc(['--profile', profile, 'browser', '--session', sess, 'upload', stageSpec.videoInputSel, videoPath], 60000);
+    uploadedVideo = true;
+  } catch (err) {
+    // 尝试更宽松的 file input 选择器
+    try {
+      await oc(['--profile', profile, 'browser', '--session', sess, 'upload', 'input[type="file"]', videoPath], 60000);
+      uploadedVideo = true;
+    } catch (err2) {
+      uploadNote = String(err2?.message || err?.message || '').slice(0, 160);
+    }
+  }
+
+  // 等待编辑表单渲染出来（视频开始上传后会切到填写标题/简介/标签页）
+  await sleep(uploadedVideo ? 5500 : 1500);
+
+  // 2) 安全填写标题、短标题、描述/正文与标签（严禁点击任何发布按钮）
+  const fillPayload = JSON.stringify({ platform, title, shortTitle, description, tags });
+  const fillJs = `(() => {
+    const P = ${fillPayload};
+    const res = { filledTitle: false, filledShort: false, filledDesc: false, filledTags: 0 };
+    const setNative = (el, val) => {
+      if (!el || !val) return false;
+      el.focus();
+      if (el.isContentEditable) {
+        el.textContent = val;
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: val }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc && desc.set) desc.set.call(el, val); else el.value = val;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    };
+    const qAll = (sel) => Array.from(document.querySelectorAll(sel)).filter(e => {
+      const r = e.getBoundingClientRect();
+      return r.width > 40 && r.height > 14 && getComputedStyle(e).visibility !== 'hidden';
+    });
+
+    if (P.platform === 'douyin') {
+      const titleIn = qAll('input[placeholder*="标题"], input[placeholder*="作品标题"], input[maxlength="30"]')[0];
+      if (titleIn && P.title) res.filledTitle = setNative(titleIn, P.title);
+      const descEd = qAll('.zone-container [contenteditable="true"], [data-placeholder*="作品简介"], [contenteditable="true"]')[0];
+      if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
+    } else if (P.platform === 'wechat_channels') {
+      const descEd = qAll('.input-editor[contenteditable="true"], [data-placeholder*="添加描述"], [contenteditable="true"]')[0];
+      if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
+      const shortIn = qAll('input[placeholder*="短标题"], input[placeholder*="概括视频"]')[0];
+      if (shortIn && P.shortTitle) res.filledShort = setNative(shortIn, P.shortTitle);
+      res.filledTitle = res.filledShort || res.filledDesc;
+    } else if (P.platform === 'xiaohongshu') {
+      const titleIn = qAll('input[placeholder*="填写标题"], input[placeholder*="标题"], input.d-text')[0];
+      if (titleIn && P.title) res.filledTitle = setNative(titleIn, P.title);
+      const descEd = qAll('#post-textarea, .ql-editor[contenteditable="true"], [contenteditable="true"]')[0];
+      if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
+    } else if (P.platform === 'bilibili') {
+      const titleIn = qAll('input[placeholder*="标题"], .video-title input, input[maxlength="80"]')[0];
+      if (titleIn && P.title) res.filledTitle = setNative(titleIn, P.title);
+      const descEd = qAll('.ql-editor[contenteditable="true"], textarea[placeholder*="简介"], [contenteditable="true"]')[0];
+      if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
+    } else if (P.platform === 'youtube') {
+      const boxes = qAll('#textbox[contenteditable="true"], ytcp-social-suggestions-textbox #textbox');
+      if (boxes[0] && P.title) res.filledTitle = setNative(boxes[0], P.title);
+      if (boxes[1] && P.description) res.filledDesc = setNative(boxes[1], P.description);
+    }
+    return res;
+  })()`;
+
+  let fillRes = { filledTitle: false, filledShort: false, filledDesc: false, filledTags: 0 };
+  try {
+    const r = await evalJs(sess, fillJs, 20000, '', profile);
+    if (r && typeof r === 'object') fillRes = r;
+  } catch { /* 容错 */ }
+
+  // 交还前台标签页给用户，绝不关闭也不点发布
+  try { await oc(['--profile', profile, 'browser', '--session', sess, 'finish', '--handoff'], 15000); } catch {}
+
+  const parts = [];
+  if (uploadedVideo) parts.push('视频已提交上传');
+  else parts.push(`请手动拖入成片（${uploadNote || '页面未暴露直传控件'}）`);
+  if (fillRes.filledTitle) parts.push('标题已填');
+  if (fillRes.filledDesc) parts.push('文案已填');
+  if (coverPath && fs.existsSync(coverPath)) parts.push(`请核对/上传专属封面 ${path.basename(coverPath)}`);
+  if (srtPath && fs.existsSync(srtPath)) parts.push(`可在字幕页上传 ${path.basename(srtPath)}`);
+  parts.push('已停在发布确认页等你点发布');
+
+  return {
+    ok: true,
+    platform,
+    name: stageSpec.name,
+    loggedIn: true,
+    needsLogin: false,
+    uploadedVideo,
+    filledTitle: Boolean(fillRes.filledTitle),
+    filledDesc: Boolean(fillRes.filledDesc),
+    coverFile: coverPath ? path.basename(coverPath) : '',
+    srtFile: srtPath ? path.basename(srtPath) : '',
+    url: stageSpec.uploadUrl,
+    message: parts.join(' · ')
+  };
+}
+
 const ROUTES = {
   'GET /health': () => ({ ok: true, service: 'contentstudio-mp-bridge', version: '0.4.42' }),
   'GET /status': () => status(),
@@ -1311,6 +1507,7 @@ const ROUTES = {
   'POST /multi/pull': body => multiPull(body),
   'POST /multi/login': body => multiLogin(String(body?.platform || '').trim()),
   'POST /multi/login-check': body => multiLoginCheck(String(body?.platform || '').trim()),
+  'POST /multi/stage-publish': body => multiStagePublish(body),
   'POST /benchmark-search': body => benchmarkRoute(benchmarkSearch, body),
   'POST /benchmark-list': body => benchmarkRoute(benchmarkList, body),
   'POST /own-articles': body => benchmarkRoute(ownArticles, body),

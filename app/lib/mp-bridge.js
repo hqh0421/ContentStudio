@@ -116,3 +116,8 @@ export function multiLogin(platform) {
 export function multiLoginCheck(platform) {
   return call('/multi/login-check', { method: 'POST', body: { platform }, timeout: 30000 });
 }
+
+/** 辅助铺稿：打开各平台创作者上传页、自动上传成片并填好标题/文案/标签，严格停在人工点发布之前。 */
+export function multiStagePublish(payload) {
+  return call('/multi/stage-publish', { method: 'POST', body: payload, timeout: 180000 });
+}

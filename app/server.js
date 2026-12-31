@@ -45,12 +45,13 @@ import {
 import {
   listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
-  saveColabConfig, pullColabAudio, getCloudTtsConfig, saveCloudTtsConfig, runCloudTtsJob, initStudioWorkspace, browseFolderNative, deleteVideoProject, listProjectRecordings, saveProjectRecording, resolveProjectRecording
+  saveColabConfig, pullColabAudio, getCloudTtsConfig, saveCloudTtsConfig, runCloudTtsJob, getProjectPublishManifest,
+  initStudioWorkspace, browseFolderNative, deleteVideoProject, listProjectRecordings, saveProjectRecording, resolveProjectRecording
 } from './lib/video-assets.js';
 import { publicDriveConnection, startDriveConnection } from './lib/drive-cli.js';
 import { openPreferredBrowser } from './lib/preferred-browser.js';
 import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
-import { multiLogin, multiLoginCheck } from './lib/mp-bridge.js';
+import { multiLogin, multiLoginCheck, multiStagePublish } from './lib/mp-bridge.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const APP_VERSION = process.env.APP_VERSION || '0.4.0';
@@ -1893,6 +1894,43 @@ app.post('/api/video-assets/projects', wrap(async (req, res) => {
 app.post('/api/video-assets/project/:slug/gate', wrap(async (req, res) => {
   const result = await runVideoProjectGate(req.params.slug);
   res.json(result);
+}));
+
+app.get('/api/video-assets/project/:slug/publish-manifest', wrap(async (req, res) => {
+  res.json(getProjectPublishManifest(req.params.slug));
+}));
+
+app.post('/api/video-assets/project/:slug/stage-publish', wrap(async (req, res) => {
+  const b = req.body || {};
+  const manifest = getProjectPublishManifest(req.params.slug);
+  if (!manifest.videoPath) {
+    return res.status(400).json({ error: '当前工程尚未生成可发布的成片 MP4，请先完成混剪渲染' });
+  }
+  const reqIds = Array.isArray(b.platforms) && b.platforms.length
+    ? b.platforms.map(String)
+    : (b.platform ? [String(b.platform)] : manifest.platforms.map(p => p.id));
+  const selected = manifest.platforms.filter(p => reqIds.includes(p.id));
+  if (!selected.length) return res.status(400).json({ error: '未选择有效的目标发布平台' });
+
+  const results = [];
+  for (const item of selected) {
+    try {
+      const r = await multiStagePublish({
+        platform: item.id,
+        videoPath: item.videoPath,
+        coverPath: item.coverPath,
+        srtPath: item.srtPath,
+        title: item.title,
+        shortTitle: item.shortTitle,
+        description: item.description,
+        tags: item.tags
+      });
+      results.push(r);
+    } catch (err) {
+      results.push({ ok: false, platform: item.id, name: item.name, error: err.message || String(err) });
+    }
+  }
+  res.json({ ok: results.every(r => r.ok), slug: manifest.slug, results });
 }));
 
 app.post('/api/video-assets/sync', (req, res) => {
