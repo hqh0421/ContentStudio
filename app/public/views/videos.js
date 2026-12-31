@@ -569,7 +569,7 @@ export async function render(root, params, ctx) {
         <input type="file" id="v-voice-file" accept=".wav,.mp3,.m4a" hidden>
       </div>
       <div class="vh-voice-grid">${vCards || empty('暂无声纹母带')}</div>
-    `) + card('Colab T4 原声克隆闭环（平台一键同步 → 直接跳转 Colab → 拉回无损换音）', '免费借 Google Colab T4 显卡用你的真实声纹合成口播，无需本机独显；默认仅替换 16:9 横屏母版', `
+    `) + card('Colab T4 原声克隆闭环（平台一键同步 → 直接跳转 Colab → 安全换音预览）', '免费借 Google Colab T4 显卡用你的真实声纹合成口播，无需本机独显；生成独立 16:9 换音预览，不覆盖母版', `
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--surface-2,#faf7f2);border:1px solid var(--line,#e7e2da);border-radius:10px">
         <span style="font-size:12px;font-weight:700">当前 Colab 任务：</span>
         <code>${esc(colab.currentJobId || '未生成')}</code>
@@ -586,7 +586,7 @@ export async function render(root, params, ctx) {
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1.2fr 0.8fr 1fr;gap:10px;margin-bottom:10px">
-        <div class="field" style="margin:0"><label>关联视频工程（一键载入脚本 & 拉回换音目标）</label>
+        <div class="field" style="margin:0"><label>关联视频工程（一键载入脚本 & 换音预览目标）</label>
           <select id="tts-proj"><option value="">— 手动输入新脚本 —</option>${projOpts}</select>
         </div>
         <div class="field" style="margin:0"><label>期号 / Job 前缀</label><input type="text" id="tts-ep" value="${esc(data.projects[0]?.slug || 'ep002')}" placeholder="如：ep002"></div>
@@ -603,7 +603,7 @@ export async function render(root, params, ctx) {
           ? `<a class="btn btn-sm" id="colab-jump-btn" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">② 跳转 Colab T4 运行 ↗</a>`
           : ''}
         <button class="btn btn-sm" id="colab-pull-btn">③ 从 Drive 拉回原声试听</button>
-        <button class="btn btn-sm" id="colab-remix-btn" title="拉回原声并无损替换到所选工程的 16:9 横屏母版">🎬 拉回并无损替换 16:9 成片音轨</button>
+        <button class="btn btn-sm" id="colab-remix-btn" title="拉回原声并生成独立 16:9 换音预览，母版不变">🎬 生成 16:9 换音预览</button>
       </div>
       ${colab.localAudioUrl ? `<div style="margin-top:10px;padding:8px 10px;border:1px solid var(--line,#e7e2da);border-radius:8px;font-size:12px">
         <div style="margin-bottom:4px"><b>最近已拉回原声：</b><code>${esc(colab.currentJobId)}.wav</code></div>
@@ -775,7 +775,8 @@ export async function render(root, params, ctx) {
 
   // TTS pronunciation guard & Colab T4 direct-jump loop
   const ttsBox = root.querySelector('#tts-result');
-  let activeColabJobId = data.colab?.currentJobId || '';
+  let currentBinding=data.colab?.currentBinding||null;
+  let activeColabJobId = currentBinding?.projectSlug ? '' : (data.colab?.currentJobId || '');
   const driveBadge=root.querySelector('#drive-auth-badge');
   const driveConnect=root.querySelector('#drive-connect-btn');
   const driveCheck=root.querySelector('#drive-check-btn');
@@ -804,11 +805,16 @@ export async function render(root, params, ctx) {
     catch{renderDrive({code:'auth_check_failed',message:'无法启动 Google 授权，请重试。'});}
   });
   if(driveBadge)void checkDrive();
-  let loadedScript = null;
+  let loadedScript = null, scriptLoadGeneration=0;
   const loadProjScript = async (slug, silent = false) => {
-    if (!slug) return;
+    const generation=++scriptLoadGeneration;
+    activeColabJobId=currentBinding?.projectSlug===slug?currentBinding.jobId:(!slug&&!currentBinding?data.colab?.currentJobId||'':'');
+    loadedScript=null;
+    if(ttsBox)ttsBox.innerHTML='';
+    if (!slug) {const input=root.querySelector('#tts-input');if(input)input.value='';return;}
     try {
       const detail = await api.get(`/video-assets/project/${encodeURIComponent(slug)}`);
+      if(generation!==scriptLoadGeneration||!root.querySelector('#tts-proj')?.isConnected||(root.querySelector('#tts-proj')?.value!==slug&&!silent))return;
       const epInput = root.querySelector('#tts-ep');
       const txtEl = root.querySelector('#tts-input');
       const selEl = root.querySelector('#tts-proj');
@@ -822,6 +828,9 @@ export async function render(root, params, ctx) {
     } catch (err) { if (!silent) toast(err.message, 'err'); }
   };
   root.querySelector('#tts-proj')?.addEventListener('change', (e) => loadProjScript(e.currentTarget.value));
+  root.querySelector('#tts-input')?.addEventListener('input',()=>{activeColabJobId='';});
+  root.querySelector('#tts-voice')?.addEventListener('change',()=>{activeColabJobId='';});
+
   if (state.tab === 'voices' && state.prefillSlug) {
     const targetSlug = state.prefillSlug;
     state.prefillSlug = '';
@@ -834,6 +843,7 @@ export async function render(root, params, ctx) {
     const scriptMd=mergeSpokenLines(loadedScript.full,text);
     const saved=await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`,{scriptMd,expectedScriptMd:loadedScript.full});
     loadedScript={slug,full:saved.scriptMd??scriptMd};
+    activeColabJobId='';
   };
   root.querySelector('#tts-save-script-btn')?.addEventListener('click', async (e) => {
     const slug = root.querySelector('#tts-proj')?.value || '';
@@ -875,9 +885,12 @@ export async function render(root, params, ctx) {
       const r = await api.post('/video-assets/tts/prepare-job', {
         episodeId: root.querySelector('#tts-ep')?.value.trim() || 'ep_next',
         voiceId: root.querySelector('#tts-voice')?.value || '',
+        projectSlug: root.querySelector('#tts-proj')?.value || '',
         scriptText,
         syncDrive: true
       });
+      currentBinding=r.binding||null;
+      if((root.querySelector('#tts-proj')?.value||'')!==(currentBinding?.projectSlug||'')){activeColabJobId='';return;}
       activeColabJobId = r.jobId;
       toast(r.driveSynced ? `已同步 Drive：${r.jobId}` : '本机任务单已生成，但尚未同步 Drive', r.driveSynced ? 'ok' : 'err');
       ttsBox.innerHTML = `<div class="${r.driveSynced ? 'run-done' : 'vh-tts-res'}">
@@ -890,24 +903,26 @@ export async function render(root, params, ctx) {
   });
   const doPullColab = async (remix, btn, label) => {
     const slug = root.querySelector('#tts-proj')?.value || '';
-    if (remix && !slug) return toast('请先在上方「关联视频工程」下拉框里选中要换音的工程', 'err');
-    btn.disabled = true; btn.textContent = remix ? '拉回并无损换音中…' : '从 Drive 拉回原声中…';
+    if (!activeColabJobId) return toast('请先为当前工程生成任务单；历史任务可先在手动模式试听。', 'err');
+    if (remix && (!currentBinding||currentBinding.projectSlug!==slug||!slug)) return toast('请先在上方「关联视频工程」下拉框里选中要换音的工程', 'err');
+    btn.disabled = true; btn.textContent = remix ? '生成独立换音预览中…' : '从 Drive 拉回原声中…';
     try {
       const r = await api.post('/video-assets/colab/pull', {
         jobId: activeColabJobId,
         projectSlug: slug,
         remix
       });
-      toast(remix ? `已无损替换 16:9 横屏音轨：${r.fileName}` : `原声已拉回：${r.fileName}`);
+      toast(remix ? `独立换音预览已生成，母版未改：${r.fileName}` : `原声已拉回：${r.fileName}`);
       ttsBox.innerHTML = `<div class="run-done">
-        <b>已从 Google Drive 拉回克隆原声：</b><code>${esc(r.fileName)}</code>${r.remixedMp4 ? ` · 已无损写入 <code>${esc(r.remixedMp4)}</code>` : ''}
+        <b>已从 Google Drive 拉回克隆原声：</b><code>${esc(r.fileName)}</code>${r.remixedMp4 ? ` · 独立预览 <code>${esc(r.remixedMp4)}</code>` : ''}
         <audio controls autoplay src="${esc(r.audioUrl)}" style="width:100%;height:36px;margin-top:8px"></audio>
+        ${r.previewUrl ? `<video controls preload="metadata" src="${esc(r.previewUrl)}" style="width:100%;max-height:340px;margin-top:8px"></video><div class="muted">独立换音预览，原母版未修改。</div><a class="btn btn-sm" href="${esc(r.previewUrl)}" target="_blank">打开预览文件</a>` : ''}
       </div>`;
     } catch (err) { toast(err.message, 'err'); }
     finally { btn.disabled = false; btn.textContent = label; }
   };
   root.querySelector('#colab-pull-btn')?.addEventListener('click', (e) => doPullColab(false, e.currentTarget, '③ 从 Drive 拉回原声试听'));
-  root.querySelector('#colab-remix-btn')?.addEventListener('click', (e) => doPullColab(true, e.currentTarget, '🎬 拉回并无损替换 16:9 成片音轨'));
+  root.querySelector('#colab-remix-btn')?.addEventListener('click', (e) => doPullColab(true, e.currentTarget, '🎬 生成 16:9 换音预览'));
 
   // Avatar quick dispatch
   root.querySelector('#av-gen-cover')?.addEventListener('click', () => {

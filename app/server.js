@@ -1933,6 +1933,7 @@ app.post('/api/video-assets/tts/prepare-job', wrap(async (req, res) => {
     title: b.title,
     scriptText: b.scriptText,
     voiceId: b.voiceId,
+    projectSlug: b.projectSlug,
     syncDrive: b.syncDrive !== false
   }));
 }));

@@ -728,6 +728,63 @@ function getDriveManifest(root) {
   return safeJson(path.join(root, 'cloud-studio', 'local-assets', 'drive_manifest.json')) || null;
 }
 
+function ttsJobId(id) {
+  return typeof id==='string'&&/^[A-Za-z0-9_-]{1,180}$/.test(id);
+}
+function ttsBinding(root,id) {
+  if(!ttsJobId(id))return null;
+  const file=path.join(root,'cloud-studio','jobs',id+'_binding.json');
+  try{
+    if(!fs.lstatSync(file).isFile()||fs.lstatSync(file).isSymbolicLink())return null;
+    const b=safeJson(file);
+    return b?.version===1&&b.jobId===id&&typeof b.projectSlug==='string'&&typeof b.scriptSha256==='string'?b:null;
+  }catch{return null;}
+}
+function sha256Text(text){return crypto.createHash('sha256').update(text,'utf8').digest('hex');}
+function boundProject(root,slug) {
+  if(typeof slug!=='string'||!(/^[a-zA-Z0-9\-\u4e00-\u9fa5][a-zA-Z0-9_\-\u4e00-\u9fa5]{0,127}$/).test(slug))
+    throw PROJECT_DELETE_ERROR('非法视频工程',400);
+  const realRoot=fs.realpathSync(root);
+  const dir=safeDirectDirectory(safeDirectDirectory(realRoot,'projects'),slug);
+  const file=path.join(dir,'script.md');
+  const metadataFile=path.join(dir,'project.json');
+  for(const f of [file,metadataFile]){
+    if(!fs.existsSync(f)||!fs.lstatSync(f).isFile()||fs.lstatSync(f).isSymbolicLink())throw PROJECT_DELETE_ERROR('工程脚本或配置不是安全的普通文件',409);
+  }
+  const metadata=safeJson(metadataFile);
+  if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))throw PROJECT_DELETE_ERROR('工程配置无效',409);
+  const script=fs.readFileSync(file,'utf8');
+  return {dir,metadata,script,scriptSha256:sha256Text(script)};
+}
+function requirePreviewTarget(root,jobId,slug) {
+  const binding=ttsBinding(root,jobId);
+  if(!binding||!binding.projectSlug||binding.projectSlug!==slug)
+    throw PROJECT_DELETE_ERROR('任务未绑定当前工程，旧任务仅支持试听。请重新生成任务单。',409);
+  const p=boundProject(root,slug);
+  if(p.scriptSha256!==binding.scriptSha256)throw PROJECT_DELETE_ERROR('工程脚本已修改，请重新生成任务单。',409);
+  if(!publicationPolicy(p.metadata).canDelete)throw PROJECT_DELETE_ERROR('已发表或状态不明确的工程不允许生成换音预览。',409);
+  const row=db.prepare('SELECT status,published_at,published_platforms_json FROM video_projects WHERE slug=?').get(slug);
+  if(row){
+    let platforms;try{platforms=JSON.parse(row.published_platforms_json||'[]');}catch{throw PROJECT_DELETE_ERROR('工程发布状态无法确认',409);}
+    if(!publicationPolicy({status:row.status,publishedAt:row.published_at,publishedPlatforms:platforms}).canDelete)
+      throw PROJECT_DELETE_ERROR('本地索引标记已发表或发布状态不明确。',409);
+  }
+  const detail=getVideoProjectDetail(slug);
+  if(!detail.video16x9Rel)throw PROJECT_DELETE_ERROR('工程没有横屏母版',400);
+  const full=path.resolve(root,detail.video16x9Rel);
+  if(path.dirname(full)!==p.dir||!fs.lstatSync(full).isFile()||fs.lstatSync(full).isSymbolicLink())
+    throw PROJECT_DELETE_ERROR('母版路径不是当前工程内的普通文件',409);
+  return {binding,full};
+}
+async function probeStream(file,kind,root){
+  const r=await runCmdCapture('ffprobe',['-v','error','-select_streams',kind+':0','-show_entries','stream=duration,nb_frames,codec_type','-of','json',file],{cwd:root});
+  if(r.code!==0)throw PROJECT_DELETE_ERROR('无法检测音视频时长，请确认 FFprobe 可用',422);
+  let st;try{st=JSON.parse(r.out)?.streams?.[0];}catch{}
+  const duration=Number(st?.duration);
+  if(!Number.isFinite(duration)||duration<=0)throw PROJECT_DELETE_ERROR('音视频时长无法确认，停止换音',422);
+  return {duration,frames:st?.nb_frames||null};
+}
+
 export function getColabState(root = path.resolve(studioRoot())) {
   const manifest = getDriveManifest(root);
   const nbId = manifest?.files?.['notebooks/AI_Studio_Runner.ipynb'] || '';
@@ -746,6 +803,7 @@ export function getColabState(root = path.resolve(studioRoot())) {
     jobsFolderId: manifest?.dirs?.jobs || '',
     outAudioFolderId: manifest?.dirs?.out_audio || '',
     currentJobId: curJobId,
+    currentBinding: ttsBinding(root,curJobId),
     currentJob: curJob,
     localAudioUrl: hasLocalAudio ? relUrl(root, localAudioPath) : '',
     localAudioRel: hasLocalAudio ? relPathStr(root, localAudioPath) : ''
@@ -795,10 +853,13 @@ function parseScriptToSegments(cleanText, normalizedText) {
 
 /** 生成标准 Colab T4 口播克隆任务单（cloud-studio/jobs/current_job.json + timeline）并可选一键同步 Google Drive */
 export function prepareTtsJob(args) { return withVideoOperation(() => prepareTtsJobImpl(args)); }
-async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText = '', voiceId = '', syncDrive = true }) {
+async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText = '', voiceId = '', projectSlug = '', syncDrive = true }) {
   const root = path.resolve(studioRoot());
   const cleanText = String(scriptText || '').trim();
   if (!cleanText) throw Object.assign(new Error('请先输入口播脚本文本'), { status: 400 });
+  const bound=projectSlug?boundProject(root,projectSlug):null;
+  if(bound && spokenLines(bound.script).trim()!==spokenLines(cleanText).trim())
+    throw PROJECT_DELETE_ERROR('脚本与已保存工程不一致，请先保存回工程脚本，再生成任务单。',409);
   syncStudioVaultToDb();
   const voice = voiceId
     ? db.prepare('SELECT * FROM voice_profiles WHERE id = ?').get(voiceId)
@@ -808,7 +869,7 @@ async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText
   const check = await checkScriptPronunciation(cleanText);
   const voiceBase = path.basename(voice.file_rel);
   const epSlug = String(episodeId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const jobId = `${epSlug}_${Date.now().toString(36)}`;
+  const jobId = `${epSlug.slice(0,100)}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
   const { segments, totalDuration } = parseScriptToSegments(spokenLines(cleanText), spokenLines(check.tts_text));
   if (!segments.length) throw Object.assign(new Error('未解析出有效口播台词段落'), { status: 400 });
 
@@ -839,6 +900,8 @@ async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText
     video: { enabled: false },
     image: { enabled: false }
   };
+  const binding={version:1,jobId,projectSlug:bound?projectSlug:'',scriptSha256:bound?bound.scriptSha256:sha256Text(cleanText)};
+  fs.writeFileSync(path.join(jobsDir,jobId+'_binding.json'),JSON.stringify(binding,null,2),'utf8');
   const jobFile = path.join(jobsDir, 'current_job.json');
   fs.writeFileSync(jobFile, JSON.stringify(jobPayload, null, 2), 'utf8');
 
@@ -877,6 +940,7 @@ async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText
   return {
     ok: true,
     jobId,
+    binding,
     jobFile,
     timelineFile,
     segmentsCount: segments.length,
@@ -896,7 +960,14 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
   const root = path.resolve(studioRoot());
   const colab = getColabState(root);
   const manifest = getDriveManifest(root);
-  const targetJob = String(jobId || colab.currentJobId || '').trim();
+  const targetJob=String(jobId||(!projectSlug&&!remix?colab.currentJobId:'')||'').trim();
+  if(remix && (!ttsJobId(targetJob)||!projectSlug))throw PROJECT_DELETE_ERROR('请选择当前工程已绑定的任务单',409);
+  if(projectSlug&&targetJob){
+    const b=ttsBinding(root,targetJob);
+    if(b&&b.projectSlug!==projectSlug)throw PROJECT_DELETE_ERROR('任务与所选工程不匹配',409);
+  }
+  // Reject unsafe requests before contacting Drive, then revalidate before rendering.
+  if(remix)requirePreviewTarget(root,targetJob,projectSlug);
   if (targetJob && !/^[A-Za-z0-9_\-]+$/.test(targetJob)) throw Object.assign(new Error('无效口播任务编号'), {status:400});
   if (!manifest?.dirs?.out_audio) {
     throw Object.assign(new Error('未找到 drive_manifest.json 的 out_audio 目录配置'), { status: 400 });
@@ -926,36 +997,49 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
   const outDir = path.join(root, 'cloud-studio', 'local-assets', 'outputs', 'audio');
   fs.mkdirSync(outDir, { recursive: true });
   const localWav = path.join(outDir, hit.name);
+  if(fs.existsSync(localWav)&&(!fs.lstatSync(localWav).isFile()||fs.lstatSync(localWav).isSymbolicLink()))
+    throw PROJECT_DELETE_ERROR('原声本地路径不是普通文件',409);
   const dlRes = await runCmdCapture(gdBin, ['readonly', 'download', hit.id, '--out', localWav], { cwd: root });
   if (dlRes.code !== 0 || !fs.existsSync(localWav)) {
     throw Object.assign(new Error(`下载克隆原声失败：${driveFailureReason(dlRes)}`), { status: 500 });
   }
 
   let remixedMp4 = '';
-  if (remix && projectSlug) {
-    const detail = getVideoProjectDetail(projectSlug);
-    if (!detail.video16x9Rel) {
-      throw Object.assign(new Error(`工程 ${projectSlug} 尚无 16:9 横屏视频，无法替换音轨`), { status: 400 });
+  let previewUrl='';
+  if(remix){
+    const {full:mp4Full}=requirePreviewTarget(root,targetJob,projectSlug);
+    const masterStat=fs.statSync(mp4Full);
+    const unchanged=()=>{const t=requirePreviewTarget(root,targetJob,projectSlug);const now=fs.statSync(t.full);if(t.full!==mp4Full||now.size!==masterStat.size||now.mtimeMs!==masterStat.mtimeMs)throw PROJECT_DELETE_ERROR('母版在换音期间已变更，请重新生成预览。',409);};
+    const source=await probeStream(mp4Full,'v',root);
+    const audio=await probeStream(localWav,'a',root);
+    if(audio.duration>source.duration+0.25)throw PROJECT_DELETE_ERROR('原声比画面长，请先重新对齐口播时间；未修改母版。',422);
+    // Render OUTSIDE the project: scanner/publisher still sees the original unchanged.
+    const base=fs.realpathSync(root);
+    const cloud=safeDirectDirectory(base,'cloud-studio');
+    const local=safeDirectDirectory(cloud,'local-assets');
+    const outputs=safeDirectDirectory(local,'outputs',{create:true});
+    const previews=safeDirectDirectory(outputs,'previews',{create:true});
+    const nonce=crypto.randomBytes(6).toString('hex');
+    const norm=path.join(previews,nonce+'_norm.wav');
+    const tmp=path.join(previews,nonce+'_render.mp4');
+    const final=path.join(previews,projectSlug+'_'+targetJob+'_'+nonce+'.mp4');
+    try{
+      const n=await runCmdCapture('ffmpeg',['-y','-i',localWav,'-af','loudnorm=I=-16:TP=-1.5:LRA=11','-ar','48000','-ac','2',norm],{cwd:root});
+      if(n.code!==0)throw PROJECT_DELETE_ERROR('响度标准化失败，未修改母版',422);
+      unchanged();
+      const m=await runCmdCapture('ffmpeg',['-y','-i',mp4Full,'-i',norm,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k','-af','apad','-movflags','+faststart','-shortest',tmp],{cwd:root});
+      if(m.code!==0)throw PROJECT_DELETE_ERROR('换音预览生成失败，未修改母版',422);
+      const result=await probeStream(tmp,'v',root);
+      if(Math.abs(source.duration-result.duration)>0.05||(source.frames&&result.frames&&source.frames!==result.frames))
+        throw PROJECT_DELETE_ERROR('预览画面时长或帧数发生变化，已拒绝输出',422);
+      unchanged();
+      fs.renameSync(tmp,final);
+      remixedMp4=relPathStr(root,final);
+      previewUrl=relUrl(root,final);
+    }finally{
+      // Only the two uniquely named temporary files created by this call.
+      for(const f of [norm,tmp])try{if(fs.existsSync(f))fs.unlinkSync(f);}catch{}
     }
-    const mp4Full = path.join(root, detail.video16x9Rel);
-    const normWav = path.join(detail.dir, `${path.parse(hit.name).name}_norm.wav`);
-    const tmpMp4 = path.join(detail.dir, `_remix_${path.basename(mp4Full)}`);
-    const nRes = await runCmdCapture('ffmpeg', [
-      '-y', '-i', localWav,
-      '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
-      '-ar', '48000', '-ac', '2', normWav
-    ], { cwd: root });
-    if (nRes.code !== 0) throw new Error(`响度标准化失败：${nRes.err.slice(-300)}`);
-    const mRes = await runCmdCapture('ffmpeg', [
-      '-y', '-i', mp4Full, '-i', normWav,
-      '-map', '0:v:0', '-map', '1:a:0',
-      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
-      '-movflags', '+faststart', '-shortest', tmpMp4
-    ], { cwd: root });
-    if (mRes.code !== 0) throw new Error(`无损换音失败：${mRes.err.slice(-300)}`);
-    fs.renameSync(tmpMp4, mp4Full);
-    remixedMp4 = detail.video16x9Rel;
-    syncStudioVaultToDb();
   }
 
   return {
@@ -964,7 +1048,8 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
     fileId: hit.id,
     localPath: localWav,
     audioUrl: relUrl(root, localWav),
-    remixedMp4
+    remixedMp4,
+    previewUrl
   };
 }
 
