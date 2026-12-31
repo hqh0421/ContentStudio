@@ -263,7 +263,7 @@ export async function openRunnerCenter(afterChange) {
         const job = await api.post('/runner/login', { provider: id });
         openRunnerLogModal(job.id, {
           title: `登录授权 · ${id.toUpperCase()} CLI`,
-          sub: '请在弹出的浏览器窗口完成授权（若未自动弹窗可点击下方日志中的链接）',
+          sub: id==='codebuddy'?'请在弹出的官方终端选择登录站点并完成认证；终端已打开不代表登录成功，回来后点测连通。':'请在弹出的浏览器窗口完成授权（若未自动弹窗可点击下方日志中的链接）',
           onDone: async () => { await paint(true); syncTop(); }
         });
       } catch (err) { toast(err.message, 'err'); }

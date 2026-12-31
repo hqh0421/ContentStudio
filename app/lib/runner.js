@@ -626,10 +626,11 @@ export function installLocalCli(provider) {
   if (!npmBin) throw Object.assign(new Error('本机未检测到 npm，请先安装 Node.js'), { status: 400 });
 
   const id = 'rj_inst_' + crypto.randomBytes(5).toString('hex');
+  const installLabel=provider==='codebuddy'?'npm install --prefix ContentStudio私有CLI目录 '+info.installPkg:'npm install -g '+info.installPkg;
   db.prepare(`
     INSERT INTO runner_jobs (id, mode, provider, skill, title, workspace, prompt, status, log_text)
     VALUES (?, 'local_cli', ?, 'cli-install', ?, ?, ?, 'running', ?)
-  `).run(id, provider, `安装 ${info.label}`, process.cwd(), `npm install -g ${info.installPkg}`, `[install] npm install -g ${info.installPkg}\n`);
+  `).run(id, provider, `安装 ${info.label}`, process.cwd(),installLabel,`[install] ${installLabel}\n`);
 
   const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(npmBin);
   const installArgs=provider==='codebuddy'?['install','--prefix',codebuddyPrefix(DATA_DIR),'--ignore-scripts','--registry=https://registry.npmjs.org',info.installPkg,'--no-audit','--no-fund']:['install','-g',info.installPkg,'--no-audit','--no-fund'];
