@@ -526,6 +526,71 @@ CREATE TABLE IF NOT EXISTS platform_posts (
 );
 CREATE INDEX IF NOT EXISTS idx_platform_posts_plat ON platform_posts(platform, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_platform_posts_views ON platform_posts(views DESC);
+
+/* 视频工程与本地资产金库（0.4.44）：把已发视频（如 EP001）、声纹库、形象底片、Demo/动效/音效
+   统一持久化进 ContentStudio SQLite 索引（大文件留在 studio_root 唯一真源，不重复拷贝）。 */
+CREATE TABLE IF NOT EXISTS video_projects (
+  slug TEXT PRIMARY KEY,
+  episode_id TEXT DEFAULT '',
+  title TEXT NOT NULL,
+  status TEXT DEFAULT 'draft',
+  published_at TEXT DEFAULT '',
+  duration_sec INTEGER,
+  product_hook TEXT DEFAULT '',
+  hook_line TEXT DEFAULT '',
+  voice_ref TEXT DEFAULT '',
+  video_16x9_rel TEXT DEFAULT '',
+  video_9x16_rel TEXT DEFAULT '',
+  srt_rel TEXT DEFAULT '',
+  cover_16x9_rel TEXT DEFAULT '',
+  cover_4x3_rel TEXT DEFAULT '',
+  cover_3x4_rel TEXT DEFAULT '',
+  gate_status TEXT DEFAULT 'UNCHECKED',
+  has_jianying INTEGER DEFAULT 0,
+  has_publish_pack INTEGER DEFAULT 0,
+  published_platforms_json TEXT DEFAULT '[]',
+  raw_json TEXT DEFAULT '{}',
+  updated_at TEXT DEFAULT '',
+  synced_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS voice_profiles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  file_rel TEXT NOT NULL,
+  duration_sec REAL,
+  sample_rate INTEGER,
+  snr_db REAL,
+  style TEXT DEFAULT '',
+  ref_text TEXT DEFAULT '',
+  is_default INTEGER DEFAULT 0,
+  drive_file_id TEXT DEFAULT '',
+  bytes INTEGER DEFAULT 0,
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS avatar_assets (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  file_rel TEXT NOT NULL,
+  role TEXT DEFAULT 'avatar',
+  tags_json TEXT DEFAULT '[]',
+  note TEXT DEFAULT '',
+  bytes INTEGER DEFAULT 0,
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS studio_media (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL,
+  name TEXT NOT NULL,
+  file_rel TEXT NOT NULL,
+  ext TEXT DEFAULT '',
+  bytes INTEGER DEFAULT 0,
+  meta_json TEXT DEFAULT '{}',
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_studio_media_cat ON studio_media(category, name);
 `);
 
 export function getSetting(key, fallback = null) {

@@ -483,3 +483,41 @@ body.route-chat .chat-hero p { max-width: 460px; line-height: 1.65; }
     box-shadow: -12px 0 32px -18px rgba(36, 30, 25, .45);
   }
 }
+
+/* ---------- 视频资产金库（声纹 / 形象 / 三规格封面 / 实时分发丸） ---------- */
+.vh-live-row { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.vh-plat-pill {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; font-family: var(--mono);
+  background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line-soft);
+  text-decoration: none; transition: border-color .14s, color .14s;
+}
+.vh-plat-pill:hover { border-color: var(--primary); color: var(--primary-dark); }
+.vh-cover-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vh-cover-box {
+  display: flex; flex-direction: column; gap: 5px; padding: 6px; border-radius: 10px;
+  border: 1px solid var(--line); background: #fff; text-decoration: none; color: var(--text-2);
+  font-size: 11px; text-align: center;
+}
+.vh-cover-box img { width: 100%; height: 116px; object-fit: contain; background: #F7F2EC; border-radius: 6px; }
+.vh-voice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.vh-voice-card {
+  padding: 13px 14px; border-radius: 12px; border: 1px solid var(--line); background: #FFFDF9;
+}
+.vh-voice-card.is-default { border-color: #9FD9BC; background: #F5FCF8; }
+.vh-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.vh-ref-txt {
+  font-size: 11px; color: var(--text-2); background: rgba(60, 42, 30, .04);
+  padding: 6px 8px; border-radius: 7px; line-height: 1.5;
+}
+.vh-avatar-stage {
+  height: 220px; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background-image: linear-gradient(45deg, #F1ECE4 25%, transparent 25%),
+    linear-gradient(-45deg, #F1ECE4 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #F1ECE4 75%),
+    linear-gradient(-45deg, transparent 75%, #F1ECE4 75%);
+  background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-color: #FCF9F4;
+}
+.vh-avatar-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.vh-tts-res { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #FFFDF9; }

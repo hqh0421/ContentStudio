@@ -6,12 +6,20 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { db, getSetting } from './db.js';
 import { log } from './logger.js';
 
-const DEFAULT_STUDIO_ROOT = process.env.VIDEO_STUDIO_ROOT || 'D:\\AI\\creator-video-studio';
+function resolveDefaultStudioRoot() {
+  if (process.env.VIDEO_STUDIO_ROOT) return process.env.VIDEO_STUDIO_ROOT;
+  if (process.platform === 'win32' && fs.existsSync('D:\\AI\\creator-video-studio')) {
+    return 'D:\\AI\\creator-video-studio';
+  }
+  return path.join(os.homedir(), 'ContentStudioVault');
+}
+const DEFAULT_STUDIO_ROOT = resolveDefaultStudioRoot();
 const MAX_LOG_CHARS = 120000;
 const activeProcs = new Map(); // jobId -> ChildProcess | AbortController
 

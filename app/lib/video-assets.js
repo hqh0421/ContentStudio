@@ -9,10 +9,17 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { db, setSetting, transaction } from './db.js';
 import { studioRoot } from './runner.js';
 
-const ALLOWED_EXT = new Set(['.mp4', '.webm', '.mov', '.png', '.jpg', '.jpeg', '.webp', '.srt', '.json', '.md', '.txt']);
+const ALLOWED_EXT = new Set([
+  '.mp4', '.webm', '.mov', '.wav', '.mp3', '.m4a',
+  '.png', '.jpg', '.jpeg', '.webp', '.svg',
+  '.srt', '.json', '.md', '.txt', '.html'
+]);
 
 function safeJson(filePath) {
   try {
@@ -29,10 +36,20 @@ function safeText(filePath, maxChars = 60000) {
   } catch { return ''; }
 }
 
-function relUrl(root, fullPath) {
+function relPathStr(root, fullPath) {
   if (!fullPath || !fs.existsSync(fullPath)) return '';
-  const rel = path.relative(root, fullPath).replace(/\\/g, '/');
+  return path.relative(root, fullPath).replace(/\\/g, '/');
+}
+
+function relUrl(root, fullPath) {
+  const rel = relPathStr(root, fullPath);
+  if (!rel) return '';
   return `/api/video-assets/file?rel=${encodeURIComponent(rel)}`;
+}
+
+function relToUrl(rel) {
+  if (!rel) return '';
+  return `/api/video-assets/file?rel=${encodeURIComponent(String(rel).replace(/\\/g, '/'))}`;
 }
 
 export function resolveStudioFile(relPath) {
@@ -81,49 +98,408 @@ function scanProjectDir(root, dirPath) {
   const jyDraft = fs.existsSync(path.join(dirPath, 'jianying_draft', 'draft_content.json'));
   const pubPack = fs.existsSync(path.join(dirPath, 'publish-pack.md'));
   const stat = fs.statSync(dirPath);
+  const pubPlatforms = Array.isArray(proj.publishedPlatforms) ? proj.publishedPlatforms : [];
 
   return {
     slug,
     dir: dirPath,
     episodeId: proj.episodeId || slug,
     title: proj.title || slug,
+    status: proj.status || (pubPlatforms.length ? 'published' : 'draft'),
+    publishedAt: proj.publishedAt || '',
+    durationSec: proj.durationSec ?? null,
+    voiceRef: proj.voiceRef || '',
     hookLine: proj.hookLine || '',
     productHook: proj.productHook || '',
     hookFormula: proj.hookFormula || '',
     skeleton: proj.skeleton || '',
     tags: proj.tags || [],
-    gateStatus: gate?.status || 'UNCHECKED',
+    publishedPlatforms: pubPlatforms,
+    gateStatus: gate?.status || (proj.status === 'published' ? 'PASS' : 'UNCHECKED'),
     gateFails: gate?.failCount ?? null,
     gateWarns: gate?.warnCount ?? null,
     assetCount: ledger?.assets?.length ?? 0,
     hasJianying: jyDraft,
     hasPublishPack: pubPack,
+    video16x9Rel: relPathStr(root, v16),
     video16x9Url: relUrl(root, v16),
     video16x9Bytes: v16 ? fs.statSync(v16).size : 0,
+    video9x16Rel: relPathStr(root, v9),
     video9x16Url: relUrl(root, v9),
     video9x16Bytes: v9 ? fs.statSync(v9).size : 0,
+    srtRel: relPathStr(root, srt),
     srtUrl: relUrl(root, srt),
+    cover16x9Rel: relPathStr(root, c16),
     cover16x9Url: relUrl(root, c16),
+    cover4x3Rel: relPathStr(root, c43),
     cover4x3Url: relUrl(root, c43),
+    cover3x4Rel: relPathStr(root, c34),
     cover3x4Url: relUrl(root, c34),
     cover9x16Url: relUrl(root, c34),
-    updatedAt: stat.mtime.toISOString().slice(0, 16).replace('T', ' ')
+    updatedAt: stat.mtime.toISOString().slice(0, 16).replace('T', ' '),
+    rawProject: proj
   };
 }
 
-export function listVideoAssets() {
+/** 扫描 studioRoot/projects + vault/{voices,avatars,library} 并持久化入 SQLite 索引表 */
+export function syncStudioVaultToDb({ pruneMissing = true } = {}) {
   const root = path.resolve(studioRoot());
-  if (!fs.existsSync(root)) {
-    return { exists: false, root, projects: [], outputs: [], demos: [], stats: { projects: 0, videos: 0, gatePassed: 0, jianyingDrafts: 0 } };
-  }
+  if (!fs.existsSync(root)) return { exists: false, initialized: false, root, counts: { projects: 0, voices: 0, avatars: 0, media: 0 } };
 
   const projectsDir = path.join(root, 'projects');
   const projects = fs.existsSync(projectsDir)
     ? fs.readdirSync(projectsDir, { withFileTypes: true })
         .filter(d => d.isDirectory() && !d.name.startsWith('_'))
         .map(d => scanProjectDir(root, path.join(projectsDir, d.name)))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     : [];
+
+  // 1) Voices from vault/voices/voices.json (+ fallback scan of *.wav/*.mp3/*.m4a)
+  const voicesDir = path.join(root, 'vault', 'voices');
+  const vManifest = safeJson(path.join(voicesDir, 'voices.json')) || {};
+  const voices = [];
+  const seenVoiceFiles = new Set();
+  for (const v of (vManifest.voices || [])) {
+    const full = path.join(voicesDir, v.file || '');
+    if (!fs.existsSync(full)) continue;
+    seenVoiceFiles.add(path.basename(full));
+    const st = fs.statSync(full);
+    voices.push({
+      id: String(v.id || path.parse(v.file).name),
+      name: String(v.name || v.file),
+      file_rel: relPathStr(root, full),
+      duration_sec: v.duration_sec ?? null,
+      sample_rate: v.sample_rate ?? null,
+      snr_db: v.snr_db ?? null,
+      style: String(v.style || ''),
+      ref_text: String(v.ref_text || ''),
+      is_default: v.is_default ? 1 : 0,
+      drive_file_id: String(v.drive_file_id || ''),
+      bytes: st.size,
+      updated_at: st.mtime.toISOString().slice(0, 16).replace('T', ' ')
+    });
+  }
+  if (fs.existsSync(voicesDir)) {
+    for (const f of fs.readdirSync(voicesDir)) {
+      if (!/\.(wav|mp3|m4a)$/i.test(f) || seenVoiceFiles.has(f)) continue;
+      const full = path.join(voicesDir, f);
+      if (!fs.statSync(full).isFile()) continue;
+      const st = fs.statSync(full);
+      voices.push({
+        id: path.parse(f).name.replace(/[^a-zA-Z0-9_-]/g, '_'),
+        name: f,
+        file_rel: relPathStr(root, full),
+        duration_sec: null, sample_rate: null, snr_db: null,
+        style: '本地声纹文件', ref_text: '', is_default: 0, drive_file_id: '',
+        bytes: st.size, updated_at: st.mtime.toISOString().slice(0, 16).replace('T', ' ')
+      });
+    }
+  }
+
+  // 2) Avatars from vault/avatars/avatars.json (+ fallback scan of images)
+  const avatarsDir = path.join(root, 'vault', 'avatars');
+  const aManifest = safeJson(path.join(avatarsDir, 'avatars.json')) || {};
+  const avatars = [];
+  const seenAvatarFiles = new Set();
+  for (const a of (aManifest.avatars || [])) {
+    const full = path.join(avatarsDir, a.file || '');
+    if (!fs.existsSync(full)) continue;
+    seenAvatarFiles.add(path.basename(full));
+    const st = fs.statSync(full);
+    avatars.push({
+      id: String(a.id || path.parse(a.file).name),
+      name: String(a.name || a.file),
+      file_rel: relPathStr(root, full),
+      role: String(a.role || 'avatar'),
+      tags_json: JSON.stringify(a.tags || []),
+      note: String(a.note || ''),
+      bytes: st.size,
+      updated_at: st.mtime.toISOString().slice(0, 16).replace('T', ' ')
+    });
+  }
+  if (fs.existsSync(avatarsDir)) {
+    for (const f of fs.readdirSync(avatarsDir)) {
+      if (!/\.(png|jpg|jpeg|webp)$/i.test(f) || seenAvatarFiles.has(f)) continue;
+      const full = path.join(avatarsDir, f);
+      if (!fs.statSync(full).isFile()) continue;
+      const st = fs.statSync(full);
+      avatars.push({
+        id: path.parse(f).name.replace(/[^a-zA-Z0-9_-]/g, '_'),
+        name: f,
+        file_rel: relPathStr(root, full),
+        role: 'avatar', tags_json: '[]', note: '本地形象素材',
+        bytes: st.size, updated_at: st.mtime.toISOString().slice(0, 16).replace('T', ' ')
+      });
+    }
+  }
+
+  // 3) Studio Library: vault/library/{demos, motion, sfx}
+  const mediaItems = [];
+  const libCats = [
+    ['demos', /\.(mp4|webm|mov)$/i],
+    ['motion', /\.(mp4|html|svg|png)$/i],
+    ['sfx', /\.(mp3|wav|m4a)$/i]
+  ];
+  for (const [cat, rx] of libCats) {
+    const dir = path.join(root, 'vault', 'library', cat);
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir)) {
+      if (!rx.test(f)) continue;
+      const full = path.join(dir, f);
+      if (!fs.statSync(full).isFile()) continue;
+      const st = fs.statSync(full);
+      const rel = relPathStr(root, full);
+      mediaItems.push({
+        id: `${cat}:${f}`,
+        category: cat,
+        name: f,
+        file_rel: rel,
+        ext: path.extname(f).toLowerCase(),
+        bytes: st.size,
+        meta_json: JSON.stringify({}),
+        updated_at: st.mtime.toISOString().slice(0, 16).replace('T', ' ')
+      });
+    }
+  }
+
+  const upProj = db.prepare(`
+    INSERT INTO video_projects(
+      slug, episode_id, title, status, published_at, duration_sec, product_hook, hook_line, voice_ref,
+      video_16x9_rel, video_9x16_rel, srt_rel, cover_16x9_rel, cover_4x3_rel, cover_3x4_rel,
+      gate_status, has_jianying, has_publish_pack, published_platforms_json, raw_json, updated_at, synced_at
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+    ON CONFLICT(slug) DO UPDATE SET
+      episode_id=excluded.episode_id, title=excluded.title, status=excluded.status,
+      published_at=excluded.published_at, duration_sec=excluded.duration_sec,
+      product_hook=excluded.product_hook, hook_line=excluded.hook_line, voice_ref=excluded.voice_ref,
+      video_16x9_rel=excluded.video_16x9_rel, video_9x16_rel=excluded.video_9x16_rel, srt_rel=excluded.srt_rel,
+      cover_16x9_rel=excluded.cover_16x9_rel, cover_4x3_rel=excluded.cover_4x3_rel, cover_3x4_rel=excluded.cover_3x4_rel,
+      gate_status=excluded.gate_status, has_jianying=excluded.has_jianying, has_publish_pack=excluded.has_publish_pack,
+      published_platforms_json=excluded.published_platforms_json, raw_json=excluded.raw_json,
+      updated_at=excluded.updated_at, synced_at=datetime('now','localtime')
+  `);
+  const upVoice = db.prepare(`
+    INSERT INTO voice_profiles(id, name, file_rel, duration_sec, sample_rate, snr_db, style, ref_text, is_default, drive_file_id, bytes, updated_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name=excluded.name, file_rel=excluded.file_rel, duration_sec=excluded.duration_sec,
+      sample_rate=excluded.sample_rate, snr_db=excluded.snr_db, style=excluded.style,
+      ref_text=excluded.ref_text, drive_file_id=CASE WHEN excluded.drive_file_id!='' THEN excluded.drive_file_id ELSE voice_profiles.drive_file_id END,
+      bytes=excluded.bytes, updated_at=excluded.updated_at
+  `);
+  const upAvatar = db.prepare(`
+    INSERT INTO avatar_assets(id, name, file_rel, role, tags_json, note, bytes, updated_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name=excluded.name, file_rel=excluded.file_rel, role=excluded.role,
+      tags_json=excluded.tags_json, note=excluded.note, bytes=excluded.bytes, updated_at=excluded.updated_at
+  `);
+  const upMedia = db.prepare(`
+    INSERT INTO studio_media(id, category, name, file_rel, ext, bytes, meta_json, updated_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      category=excluded.category, name=excluded.name, file_rel=excluded.file_rel,
+      ext=excluded.ext, bytes=excluded.bytes, meta_json=excluded.meta_json, updated_at=excluded.updated_at
+  `);
+
+  transaction(() => {
+    if (pruneMissing) {
+      const keepProj = new Set(projects.map(p => p.slug));
+      for (const r of db.prepare('SELECT slug FROM video_projects').all()) {
+        if (!keepProj.has(r.slug)) db.prepare('DELETE FROM video_projects WHERE slug = ?').run(r.slug);
+      }
+      const keepVoice = new Set(voices.map(v => v.id));
+      for (const r of db.prepare('SELECT id FROM voice_profiles').all()) {
+        if (!keepVoice.has(r.id)) db.prepare('DELETE FROM voice_profiles WHERE id = ?').run(r.id);
+      }
+      const keepAv = new Set(avatars.map(a => a.id));
+      for (const r of db.prepare('SELECT id FROM avatar_assets').all()) {
+        if (!keepAv.has(r.id)) db.prepare('DELETE FROM avatar_assets WHERE id = ?').run(r.id);
+      }
+      const keepMed = new Set(mediaItems.map(m => m.id));
+      for (const r of db.prepare('SELECT id FROM studio_media').all()) {
+        if (!keepMed.has(r.id)) db.prepare('DELETE FROM studio_media WHERE id = ?').run(r.id);
+      }
+    }
+    for (const p of projects) {
+      upProj.run(
+        p.slug, p.episodeId, p.title, p.status, p.publishedAt, p.durationSec,
+        p.productHook, p.hookLine, p.voiceRef,
+        p.video16x9Rel, p.video9x16Rel, p.srtRel, p.cover16x9Rel, p.cover4x3Rel, p.cover3x4Rel,
+        p.gateStatus, p.hasJianying ? 1 : 0, p.hasPublishPack ? 1 : 0,
+        JSON.stringify(p.publishedPlatforms || []), JSON.stringify(p.rawProject || {}), p.updatedAt
+      );
+    }
+    const existingDefault = db.prepare('SELECT id FROM voice_profiles WHERE is_default = 1 LIMIT 1').get();
+    for (const v of voices) {
+      upVoice.run(
+        v.id, v.name, v.file_rel, v.duration_sec, v.sample_rate, v.snr_db,
+        v.style, v.ref_text, existingDefault ? (existingDefault.id === v.id ? 1 : 0) : v.is_default,
+        v.drive_file_id, v.bytes, v.updated_at
+      );
+    }
+    for (const a of avatars) {
+      upAvatar.run(a.id, a.name, a.file_rel, a.role, a.tags_json, a.note, a.bytes, a.updated_at);
+    }
+    for (const m of mediaItems) {
+      upMedia.run(m.id, m.category, m.name, m.file_rel, m.ext, m.bytes, m.meta_json, m.updated_at);
+    }
+  });
+
+  const initialized = fs.existsSync(path.join(root, 'projects')) || fs.existsSync(path.join(root, 'vault'));
+  return { exists: true, initialized, root, counts: { projects: projects.length, voices: voices.length, avatars: avatars.length, media: mediaItems.length } };
+}
+
+/** 新用户 / 切换工作区：一键在指定文件夹初始化标准 ContentStudio 视频资产结构并绑定到 SQLite settings */
+export function initStudioWorkspace(targetDir) {
+  const raw = String(targetDir || '').trim();
+  if (!raw) throw Object.assign(new Error('请填写要管理的本地文件夹路径'), { status: 400 });
+  const abs = path.resolve(raw);
+  // 禁止直接选盘符根目录（如 C:\ 或 /）防止扫盘污染
+  if (path.dirname(abs) === abs) {
+    throw Object.assign(new Error('不能直接选择磁盘根目录，请指定一个专用子文件夹（如 D:\\ContentStudioVault）'), { status: 400 });
+  }
+
+  const subDirs = [
+    'projects',
+    path.join('vault', 'voices'),
+    path.join('vault', 'avatars'),
+    path.join('vault', 'library', 'demos'),
+    path.join('vault', 'library', 'motion'),
+    path.join('vault', 'library', 'sfx'),
+    'output'
+  ];
+  for (const s of subDirs) fs.mkdirSync(path.join(abs, s), { recursive: true });
+
+  const voicesJson = path.join(abs, 'vault', 'voices', 'voices.json');
+  if (!fs.existsSync(voicesJson)) {
+    fs.writeFileSync(voicesJson, JSON.stringify({ owner: '', default_id: '', voices: [] }, null, 2), 'utf8');
+  }
+  const avatarsJson = path.join(abs, 'vault', 'avatars', 'avatars.json');
+  if (!fs.existsSync(avatarsJson)) {
+    fs.writeFileSync(avatarsJson, JSON.stringify({ owner: '', avatars: [] }, null, 2), 'utf8');
+  }
+  const readmePath = path.join(abs, 'README.md');
+  if (!fs.existsSync(readmePath)) {
+    fs.writeFileSync(readmePath, [
+      '# ContentStudio 视频与数字资产工作区',
+      '',
+      '本目录由 ContentStudio 自动初始化与索引管理（大文件留本地，元数据进 SQLite）：',
+      '- `projects/`：每期视频工程（成片 MP4 / 三规格封面 / 口播脚本 / SRT / 5 端发布包）',
+      '- `vault/voices/`：个人声纹母带与录音素材',
+      '- `vault/avatars/`：个人头像、封面人物透明抠图与人脸底片',
+      '- `vault/library/demos/`：实机产品录屏 Demo',
+      '- `vault/library/motion/`：SVG / MP4 动效组件',
+      '- `vault/library/sfx/`：无版权音效库',
+      '- `output/`：导出的独立成片',
+      ''
+    ].join('\n'), 'utf8');
+  }
+
+  setSetting('runner.studio_root', abs);
+  const synced = syncStudioVaultToDb({ pruneMissing: true });
+  return { ok: true, root: abs, synced };
+}
+
+/** 唤起操作系统原生文件夹选择器（Windows 桌面可用；Linux/Docker 自动降级为手工输入） */
+export function browseFolderNative(initialDir = '') {
+  if (process.platform !== 'win32') {
+    return Promise.resolve({ supported: false, cancelled: true, path: '', reason: '当前运行环境不支持系统弹窗，请直接输入文件夹路径' });
+  }
+  const init = initialDir && fs.existsSync(initialDir) ? initialDir : os.homedir();
+  const ps = [
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$f = New-Object System.Windows.Forms.FolderBrowserDialog',
+    '$f.Description = "选择或新建 ContentStudio 专属视频资产文件夹"',
+    `$f.SelectedPath = ${JSON.stringify(init)}`,
+    '$f.ShowNewFolderButton = $true',
+    '$owner = New-Object System.Windows.Forms.Form',
+    '$owner.TopMost = $true',
+    'if ($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($f.SelectedPath) }'
+  ].join('; ');
+  return new Promise((resolve) => {
+    const p = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', ps], { windowsHide: true });
+    let out = '';
+    p.stdout.on('data', d => (out += d.toString('utf8')));
+    p.on('error', () => resolve({ supported: false, cancelled: true, path: '' }));
+    p.on('close', () => {
+      const picked = out.trim();
+      resolve({ supported: true, cancelled: !picked, path: picked });
+    });
+  });
+}
+
+function attachLivePlatformMetrics(proj) {
+  const pubs = Array.isArray(proj.publishedPlatforms) ? proj.publishedPlatforms : [];
+  if (!pubs.length) return { ...proj, livePlatforms: [], totalLiveViews: 0, totalLiveInteractions: 0 };
+  const stmt = db.prepare('SELECT views, likes, comments, favorites, shares, published_at, url FROM platform_posts WHERE platform = ? AND external_id = ? LIMIT 1');
+  let totalLiveViews = 0;
+  let totalLiveInteractions = 0;
+  const livePlatforms = pubs.map(p => {
+    const row = p.external_id ? stmt.get(p.platform, String(p.external_id)) : null;
+    const views = Number(row?.views || 0);
+    const interactions = Number(row?.likes || 0) + Number(row?.comments || 0) + Number(row?.favorites || 0) + Number(row?.shares || 0);
+    totalLiveViews += views;
+    totalLiveInteractions += interactions;
+    return {
+      ...p,
+      views,
+      likes: Number(row?.likes || 0),
+      comments: Number(row?.comments || 0),
+      favorites: Number(row?.favorites || 0),
+      shares: Number(row?.shares || 0),
+      interactions,
+      url: row?.url || p.url || ''
+    };
+  });
+  return { ...proj, livePlatforms, totalLiveViews, totalLiveInteractions };
+}
+
+export function listVideoAssets() {
+  const root = path.resolve(studioRoot());
+  const exists = fs.existsSync(root);
+  const initialized = exists && (fs.existsSync(path.join(root, 'projects')) || fs.existsSync(path.join(root, 'vault')));
+  if (!exists || !initialized) {
+    return {
+      exists, initialized, root,
+      suggestedRoot: path.join(os.homedir(), 'ContentStudioVault'),
+      projects: [], outputs: [], demos: [],
+      voices: [], avatars: [], media: { demos: [], motion: [], sfx: [] },
+      stats: { projects: 0, publishedProjects: 0, videos: 0, voices: 0, avatars: 0, mediaCount: 0, gatePassed: 0, jianyingDrafts: 0 }
+    };
+  }
+
+  // 自动把磁盘资产增量入库 SQLite（唯一真源 -> SQLite 索引）
+  syncStudioVaultToDb();
+
+  const projectsDir = path.join(root, 'projects');
+  const projects = fs.existsSync(projectsDir)
+    ? fs.readdirSync(projectsDir, { withFileTypes: true })
+        .filter(d => d.isDirectory() && !d.name.startsWith('_'))
+        .map(d => attachLivePlatformMetrics(scanProjectDir(root, path.join(projectsDir, d.name))))
+        .sort((a, b) => (b.status === 'published' ? 1 : 0) - (a.status === 'published' ? 1 : 0) || b.updatedAt.localeCompare(a.updatedAt))
+    : [];
+
+  const voices = db.prepare('SELECT * FROM voice_profiles ORDER BY is_default DESC, updated_at DESC').all().map(v => ({
+    ...v,
+    is_default: Boolean(v.is_default),
+    url: relToUrl(v.file_rel)
+  }));
+
+  const avatars = db.prepare('SELECT * FROM avatar_assets ORDER BY role ASC, updated_at DESC').all().map(a => ({
+    ...a,
+    tags: (() => { try { return JSON.parse(a.tags_json || '[]'); } catch { return []; } })(),
+    url: relToUrl(a.file_rel)
+  }));
+
+  const mediaRows = db.prepare('SELECT * FROM studio_media ORDER BY category ASC, name ASC').all().map(m => ({
+    ...m,
+    url: relToUrl(m.file_rel)
+  }));
+  const media = {
+    demos: mediaRows.filter(m => m.category === 'demos'),
+    motion: mediaRows.filter(m => m.category === 'motion'),
+    sfx: mediaRows.filter(m => m.category === 'sfx')
+  };
 
   const outputDir = path.join(root, 'output');
   const outputs = fs.existsSync(outputDir)
@@ -175,16 +551,163 @@ export function listVideoAssets() {
 
   return {
     exists: true,
+    initialized: true,
     root,
+    suggestedRoot: path.join(os.homedir(), 'ContentStudioVault'),
     projects,
     outputs,
     demos,
+    voices,
+    avatars,
+    media,
     stats: {
       projects: projects.length,
-      videos: outputs.length,
+      publishedProjects: projects.filter(p => p.status === 'published').length,
+      videos: outputs.length + projects.filter(p => p.video16x9Url).length,
+      voices: voices.length,
+      avatars: avatars.length,
+      mediaCount: mediaRows.length,
       gatePassed: projects.filter(p => p.gateStatus === 'PASS' || p.gateStatus === 'PASS_WITH_WARN').length,
       jianyingDrafts: projects.filter(p => p.hasJianying).length
     }
+  };
+}
+
+export function setDefaultVoice(voiceId) {
+  const row = db.prepare('SELECT * FROM voice_profiles WHERE id = ?').get(voiceId);
+  if (!row) throw Object.assign(new Error('未找到该声纹配置'), { status: 404 });
+  transaction(() => {
+    db.prepare('UPDATE voice_profiles SET is_default = 0').run();
+    db.prepare('UPDATE voice_profiles SET is_default = 1 WHERE id = ?').run(voiceId);
+  });
+  // 同步写回 vault/voices/voices.json 供外部 CLI / Colab 脚本读取
+  const root = path.resolve(studioRoot());
+  const manifestPath = path.join(root, 'vault', 'voices', 'voices.json');
+  const manifest = safeJson(manifestPath);
+  if (manifest && Array.isArray(manifest.voices)) {
+    manifest.default_id = voiceId;
+    for (const v of manifest.voices) v.is_default = (v.id === voiceId);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+  }
+  return db.prepare('SELECT * FROM voice_profiles ORDER BY is_default DESC, updated_at DESC').all();
+}
+
+export function uploadVaultAsset({ kind, filename, buffer, name = '', role = 'avatar', style = '', refText = '', note = '' }) {
+  const root = path.resolve(studioRoot());
+  const cleanName = path.basename(String(filename || 'upload.bin')).replace(/[\\/:*?"<>|]/g, '_');
+  const ext = path.extname(cleanName).toLowerCase();
+  if (kind === 'voice') {
+    if (!['.wav', '.mp3', '.m4a'].includes(ext)) throw Object.assign(new Error('声纹仅支持 .wav / .mp3 / .m4a'), { status: 400 });
+    const dir = path.join(root, 'vault', 'voices');
+    fs.mkdirSync(dir, { recursive: true });
+    const outPath = path.join(dir, cleanName);
+    fs.writeFileSync(outPath, buffer);
+    const id = path.parse(cleanName).name.replace(/[^a-zA-Z0-9_-]/g, '_') || ('v_' + crypto.randomBytes(3).toString('hex'));
+    const manifestPath = path.join(dir, 'voices.json');
+    const manifest = safeJson(manifestPath) || { owner: '锵豪', default_id: 'master_v2', voices: [] };
+    manifest.voices = (manifest.voices || []).filter(v => v.id !== id && v.file !== cleanName);
+    manifest.voices.push({
+      id, name: name || cleanName, file: cleanName,
+      duration_sec: null, sample_rate: null, snr_db: null,
+      is_default: false, drive_file_id: '',
+      style: style || '网页上传声纹素材', ref_text: refText || ''
+    });
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+    syncStudioVaultToDb();
+    return { ok: true, kind, id, file: cleanName, bytes: buffer.length };
+  }
+  if (kind === 'avatar') {
+    if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) throw Object.assign(new Error('形象底片仅支持 .png / .jpg / .webp'), { status: 400 });
+    const dir = path.join(root, 'vault', 'avatars');
+    fs.mkdirSync(dir, { recursive: true });
+    const outPath = path.join(dir, cleanName);
+    fs.writeFileSync(outPath, buffer);
+    const id = path.parse(cleanName).name.replace(/[^a-zA-Z0-9_-]/g, '_') || ('a_' + crypto.randomBytes(3).toString('hex'));
+    const manifestPath = path.join(dir, 'avatars.json');
+    const manifest = safeJson(manifestPath) || { owner: '锵豪', avatars: [] };
+    manifest.avatars = (manifest.avatars || []).filter(a => a.id !== id && a.file !== cleanName);
+    manifest.avatars.push({
+      id, name: name || cleanName, file: cleanName,
+      role: role || 'avatar', tags: ['网页上传'], note: note || '创始人形象库新增素材'
+    });
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+    syncStudioVaultToDb();
+    return { ok: true, kind, id, file: cleanName, bytes: buffer.length };
+  }
+  throw Object.assign(new Error('kind 仅支持 voice 或 avatar'), { status: 400 });
+}
+
+/** 复用 gate/tts_pronunciation_guard.py 对口播稿做多音字/年份/数字预检 */
+export function checkScriptPronunciation(text) {
+  const root = path.resolve(studioRoot());
+  const pyBin = path.join(root, '.venv', 'Scripts', 'python.exe');
+  const guardFile = path.join(root, 'gate', 'tts_pronunciation_guard.py');
+  if (!fs.existsSync(pyBin) || !fs.existsSync(guardFile)) {
+    throw Object.assign(new Error('未找到 gate/tts_pronunciation_guard.py 或 .venv'), { status: 400 });
+  }
+  const pyCode = [
+    'import json, sys',
+    'sys.path.insert(0, "gate")',
+    'from tts_pronunciation_guard import normalize_for_tts',
+    'raw = sys.stdin.read()',
+    'tts_text, warnings = normalize_for_tts(raw)',
+    'print(json.dumps({"tts_text": tts_text, "warnings": warnings}, ensure_ascii=False))'
+  ].join('\n');
+  return new Promise((resolve, reject) => {
+    const p = spawn(pyBin, ['-X', 'utf8', '-c', pyCode], { cwd: root, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    let out = '', err = '';
+    p.stdout.on('data', d => (out += d.toString('utf8')));
+    p.stderr.on('data', d => (err += d.toString('utf8')));
+    p.on('error', reject);
+    p.on('close', code => {
+      if (code !== 0) return reject(new Error(`多音字预检失败 (${code}): ${(err || out).slice(0, 300)}`));
+      try { resolve(JSON.parse(out.trim())); }
+      catch { reject(new Error('多音字预检返回解析失败')); }
+    });
+    p.stdin.write(String(text || ''));
+    p.stdin.end();
+  });
+}
+
+/** 生成标准 Colab T4 口播克隆任务单（cloud-studio/jobs/current_job.json） */
+export async function prepareTtsJob({ episodeId = 'ep_next', title = '', scriptText = '', voiceId = '' }) {
+  const root = path.resolve(studioRoot());
+  const cleanText = String(scriptText || '').trim();
+  if (!cleanText) throw Object.assign(new Error('请先输入口播脚本文本'), { status: 400 });
+  syncStudioVaultToDb();
+  const voice = voiceId
+    ? db.prepare('SELECT * FROM voice_profiles WHERE id = ?').get(voiceId)
+    : db.prepare('SELECT * FROM voice_profiles ORDER BY is_default DESC LIMIT 1').get();
+  if (!voice) throw Object.assign(new Error('声纹库为空，请先同步声纹母带'), { status: 400 });
+
+  const check = await checkScriptPronunciation(cleanText);
+  const voiceBase = path.basename(voice.file_rel);
+  const jobId = `${String(episodeId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now().toString(36)}`;
+  const jobPayload = {
+    job_id: jobId,
+    episode: String(episodeId || 'ep_next'),
+    title: String(title || episodeId || '口播克隆任务'),
+    task: 'voice_clone',
+    created_at: new Date().toISOString(),
+    voice_ref: `/content/drive/MyDrive/AI_Studio/assets/voice_refs/${voiceBase}`,
+    voice_ref_local: voice.file_rel,
+    drive_file_id: voice.drive_file_id || '',
+    ref_text: voice.ref_text || '',
+    display_text: cleanText,
+    tts_text: check.tts_text,
+    warnings_count: (check.warnings || []).length
+  };
+  const jobsDir = path.join(root, 'cloud-studio', 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  const jobFile = path.join(jobsDir, 'current_job.json');
+  fs.writeFileSync(jobFile, JSON.stringify(jobPayload, null, 2), 'utf8');
+  return {
+    ok: true,
+    jobId,
+    jobFile,
+    voiceName: voice.name,
+    warnings: check.warnings || [],
+    ttsText: check.tts_text
   };
 }
 
@@ -195,7 +718,7 @@ export function getVideoProjectDetail(slug) {
   const dir = path.join(root, 'projects', safeSlug);
   if (!fs.existsSync(dir)) throw Object.assign(new Error('视频工程不存在'), { status: 404 });
 
-  const summary = scanProjectDir(root, dir);
+  const summary = attachLivePlatformMetrics(scanProjectDir(root, dir));
   return {
     ...summary,
     project: safeJson(path.join(dir, 'project.json')) || {},

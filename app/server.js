@@ -42,7 +42,11 @@ import {
   publicRunnerConfig, startRunnerJob, getRunnerJob, listRunnerJobs, cancelRunnerJob,
   installLocalCli, loginLocalCli, testRunnerConnection
 } from './lib/runner.js';
-import { listVideoAssets, getVideoProjectDetail, createVideoProject, runVideoProjectGate, resolveStudioFile } from './lib/video-assets.js';
+import {
+  listVideoAssets, getVideoProjectDetail, createVideoProject, runVideoProjectGate, resolveStudioFile,
+  syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
+  initStudioWorkspace, browseFolderNative
+} from './lib/video-assets.js';
 import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1750,19 +1754,71 @@ app.post('/api/video-assets/project/:slug/gate', wrap(async (req, res) => {
   res.json(result);
 }));
 
+app.post('/api/video-assets/sync', (req, res) => {
+  res.json(syncStudioVaultToDb());
+});
+
+app.post('/api/video-assets/workspace/init', wrap(async (req, res) => {
+  const dir = String((req.body || {}).dir || '').trim();
+  res.json(initStudioWorkspace(dir));
+}));
+
+app.post('/api/video-assets/workspace/browse', wrap(async (req, res) => {
+  const initialDir = String((req.body || {}).initialDir || '').trim();
+  res.json(await browseFolderNative(initialDir));
+}));
+
+app.post('/api/video-assets/voices/:id/default', (req, res) => {
+  res.json({ ok: true, voices: setDefaultVoice(req.params.id) });
+});
+
+app.post('/api/video-assets/upload', express.raw({ type: '*/*', limit: '60mb' }), wrap(async (req, res) => {
+  const kind = String(req.query.kind || '').trim();
+  const filename = String(req.query.filename || 'upload.bin').trim();
+  const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!buf.length) return res.status(400).json({ error: '上传文件为空' });
+  res.status(201).json(uploadVaultAsset({
+    kind,
+    filename,
+    buffer: buf,
+    name: String(req.query.name || ''),
+    role: String(req.query.role || 'avatar'),
+    style: String(req.query.style || ''),
+    refText: String(req.query.ref_text || ''),
+    note: String(req.query.note || '')
+  }));
+}));
+
+app.post('/api/video-assets/tts/check', wrap(async (req, res) => {
+  const text = String((req.body || {}).text || '');
+  res.json(await checkScriptPronunciation(text));
+}));
+
+app.post('/api/video-assets/tts/prepare-job', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(await prepareTtsJob({
+    episodeId: b.episodeId,
+    title: b.title,
+    scriptText: b.scriptText,
+    voiceId: b.voiceId
+  }));
+}));
+
 app.get('/api/video-assets/file', (req, res) => {
   const full = resolveStudioFile(req.query.rel);
   const ext = path.extname(full).toLowerCase();
   const mimeMap = {
     '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
-    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+    '.html': 'text/html; charset=utf-8',
     '.srt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
     '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8'
   };
   const mime = mimeMap[ext] || 'application/octet-stream';
   const stat = fs.statSync(full);
 
-  if (req.headers.range && (ext === '.mp4' || ext === '.webm' || ext === '.mov')) {
+  if (req.headers.range && ['.mp4', '.webm', '.mov', '.wav', '.mp3', '.m4a'].includes(ext)) {
     const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range);
     const start = m ? Number(m[1]) : 0;
     const end = m && m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1;
