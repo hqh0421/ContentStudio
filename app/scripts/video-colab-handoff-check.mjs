@@ -1,0 +1,72 @@
+/** Real browser and HTTP regression for the local Colab handoff; no Drive upload or synthesis. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const app=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const box=fs.mkdtempSync(path.join(os.tmpdir(),'contentstudio-video-handoff-'));
+const vault=path.join(box,'vault'), data=path.join(box,'data'), slug='qa-colab-handoff';
+const project=path.join(vault,'projects',slug);
+fs.mkdirSync(project,{recursive:true});
+const initial='# QA synthetic video\n\n1. Alpha fixture\n2. Beta fixture\n';
+fs.writeFileSync(path.join(project,'project.json'),JSON.stringify({title:'QA synthetic',episodeId:slug}), 'utf8');
+fs.writeFileSync(path.join(project,'script.md'),initial,'utf8');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const freePort=()=>new Promise((resolve,reject)=>{const s=net.createServer().once('error',reject).listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>resolve(port));});});
+const port=await freePort(), cdpPort=await freePort(), base='http://127.0.0.1:'+port, cdp='http://127.0.0.1:'+cdpPort;
+const env={...process.env,DATA_DIR:data,DB_PATH:path.join(data,'qa.db'),PORT:String(port),VIDEO_STUDIO_ROOT:vault,MP_BRIDGE_URL:'http://127.0.0.1:1',MEDIA_BRIDGE_URL:'http://127.0.0.1:1',AUTH_USER:'',AUTH_PASS:''};
+for(const key of Object.keys(env))if(/^(GLM_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|MOONSHOT_API_KEY|LLM_API_KEY|WECHAT_APPID|WECHAT_APPSECRET)$/.test(key))delete env[key];
+Object.assign(process.env,{DATA_DIR:data,DB_PATH:env.DB_PATH,VIDEO_STUDIO_ROOT:vault});
+const {db,setSetting}=await import('../lib/db.js');
+const now=new Date(),today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+for(const key of ['sync.auto_last_date','discover.auto_last_date','media.sweep_last_date'])setSetting(key,today);
+for(const key of ['sync.auto_time','discover.auto_time'])setSetting(key,'23:59');
+const until=async(fn,label,ms=20000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(150);}throw Error('timeout: '+label);};
+let server,chrome,ws,closeBrowser;
+try {
+ server=spawn(process.execPath,['server.js'],{cwd:app,env,windowsHide:true,stdio:['ignore','ignore','ignore','ipc']});
+ await until(async()=> (await fetch(base+'/api/health').then(r=>r.json())).ok,'server');
+ const browser=process.env.CHAT_TEST_BROWSER||(process.platform==='win32'?'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe':'chromium');
+ chrome=spawn(browser,['--headless=new','--disable-gpu','--disable-background-networking','--no-first-run','--remote-debugging-port='+cdpPort,'--remote-debugging-address=127.0.0.1','--user-data-dir='+path.join(box,'browser'),'--window-size=1280,760','about:blank'],{windowsHide:true,stdio:'ignore'});
+ let target;await until(async()=>{target=(await fetch(cdp+'/json/list').then(r=>r.json())).find(t=>t.type==='page');return !!target;},'browser');
+ ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
+ let seq=0;const pending=new Map(),requests=[];
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id);}if(m.method==='Network.requestWillBeSent')requests.push({url:m.params.request.url,method:m.params.request.method});};
+ const send=(method,params={})=>new Promise(r=>{let id=++seq;pending.set(id,r);ws.send(JSON.stringify({id,method,params}));});
+ closeBrowser=()=>Promise.race([send('Browser.close'),sleep(1000)]);
+ const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.error||r.result?.exceptionDetails)throw Error(JSON.stringify(r.error||r.result.exceptionDetails));return r.result.result.value;};
+ const click=async selector=>assert.equal(await ev(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)return false;n.click();return true})()`),true,selector);
+ await send('Page.enable');await send('Runtime.enable');await send('Network.enable');
+ await send('Page.navigate',{url:base+'/#/videos'});
+ await until(()=>ev(`!!document.querySelector('[data-detail="${slug}"]')`),'project card');
+ await click('[data-detail="'+slug+'"]');
+ await until(()=>ev("!!document.querySelector('#pd-to-colab')"),'detail');
+ await click('#pd-to-colab');
+ await until(()=>ev(`document.querySelector('#tts-proj')?.value===${JSON.stringify(slug)} && document.querySelector('#tts-input')?.value.includes('Alpha fixture') && !document.querySelector('#pd-to-colab')`),'Colab tab prefill');
+ assert.equal(fs.readFileSync(path.join(project,'script.md'),'utf8'),initial);
+ assert.equal(requests.filter(r=>r.method==='PUT'&&r.url.endsWith('/project/'+slug+'/script')).length,1);
+ assert.equal(requests.some(r=>r.url.includes('/tts/prepare-job')||r.url.includes('/colab/pull')),false);
+ console.log('PASS project detail -> PUT script -> Colab tab, preserves Markdown and preselects project');
+ await ev("document.querySelector('#tts-input').value='QA changed synthetic speech'");
+ await click('#tts-save-script-btn');
+ await until(()=>fs.readFileSync(path.join(project,'script.md'),'utf8')==='QA changed synthetic speech','save back');
+ assert.equal(requests.filter(r=>r.method==='PUT'&&r.url.endsWith('/project/'+slug+'/script')).length,2);
+ console.log('PASS save from TTS page writes only isolated project');
+ await click('[data-vtab="projects"]');
+ await until(()=>ev(`!!document.querySelector('[data-detail="${slug}"]')`),'return projects');
+ await click('[data-detail="'+slug+'"]');await until(()=>ev("!!document.querySelector('#pd-script-mode')"),'detail again');
+ await click('#pd-script-mode');await ev("document.querySelector('#pd-script-txt').value='# QA final\\n1. New line'");
+ await click('#pd-save-script');
+ await until(()=>fs.readFileSync(path.join(project,'script.md'),'utf8')==='# QA final\n1. New line','save edit');
+ console.log('PASS modal editor saves through same PUT');
+ assert.equal(requests.filter(r=>r.method==='PUT'&&r.url.endsWith('/project/'+slug+'/script')).length,3);
+ assert.equal(requests.some(r=>r.url.includes('/tts/prepare-job')||r.url.includes('/colab/pull')),false);
+ console.log('PASS no external Drive/Colab request or synthesis');
+}finally{
+ if(closeBrowser){try{await closeBrowser();}catch{}}
+ ws?.close();if(chrome?.exitCode===null){await Promise.race([new Promise(r=>chrome.once('exit',r)),sleep(2000)]);if(chrome.exitCode===null)chrome.kill();}
+ server?.kill();db.close();console.log('Isolated test directory:',box);
+}
