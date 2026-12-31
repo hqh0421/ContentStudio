@@ -9,6 +9,7 @@
  */
 import { db, getSetting, setSetting, transaction } from './db.js';
 import { multiPull, multiStatus } from './mp-bridge.js';
+import crypto from 'node:crypto';
 
 export const PLATFORM_META = [
   { id: 'wechat',          name: '微信公众号', short: '公', color: '#07C160', coverSpec: '2.35:1 封面',   tagStyle: '深度长文 / 底部引导',     kind: 'article', viewLabel: '阅读', postLabel: '文章', metricNote: '公众号文章阅读人数（官方后台 9 类 CSV 唯一真源）' },
@@ -42,7 +43,7 @@ export function saveMultiConfig({ bilibiliUid, youtubeChannelId, xHandle } = {})
   return getMultiConfig();
 }
 
-export function saveMultiPullResult(result) {
+export function saveMultiPullResult(result, { preserveConfig = false } = {}) {
   const stamp = nowStamp();
   const upAcc = db.prepare(`
     INSERT INTO platform_accounts(platform, handle, display_name, account_id, profile_url, followers, following, post_count, total_views, status, last_error, raw_json, synced_at)
@@ -106,11 +107,11 @@ export function saveMultiPullResult(result) {
         a.status || 'connected', JSON.stringify(a.raw || {}), stamp
       );
       // 自动把登录态识别出的账号标识沉淀到 settings（用户无需手动填）
-      if (a.platform === 'bilibili' && a.account_id && !getSetting('multi.bilibili_uid', '')) {
+      if (!preserveConfig && a.platform === 'bilibili' && a.account_id && !getSetting('multi.bilibili_uid', '')) {
         setSetting('multi.bilibili_uid', String(a.account_id).trim());
-      } else if (a.platform === 'youtube' && a.account_id && !getSetting('multi.youtube_channel_id', '')) {
+      } else if (!preserveConfig && a.platform === 'youtube' && a.account_id && !getSetting('multi.youtube_channel_id', '')) {
         setSetting('multi.youtube_channel_id', String(a.account_id).trim());
-      } else if (a.platform === 'x' && a.handle && !getSetting('multi.x_handle', '')) {
+      } else if (!preserveConfig && a.platform === 'x' && a.handle && !getSetting('multi.x_handle', '')) {
         setSetting('multi.x_handle', String(a.handle).replace(/^@/, '').trim());
       }
     }
@@ -265,14 +266,50 @@ export function getMultiOverview() {
 const syncJobs = new Map();
 let activeSyncId = null;
 
-export function startMultiSync(platforms = null) {
+/** Scoped adapter for authorized MCP operations. No changes to existing UI defaults. */
+export class ScopedMultiSyncBusy extends Error {}
+const externalPlatformIds = Object.freeze(PLATFORM_META.filter(p => p.id !== 'wechat').map(p => p.id));
+export function validateScopedPlatforms(platforms) {
+  if (!Array.isArray(platforms) || !platforms.length || platforms.length > externalPlatformIds.length ||
+      new Set(platforms).size !== platforms.length || platforms.some(p => !externalPlatformIds.includes(p))) {
+    throw new Error('Explicit external platform scope required');
+  }
+  return [...platforms];
+}
+function scopedBridgeResult(res, requested) {
+  const allowed = new Set(requested);
+  if (!res || res.ok !== true || !Array.isArray(res.requested) ||
+      res.requested.length !== requested.length || new Set(res.requested).size !== requested.length ||
+      res.requested.some(p => !allowed.has(p)) || !Array.isArray(res.accounts) ||
+      !Array.isArray(res.posts) || res.accounts.length > requested.length || res.posts.length > 2400 ||
+      !res.errors || typeof res.errors !== 'object' || Array.isArray(res.errors) ||
+      [...res.accounts, ...res.posts].some(a => !a || !allowed.has(a.platform)) ||
+      Object.keys(res.errors).some(p => !allowed.has(p)) ||
+      new Set(res.accounts.map(a => a.platform)).size !== res.accounts.length) {
+    throw new Error('Bridge response does not match authorized platform scope');
+  }
+  const accounts = [], posts = [], errors = {}, outcomes = {};
+  for (const platform of requested) {
+    const account = res.accounts.find(a => a.platform === platform);
+    if (Object.hasOwn(res.errors, platform)) { errors[platform] = 'Scoped collection failed'; outcomes[platform] = 'failed'; continue; }
+    if (!account || (account.status && account.status !== 'connected')) { errors[platform] = 'Scoped collection missing result'; outcomes[platform] = 'unknown'; continue; }
+    accounts.push(account);
+    posts.push(...res.posts.filter(p => p.platform === platform));
+    outcomes[platform] = 'completed';
+  }
+  return { accounts, posts, errors, outcomes };
+}
+export function startScopedMultiSync(platforms) {
+  return startMultiSync(validateScopedPlatforms(platforms), {strictScoped:true});
+}
+export function startMultiSync(platforms = null, {strictScoped=false} = {}) {
   if (activeSyncId) {
     const running = syncJobs.get(activeSyncId);
-    if (running && running.status === 'running') return running;
+    if (running && running.status === 'running') { if(strictScoped)throw new ScopedMultiSyncBusy('Another collection is running'); return running; }
   }
   const cfg = getMultiConfig();
   const requested = Array.isArray(platforms) && platforms.length ? platforms : PLATFORM_META.filter(p => p.id !== 'wechat').map(p => p.id);
-  const id = 'msync-' + Date.now().toString(36);
+  const id = 'msync-' + (strictScoped ? crypto.randomUUID() : Date.now().toString(36));
   const job = {
     id,
     status: 'running',
@@ -285,8 +322,10 @@ export function startMultiSync(platforms = null) {
   syncJobs.set(id, job);
   activeSyncId = id;
 
-  multiPull({ platforms: requested, ...cfg }).then(res => {
-    job.summary = saveMultiPullResult(res);
+  const bridgeConfig = strictScoped ? Object.fromEntries(Object.entries(cfg).filter(([k]) => ({bilibiliUid:'bilibili',youtubeChannelId:'youtube',xHandle:'x'}[k] && requested.includes({bilibiliUid:'bilibili',youtubeChannelId:'youtube',xHandle:'x'}[k])))) : cfg;
+  multiPull({ platforms: requested, ...bridgeConfig }, {strictScoped}).then(res => {
+    if(strictScoped){const checked=scopedBridgeResult(res,requested);job.summary={...saveMultiPullResult(checked,{preserveConfig:true}),outcomes:checked.outcomes};}
+    else job.summary = saveMultiPullResult(res);
     job.status = 'done';
   }).catch(err => {
     job.status = 'error';

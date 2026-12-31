@@ -81,3 +81,35 @@ isolated CODEBUDDY_CONFIG_DIR. These last two results are discovery/connection
 evidence, not proof of a model choosing or invoking the tool. No actual
 OpenCLI refresh or real account data was used. Real vendor agent-driven
 calls and active refresh need separate scoped acceptance and user consent.
+
+### Scoped OpenCLI sync candidate (2026-12-31)
+
+The new `ops_sync_start` / `ops_sync_status` tools appear only when the
+MCP adapter receives a distinct explicit single-operation sync grant. The
+grant's selected platforms are fixed by the host; the model supplies no
+platform, account, URL, arbitrary command or host job ID. Revoking before
+claim prevents dispatch; revoking after durable claim invalidates future
+calls but cannot undo an in-flight browser operation. The host persists
+the operation and claims it before requesting the existing six-platform
+service; repeated calls return its receipt. If dispatch/result is uncertain,
+no automatic replay is attempted and new sync ops remain blocked until a
+trusted reconciliation workflow exists.
+
+The strict host adapter uses the existing multi-platform/OpenCLI service,
+with exact response scope, no bridge redirects, no active-job adoption,
+no automatic changes to account configuration, status per source,
+and no raw error or browser data exposed to the MCP client. Partial success
+is explicit. The existing UI's default behavior is not changed. WeChat
+full-sync is a separate path and remains unimplemented here; before live
+activation add authoritative selected account/profile binding, real host
+consent UI, cross-process/scheduler coordination and unknown-operation
+manual reconciliation. This candidate does not expose grant creation through
+an ordinary HTTP route or enable real OpenCLI use by default.
+
+`app/scripts/ops-sync-mcp-check.mjs` bridges the official MCP stdio client
+through the actual host multi-platform service to a synthetic local HTTP
+bridge and real disposable SQLite. It verifies the scoped request, saved
+cache, partial failure, read-grant denial, revoked/expired approval, one
+physical dispatch despite repeat requests, cross-platform response rejection,
+durable unknown no-replay and blocking subsequent requests. No real browser,
+model, account credentials or production database is used.

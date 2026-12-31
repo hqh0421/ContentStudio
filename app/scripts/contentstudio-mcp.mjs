@@ -8,14 +8,17 @@ import {z} from 'zod';
 
 const port=Number(process.env.CONTENTSTUDIO_MCP_PORT);
 const token=process.env.CONTENTSTUDIO_MCP_GRANT||'';
+const syncToken=process.env.CONTENTSTUDIO_MCP_SYNC_GRANT||'';
 delete process.env.CONTENTSTUDIO_MCP_GRANT;
-const configured=Number.isInteger(port)&&port>0&&port<=65535&&/^[a-f0-9]{64}$/.test(token);
-function readSummary(){
+delete process.env.CONTENTSTUDIO_MCP_SYNC_GRANT;
+const validPort=Number.isInteger(port)&&port>0&&port<=65535;
+const validToken=t=>/^[a-f0-9]{64}$/.test(t);
+function callHost(route,grant){
   return new Promise((resolve,reject)=>{
-    if(!configured)return reject(Error('ContentStudio authorization required'));
+    if(!validPort||!validToken(grant))return reject(Error('ContentStudio authorization required'));
     // Direct loopback socket, no proxy resolution, URL input, redirects or cookie handling.
-    const req=http.request({hostname:'127.0.0.1',port,path:'/ops/read-summary',method:'POST',
-      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Content-Length':'2'}},res=>{
+    const req=http.request({hostname:'127.0.0.1',port,path:route,method:'POST',
+      headers:{Authorization:'Bearer '+grant,'Content-Type':'application/json','Content-Length':'2'}},res=>{
       let bytes=0;const chunks=[];
       res.on('data',chunk=>{bytes+=chunk.length;if(bytes>64*1024){req.destroy();reject(Error('Invalid host response'));}else chunks.push(chunk);});
       res.on('end',()=>{try{const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(res.statusCode!==200||value.ok!==true||!value.data)throw Error();resolve(value.data);}catch{reject(Error('ContentStudio authorization expired or service unavailable'));}});
@@ -32,8 +35,21 @@ serveStdio(()=>{
     description:'Read aggregate cached operations metrics for explicitly authorized platforms. Does not refresh, publish, log in or access credentials.',
     inputSchema:z.strictObject({}),annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
   },async()=>{
-    try{const data=await readSummary();return{content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data};}
+    try{const data=await callHost('/ops/read-summary',token);return{content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data};}
     catch{return{isError:true,content:[{type:'text',text:'ContentStudio authorization expired, missing, or service unavailable.'}]};}
   });
+  // Refresh is a distinct, one-operation approval. Never register it for
+  // a read-only client or accept platform/account/job IDs from model input.
+  if(validToken(syncToken)){
+    for(const [name,route,description,readOnly] of [
+      ['ops_sync_start','/ops/sync-start','Start the single user-approved OpenCLI refresh. Only approved platforms, updates local cache; never logs in or publishes. Repeated calls return the existing receipt.',false],
+      ['ops_sync_status','/ops/sync-status','Read the status and per-platform results of the current approved refresh.',true]
+    ]){
+      server.registerTool(name,{description,inputSchema:z.strictObject({}),annotations:{readOnlyHint:readOnly,destructiveHint:false,idempotentHint:true,openWorldHint:!readOnly}},async()=>{
+        try{const data=await callHost(route,syncToken);return{content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data};}
+        catch{return{isError:true,content:[{type:'text',text:'ContentStudio sync authorization expired, missing, or service unavailable.'}]};}
+      });
+    }
+  }
   return server;
 });

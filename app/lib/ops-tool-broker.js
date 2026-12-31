@@ -19,8 +19,8 @@ export function projectOpsOverview(overview,platforms){
   return {source:'contentstudio_cached_operations',freshness:'cached_not_live',platforms:platforms.map(platform=>{
     const a=byId.get(platform);
     const state=CACHE_STATUS.has(a?.status)?a.status:'unknown';
-    const cached=state==='connected'||Boolean(dateOrNull(a?.synced_at));
-    return {platform,metric:KIND[platform],cache_status:state,synced_at:dateOrNull(a?.synced_at),
+    const cached=state==='connected'||(state==='error'&&[a?.followers,a?.post_count,a?.total_views].some(v=>Number.isSafeInteger(v)&&v>0));
+    return {platform,metric:KIND[platform],cache_status:state,synced_at:state==='connected'?dateOrNull(a?.synced_at):null,
       followers:cached?counter(a?.followers):null,post_count:cached?counter(a?.post_count):null,
       metric_count:cached?counter(a?.total_views):null};
   })};
@@ -58,23 +58,25 @@ export function createOpsReadBroker({readOverview,clock=Date.now}={}){
 /** The host alone starts/stops this private listener. Never expose on 0.0.0.0,
  * accept browser Origin, proxy auth, redirects, or arbitrary tool arguments.
  */
-export async function listenOpsReadBroker(broker){
+export async function listenOpsReadBroker(broker,{sync=null}={}){
   const server=http.createServer((req,res)=>{
     const send=(status,body)=>{if(res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
     if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==('127.0.0.1:'+server.address()?.port)||req.headers.origin||
        req.headers['x-forwarded-for']||req.headers.forwarded||req.headers['x-forwarded-host'])return send(403,{error:'Forbidden'});
-    if(req.method!=='POST'||req.url!=='/ops/read-summary'||req.headers['content-type']!=='application/json')return send(404,{error:'Not found'});
+    const route=req.url;
+    if(req.method!=='POST'||!(['/ops/read-summary'].includes(route)||(sync&&['/ops/sync-start','/ops/sync-status'].includes(route)))||req.headers['content-type']!=='application/json')return send(404,{error:'Not found'});
     const auth=String(req.headers.authorization||'').match(/^Bearer ([a-f0-9]{64})$/);
     if(!auth)return send(403,{error:'Tool not authorized'});
     let body='',bytes=0;req.on('data',chunk=>{bytes+=chunk.length;if(bytes>64){send(413,{error:'Invalid request'});req.resume();}else body+=chunk.toString('utf8');});
     req.on('end',()=>{if(res.writableEnded)return;try{
       const input=JSON.parse(body);
       if(!input||Array.isArray(input)||typeof input!=='object'||Object.keys(input).length!==0)return send(400,{error:'Invalid request'});
-      return send(200,{ok:true,data:broker.call(auth[1],TOOL)});
+      const data=route==='/ops/read-summary'?broker.call(auth[1],TOOL):route==='/ops/sync-start'?sync.start(auth[1]):sync.status(auth[1]);
+      return send(200,{ok:true,data});
     }catch{return send(403,{error:'Tool unavailable or not authorized'});}});
     req.on('error',()=>send(400,{error:'Invalid request'}));
   });
   server.requestTimeout=5000;server.headersTimeout=5000;server.maxHeadersCount=20;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
-  return {port:server.address().port,async close(){broker.revokeAll();await new Promise(resolve=>server.close(resolve));}};
+  return {port:server.address().port,async close(){broker.revokeAll();sync?.revokeAll();await new Promise(resolve=>server.close(resolve));}};
 }
