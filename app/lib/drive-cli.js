@@ -1,0 +1,73 @@
+/** Local native tools: no shell for Drive, no blind PATH assumption, no raw credential diagnostics. */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+function isFile(p) { try { return fs.statSync(p).isFile(); } catch { return false; } }
+export function resolveDriveCli({ platform=process.platform, env=process.env, home=os.homedir() }={}) {
+  const candidates=[];
+  const explicit=env.CONTENTSTUDIO_GDRIVE_EXE;
+  if(explicit && path.isAbsolute(explicit) && (platform!=='win32'||/\.exe$/i.test(explicit)))candidates.push(explicit);
+  const name=platform==='win32'?'gdrive.exe':'gdrive';
+  for(const d of String(env.PATH || env.Path || '').split(path.delimiter).map(v=>v.replace(/^"|"$/g,'')).filter(v=>v&&path.isAbsolute(v))) candidates.push(path.join(d,name));
+  // AGY's existing native plugin binaries, not its download-on-first-use .cmd shim.
+  for(const app of ['antigravity-cli','antigravity']){
+    const plugin=path.join(home,'.gemini',app);
+    candidates.push(path.join(plugin,'plugin_bin','gdrive',name));
+    const pinned=path.join(plugin,'plugin_data','gdrive','bin');
+    try{
+      const entries=fs.readdirSync(pinned,{withFileTypes:true}).filter(e=>e.isFile() &&
+        (platform==='win32'?/^gdrive-\d+\.exe$/i:/^gdrive-\d+$/i).test(e.name));
+      entries.sort((a,b)=>fs.statSync(path.join(pinned,b.name)).mtimeMs-fs.statSync(path.join(pinned,a.name)).mtimeMs);
+      candidates.push(...entries.map(e=>path.join(pinned,e.name)));
+    }catch{}
+  }
+  return candidates.find(isFile)||'';
+}
+
+export function decodeCommandOutput(buffer, platform=process.platform) {
+  if(!Buffer.isBuffer(buffer))buffer=Buffer.from(buffer||'');
+  let decoded;
+  try{decoded=new TextDecoder('utf-8',{fatal:true}).decode(buffer);}
+  catch {
+    if(platform==='win32'){try{decoded=new TextDecoder('gb18030',{fatal:true}).decode(buffer);}catch{}}
+    decoded ??= buffer.toString('utf8');
+  }
+  return decoded.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').trim();
+}
+export function runCmdCapture(bin,args,opts={}) {
+  return new Promise(resolve=>{
+    let child;try{child=spawn(bin,args,{windowsHide:true,shell:false,...opts});}
+    catch(err){resolve({code:-1,out:'',err:'',errorCode:err.code||'SPAWN_ERROR'});return;}
+    const out=[],err=[];let size=0,overflow=false;
+    const collect=(arr,d)=>{size+=d.length;if(size>8*1024*1024){overflow=true;child.kill();return;}arr.push(d);};
+    child.stdout?.on('data',d=>collect(out,d));child.stderr?.on('data',d=>collect(err,d));
+    child.on('error',e=>resolve({code:-1,out:'',err:'',errorCode:e.code||'SPAWN_ERROR'}));
+    child.on('close',code=>resolve({code:overflow?-1:(code??-1),out:decodeCommandOutput(Buffer.concat(out)),err:decodeCommandOutput(Buffer.concat(err)),errorCode:overflow?'OUTPUT_LIMIT':''}));
+  });
+}
+
+export function driveFailureReason(result) {
+  if(result.errorCode==='ENOENT')return '找不到 Google Drive CLI，请安装或重新配置本地 AGY Drive 插件';
+  if(result.errorCode==='OUTPUT_LIMIT')return 'Drive 命令返回数据过多，请缩小查询范围';
+  const text=String(result.err||'')+' '+String(result.out||'');
+  if(/not authenticated|not logged in|auth login|unauthenticated|invalid[_ ]grant|401\b|token.*expired/i.test(text))return 'Google Drive CLI 登录已失效，请重新授权本机 Drive';
+  if(/429\b|rate.?limit|quota|RESOURCE_EXHAUSTED/i.test(text))return 'Google Drive 限流或配额不足，请稍后重试';
+  if(/403\b|forbidden|permission.denied|insufficient.permission/i.test(text))return 'Google Drive 没有目标文件夹或文件的操作权限';
+  if(/404\b|not found/i.test(text))return 'Google Drive 中的目标文件或文件夹不存在，请检查目录配置';
+  if(/network|timeout|timed out|connection|proxy|no such host|dns|TLS/i.test(text))return 'Google Drive 网络连接失败，请检查网络后重试';
+  return `Drive 命令执行失败（退出码 ${Number.isInteger(result.code)?result.code:'未知'}）；请检查本机 Drive 授权及网络`;
+}
+
+export async function checkDriveCli({resolve=resolveDriveCli,run=runCmdCapture,cwd}={}) {
+  const bin=resolve();
+  if(!bin)return {ok:false,code:'missing_cli',message:'未检测到 Google Drive CLI。请安装 AGY Drive 插件或配置 gdrive.exe 后重试。'};
+  const result=await run(bin,['auth','status','--json'],{cwd});
+  if(result.code!==0)return {ok:false,code:'auth_check_failed',message:driveFailureReason(result)};
+  let status;
+  try{status=JSON.parse(result.out);}catch{}
+  if(status?.authenticated===true)return {ok:true,code:'authorized',bin,message:'本机 Drive CLI 已授权'};
+  if(status?.authenticated===false)return {ok:false,code:'auth_required',message:'本机 Google Drive CLI 尚未授权。请先运行 gdrive auth login 完成 Google 登录，再重新同步任务单。'};
+  return {ok:false,code:'auth_check_failed',message:'无法确认本机 Google Drive 授权状态，请检查 CLI 版本和登录状态。'};
+}

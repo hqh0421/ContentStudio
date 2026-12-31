@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { db, getSetting, setSetting, transaction } from './db.js';
 import { studioRoot } from './runner.js';
 import { speechSpans, reviewSuggestion, applyEdits, spokenLines } from '../public/tts-script.js';
+import { resolveDriveCli, checkDriveCli, runCmdCapture, driveFailureReason } from './drive-cli.js';
 
 const ALLOWED_EXT = new Set([
   '.mp4', '.webm', '.mov', '.wav', '.mp3', '.m4a',
@@ -723,17 +724,6 @@ export function checkScriptPronunciation(text) {
   });
 }
 
-function runCmdCapture(bin, args, opts = {}) {
-  return new Promise((resolve) => {
-    const p = spawn(bin, args, { windowsHide: true, shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin), ...opts });
-    let out = '', err = '';
-    p.stdout.on('data', d => (out += d.toString('utf8')));
-    p.stderr.on('data', d => (err += d.toString('utf8')));
-    p.on('error', e => resolve({ code: -1, out, err: e.message }));
-    p.on('close', code => resolve({ code: code ?? -1, out: out.trim(), err: err.trim() }));
-  });
-}
-
 function getDriveManifest(root) {
   return safeJson(path.join(root, 'cloud-studio', 'local-assets', 'drive_manifest.json')) || null;
 }
@@ -752,6 +742,7 @@ export function getColabState(root = path.resolve(studioRoot())) {
     notebookUrl,
     customUrl,
     driveReady: Boolean(manifest?.dirs?.jobs),
+    driveCliAvailable: Boolean(resolveDriveCli()),
     jobsFolderId: manifest?.dirs?.jobs || '',
     outAudioFolderId: manifest?.dirs?.out_audio || '',
     currentJobId: curJobId,
@@ -853,22 +844,32 @@ async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText
 
   let driveSynced = false;
   let driveNote = '';
+  let driveSyncState = 'not_requested';
   const manifest = getDriveManifest(root);
   if (syncDrive && manifest?.dirs?.jobs && manifest?.files?.['jobs/current_job.json']) {
-    const gdBin = process.platform === 'win32' ? 'gdrive.cmd' : 'gdrive';
-    const upTl = await runCmdCapture(gdBin, ['mutate', 'upload', timelineFile, '--parent', manifest.dirs.jobs], { cwd: root });
-    if (upTl.code === 0) {
-      const upJob = await runCmdCapture(gdBin, ['mutate', 'update', manifest.files['jobs/current_job.json'], jobFile], { cwd: root });
-      if (upJob.code === 0) {
-        driveSynced = true;
-        driveNote = '已自动同步 timeline 与 current_job.json 至 Google Drive（直接点跳转 Colab 运行即可）';
-      } else {
-        driveNote = `timeline 已上传，但更新 current_job.json 失败：${(upJob.err || upJob.out).slice(0, 180)}`;
-      }
+    const auth = await checkDriveCli({cwd:root});
+    if (!auth.ok) {
+      driveSyncState = auth.code;
+      driveNote = `本机任务单已生成，未同步 Drive：${auth.message}`;
     } else {
-      driveNote = `本机任务单已生成，但同步 Drive 失败（请确认 gdrive 已登录）：${(upTl.err || upTl.out).slice(0, 180)}`;
+      const upTl = await runCmdCapture(auth.bin, ['mutate', 'upload', timelineFile, '--parent', manifest.dirs.jobs], { cwd: root });
+      if (upTl.code === 0) {
+        const upJob = await runCmdCapture(auth.bin, ['mutate', 'update', manifest.files['jobs/current_job.json'], jobFile], { cwd: root });
+        if (upJob.code === 0) {
+          driveSynced = true;
+          driveSyncState = 'synced';
+          driveNote = '已自动同步 timeline 与 current_job.json 至 Google Drive（直接点跳转 Colab 运行即可）';
+        } else {
+          driveSyncState = 'update_failed';
+          driveNote = `timeline 已上传，但远端 current_job.json 未更新：${driveFailureReason(upJob)}`;
+        }
+      } else {
+        driveSyncState = 'upload_failed';
+        driveNote = `本机任务单已生成，未同步 Drive：${driveFailureReason(upTl)}`;
+      }
     }
   } else if (syncDrive) {
+    driveSyncState = 'manifest_missing';
     driveNote = '本机任务单已生成（未检测到 cloud-studio/local-assets/drive_manifest.json，可手工上传到 Google Drive AI_Studio/jobs/）';
   }
 
@@ -883,6 +884,7 @@ async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText
     warnings: check.warnings || [],
     ttsText: check.tts_text,
     driveSynced,
+    driveSyncState,
     driveNote,
     colabUrl: colab.notebookUrl
   };
@@ -895,13 +897,17 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
   const colab = getColabState(root);
   const manifest = getDriveManifest(root);
   const targetJob = String(jobId || colab.currentJobId || '').trim();
+  if (targetJob && !/^[A-Za-z0-9_\-]+$/.test(targetJob)) throw Object.assign(new Error('无效口播任务编号'), {status:400});
   if (!manifest?.dirs?.out_audio) {
     throw Object.assign(new Error('未找到 drive_manifest.json 的 out_audio 目录配置'), { status: 400 });
   }
-  const gdBin = process.platform === 'win32' ? 'gdrive.cmd' : 'gdrive';
+  if (!targetJob) throw Object.assign(new Error('请先生成当前口播任务单，再拉回对应音频'), {status:400});
+  const auth = await checkDriveCli({cwd:root});
+  if (!auth.ok) throw Object.assign(new Error(auth.message), {status:409});
+  const gdBin = auth.bin;
   const lsRes = await runCmdCapture(gdBin, ['readonly', 'ls', manifest.dirs.out_audio, '--json'], { cwd: root });
   if (lsRes.code !== 0) {
-    throw Object.assign(new Error(`读取 Drive 音频目录失败：${(lsRes.err || lsRes.out).slice(0, 220)}`), { status: 500 });
+    throw Object.assign(new Error(`读取 Drive 音频目录失败：${driveFailureReason(lsRes)}`), { status: 500 });
   }
   let items = [];
   try {
@@ -912,9 +918,7 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
   }
   const wavs = items.filter(f => /\.wav$/i.test(f.name || ''));
   const wantedName = targetJob ? `${targetJob}.wav` : '';
-  const hit = (wantedName && wavs.find(f => f.name === wantedName))
-    || (targetJob && wavs.find(f => String(f.name || '').startsWith(targetJob)))
-    || wavs[0];
+  const hit = wavs.find(f => f.name === wantedName);
   if (!hit) {
     throw Object.assign(new Error(`Drive outputs/audio 中暂未找到 ${wantedName || '*.wav'}，请先在 Google Colab 运行完成再点拉回`), { status: 404 });
   }
@@ -924,7 +928,7 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
   const localWav = path.join(outDir, hit.name);
   const dlRes = await runCmdCapture(gdBin, ['readonly', 'download', hit.id, '--out', localWav], { cwd: root });
   if (dlRes.code !== 0 || !fs.existsSync(localWav)) {
-    throw Object.assign(new Error(`下载克隆原声失败：${(dlRes.err || dlRes.out).slice(0, 220)}`), { status: 500 });
+    throw Object.assign(new Error(`下载克隆原声失败：${driveFailureReason(dlRes)}`), { status: 500 });
   }
 
   let remixedMp4 = '';

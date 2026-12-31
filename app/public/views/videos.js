@@ -573,7 +573,7 @@ export async function render(root, params, ctx) {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--surface-2,#faf7f2);border:1px solid var(--line,#e7e2da);border-radius:10px">
         <span style="font-size:12px;font-weight:700">当前 Colab 任务：</span>
         <code>${esc(colab.currentJobId || '未生成')}</code>
-        ${colab.driveReady ? badge('Google Drive 已绑定', 'b-green') : badge('Drive 未配置', 'b-amber')}
+        ${colab.driveReady ? badge('Drive 目录已配置', 'b-green') : badge('Drive 未配置', 'b-amber')} ${colab.driveCliAvailable ? '' : badge('CLI 未检测到', 'b-amber')}
         <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
           ${colab.notebookUrl
             ? `<a class="btn btn-primary btn-sm" id="colab-jump-top" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">🚀 直接跳转 Google Colab T4 ↗</a>`
@@ -771,6 +771,7 @@ export async function render(root, params, ctx) {
 
   // TTS pronunciation guard & Colab T4 direct-jump loop
   const ttsBox = root.querySelector('#tts-result');
+  let activeColabJobId = data.colab?.currentJobId || '';
   let loadedScript = null;
   const loadProjScript = async (slug, silent = false) => {
     if (!slug) return;
@@ -845,11 +846,12 @@ export async function render(root, params, ctx) {
         scriptText,
         syncDrive: true
       });
-      toast(r.driveSynced ? `已同步 Drive：${r.jobId}` : `任务单已生成：${r.jobId}`);
-      ttsBox.innerHTML = `<div class="run-done">
-        <b>任务单已就绪：</b><code>${esc(r.jobId)}</code>（共 ${r.segmentsCount} 句 · 声纹：${esc(r.voiceName)} · 多音字提醒 ${r.warnings.length} 处）<br>
+      activeColabJobId = r.jobId;
+      toast(r.driveSynced ? `已同步 Drive：${r.jobId}` : '本机任务单已生成，但尚未同步 Drive', r.driveSynced ? 'ok' : 'err');
+      ttsBox.innerHTML = `<div class="${r.driveSynced ? 'run-done' : 'vh-tts-res'}">
+        <b>${r.driveSynced ? '任务单已同步：' : '本机任务单已生成（Drive 未同步）：'}</b><code>${esc(r.jobId)}</code>（共 ${r.segmentsCount} 句 · 声纹：${esc(r.voiceName)} · 多音字提醒 ${r.warnings.length} 处）<br>
         <div style="margin:6px 0">${esc(r.driveNote || '')}</div>
-        ${r.colabUrl ? `<a class="btn btn-primary btn-sm" href="${esc(r.colabUrl)}" target="_blank" rel="noopener">🚀 立即打开 Google Colab T4 点全部运行 ↗</a>` : ''}
+        ${r.driveSynced && r.colabUrl ? `<a class="btn btn-primary btn-sm" href="${esc(r.colabUrl)}" target="_blank" rel="noopener">🚀 立即打开 Google Colab T4 点全部运行 ↗</a>` : '<div class="muted">请先完成 Drive 同步，避免 Colab 运行上一次的旧任务。</div>'}
       </div>`;
     } catch (err) { toast(err.message, 'err'); }
     finally { btn.disabled = false; btn.textContent = '① 生成任务单并同步 Drive'; }
@@ -860,7 +862,7 @@ export async function render(root, params, ctx) {
     btn.disabled = true; btn.textContent = remix ? '拉回并无损换音中…' : '从 Drive 拉回原声中…';
     try {
       const r = await api.post('/video-assets/colab/pull', {
-        jobId: data.colab?.currentJobId || '',
+        jobId: activeColabJobId,
         projectSlug: slug,
         remix
       });
