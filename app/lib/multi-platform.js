@@ -24,10 +24,14 @@ const META_BY_ID = new Map(PLATFORM_META.map(p => [p.id, p]));
 const nowStamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
 export function getMultiConfig() {
+  const accByPlat = (plat) => db.prepare('SELECT account_id, handle FROM platform_accounts WHERE platform = ? LIMIT 1').get(plat);
+  const biliAcc = accByPlat('bilibili');
+  const ytAcc = accByPlat('youtube');
+  const xAcc = accByPlat('x');
   return {
-    bilibiliUid: getSetting('multi.bilibili_uid', '520489857') || '',
-    youtubeChannelId: getSetting('multi.youtube_channel_id', 'UCbqZg7map5F5LifCYF-e_lw') || '',
-    xHandle: getSetting('multi.x_handle', 'HassanHuang0127') || ''
+    bilibiliUid: getSetting('multi.bilibili_uid', '') || String(biliAcc?.account_id || '').trim(),
+    youtubeChannelId: getSetting('multi.youtube_channel_id', '') || String(ytAcc?.account_id || '').trim(),
+    xHandle: getSetting('multi.x_handle', '') || String(xAcc?.handle || '').replace(/^@/, '').trim()
   };
 }
 
@@ -101,6 +105,14 @@ export function saveMultiPullResult(result) {
         Number(a.followers || 0), Number(a.following || 0), Number(a.post_count || 0), Number(a.total_views || 0),
         a.status || 'connected', JSON.stringify(a.raw || {}), stamp
       );
+      // 自动把登录态识别出的账号标识沉淀到 settings（用户无需手动填）
+      if (a.platform === 'bilibili' && a.account_id && !getSetting('multi.bilibili_uid', '')) {
+        setSetting('multi.bilibili_uid', String(a.account_id).trim());
+      } else if (a.platform === 'youtube' && a.account_id && !getSetting('multi.youtube_channel_id', '')) {
+        setSetting('multi.youtube_channel_id', String(a.account_id).trim());
+      } else if (a.platform === 'x' && a.handle && !getSetting('multi.x_handle', '')) {
+        setSetting('multi.x_handle', String(a.handle).replace(/^@/, '').trim());
+      }
     }
     for (const p of (result.posts || [])) {
       if (!META_BY_ID.has(p.platform) || !p.external_id) continue;

@@ -703,7 +703,7 @@ async function collectBilibili(profiles, opts = {}) {
       account: {
         platform: 'bilibili',
         handle: '',
-        display_name: me?.name || '锵豪边做边说',
+        display_name: me?.name || `B站用户 ${uid}`,
         account_id: uid,
         profile_url: `https://space.bilibili.com/${uid}`,
         followers: num(me?.followers),
@@ -718,10 +718,55 @@ async function collectBilibili(profiles, opts = {}) {
   });
 }
 
+async function detectYoutubeChannelFromSession(profile) {
+  const sess = 'cs_yt_detect';
+  try {
+    await oc(['--profile', profile, 'browser', '--session', sess, 'open', 'https://studio.youtube.com/'], 60000);
+    await sleep(3000);
+    const detected = await evalJs(sess, `(() => {
+      const m1 = location.href.match(/\\/channel\\/(UC[a-zA-Z0-9_-]{18,})/);
+      if (m1) return m1[1];
+      const html = document.documentElement?.innerHTML || '';
+      const m2 = html.match(/"(?:channelId|externalId|ucid)"\\s*:\\s*"(UC[a-zA-Z0-9_-]{18,})"/);
+      return m2 ? m2[1] : '';
+    })()`, 25000, '', profile);
+    return String(detected || '').trim();
+  } catch {
+    return '';
+  } finally {
+    try { await oc(['--profile', profile, 'browser', '--session', sess, 'close'], 15000); } catch { /* ignore */ }
+  }
+}
+
+async function detectXHandleFromSession(profile) {
+  const sess = 'cs_x_detect';
+  try {
+    await oc(['--profile', profile, 'browser', '--session', sess, 'open', 'https://x.com/home'], 60000);
+    await sleep(3000);
+    const detected = await evalJs(sess, `(() => {
+      const a = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
+      const href = a?.getAttribute('href') || '';
+      const m1 = href.match(/^\\/([A-Za-z0-9_]{1,20})$/);
+      if (m1) return m1[1];
+      const sw = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
+      const m2 = (sw?.innerText || '').match(/@([A-Za-z0-9_]{1,20})/);
+      return m2 ? m2[1] : '';
+    })()`, 25000, '', profile);
+    return String(detected || '').trim();
+  } catch {
+    return '';
+  } finally {
+    try { await oc(['--profile', profile, 'browser', '--session', sess, 'close'], 15000); } catch { /* ignore */ }
+  }
+}
+
 async function collectYoutube(profiles, opts = {}) {
   return tryProfiles(profiles, async p => {
-    const channelId = String(opts.youtubeChannelId || 'UCbqZg7map5F5LifCYF-e_lw').trim();
-    if (!channelId) throw new Error('请在账号配置中填写 YouTube 频道 ID（如 UC...）');
+    let channelId = String(opts.youtubeChannelId || '').trim();
+    if (!channelId) {
+      channelId = await detectYoutubeChannelFromSession(p);
+    }
+    if (!channelId) throw new Error('未能自动识别 YouTube 频道 ID，请先点「扫码登录」登录 YouTube Studio');
     let chMap = {};
     try { chMap = kvToMap(await ocJson(p, ['youtube', 'channel', channelId], 45000)); } catch { /* 容错 */ }
     const vids = (await ocJson(p, ['youtube', 'channel-videos', channelId], 90000)) || [];
@@ -752,7 +797,7 @@ async function collectYoutube(profiles, opts = {}) {
       account: {
         platform: 'youtube',
         handle: String(chMap.handle || ''),
-        display_name: String(chMap.name || '锵豪边做边说'),
+        display_name: String(chMap.name || chMap.handle || 'YouTube 频道'),
         account_id: channelId,
         profile_url: String(chMap.url || `https://www.youtube.com/channel/${channelId}`),
         followers: num(chMap.subscribers_count ?? chMap.subscribers),
@@ -775,7 +820,10 @@ async function collectX(profiles, opts = {}) {
       try { who = await ocJson(p, ['twitter', 'whoami'], 45000); } catch { /* 忽略 */ }
       handle = String(who?.username || '').replace(/^@/, '').trim();
     }
-    if (!handle) throw new Error('请在账号配置填入 X 用户名（如 HassanHuang0127）或在 Chrome 登录 x.com');
+    if (!handle) {
+      handle = await detectXHandleFromSession(p);
+    }
+    if (!handle) throw new Error('未能自动识别 X 用户名，请先点「扫码登录」登录 x.com');
     const profArr = await ocJson(p, ['twitter', 'profile', handle], 60000);
     const prof = Array.isArray(profArr) ? (profArr[0] || {}) : (profArr || {});
     let tweets = [];
@@ -813,7 +861,7 @@ async function collectX(profiles, opts = {}) {
       account: {
         platform: 'x',
         handle: `@${prof.screen_name || handle}`,
-        display_name: prof.name || '锵豪边做边说',
+        display_name: prof.name || `@${prof.screen_name || handle}`,
         account_id: String(prof.user_id || ''),
         profile_url: `https://x.com/${prof.screen_name || handle}`,
         followers: num(prof.followers),
@@ -1082,21 +1130,54 @@ const MULTI_LOGIN_SPECS = {
   bilibili: {
     name: 'B 站创作中心',
     url: 'https://member.bilibili.com/platform/home',
-    checkJs: `(() => !/passport\\.bilibili\\.com|login/i.test(location.href))()`
+    checkJs: `(() => !/passport\\.bilibili\\.com|login/i.test(location.href))()`,
+    extractJs: `(() => {
+      const m = document.cookie.match(/(?:^|;\\s*)DedeUserID=(\\d+)/);
+      if (m) return { bilibiliUid: m[1] };
+      const a = document.querySelector('a[href*="space.bilibili.com/"]');
+      const u = a?.href?.match(/space\\.bilibili\\.com\\/(\\d+)/);
+      return u ? { bilibiliUid: u[1] } : {};
+    })()`
   },
   youtube: {
     name: 'YouTube Studio',
     url: 'https://studio.youtube.com/',
-    checkJs: `(() => /studio\\.youtube\\.com/i.test(location.href) && !/accounts\\.google\\.com/i.test(location.href))()`
+    checkJs: `(() => /studio\\.youtube\\.com/i.test(location.href) && !/accounts\\.google\\.com/i.test(location.href))()`,
+    extractJs: `(() => {
+      const m1 = location.href.match(/\\/channel\\/(UC[a-zA-Z0-9_-]{18,})/);
+      if (m1) return { youtubeChannelId: m1[1] };
+      const html = document.documentElement?.innerHTML || '';
+      const m2 = html.match(/"(?:channelId|externalId|ucid)"\\s*:\\s*"(UC[a-zA-Z0-9_-]{18,})"/);
+      return m2 ? { youtubeChannelId: m2[1] } : {};
+    })()`
   },
   x: {
     name: 'X (Twitter)',
     url: 'https://x.com/home',
-    checkJs: `(() => /x\\.com\\/home/i.test(location.href) && !/\\/login|\\/i\\/flow/i.test(location.href))()`
+    checkJs: `(() => /x\\.com\\/home/i.test(location.href) && !/\\/login|\\/i\\/flow/i.test(location.href))()`,
+    extractJs: `(() => {
+      const a = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
+      const href = a?.getAttribute('href') || '';
+      const m1 = href.match(/^\\/([A-Za-z0-9_]{1,20})$/);
+      if (m1) return { xHandle: m1[1] };
+      const sw = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
+      const m2 = (sw?.innerText || '').match(/@([A-Za-z0-9_]{1,20})/);
+      return m2 ? { xHandle: m2[1] } : {};
+    })()`
   }
 };
 
 const activeLoginProfiles = new Map(); // platform -> profileId
+
+async function extractSessionIdentity(spec, sess, profile) {
+  if (!spec?.extractJs) return {};
+  try {
+    const res = await evalJs(sess, spec.extractJs, 15000, '', profile);
+    return (res && typeof res === 'object') ? res : {};
+  } catch {
+    return {};
+  }
+}
 
 async function multiLogin(platform) {
   const spec = MULTI_LOGIN_SPECS[platform];
@@ -1111,8 +1192,9 @@ async function multiLogin(platform) {
   let loggedIn = false;
   try { loggedIn = Boolean(await evalJs(sess, spec.checkJs, 25000, '', profile)); } catch { /* 容错 */ }
   if (loggedIn) {
+    const detected = await extractSessionIdentity(spec, sess, profile);
     try { await oc(['--profile', profile, 'browser', '--session', sess, 'close'], 15000); } catch { /* 忽略 */ }
-    return { ok: true, platform, name: spec.name, profile, loggedIn: true, qr: null, url: spec.url, message: `${spec.name} 已处于登录状态，无需扫码` };
+    return { ok: true, platform, name: spec.name, profile, loggedIn: true, detected, qr: null, url: spec.url, message: `${spec.name} 已处于登录状态，已自动识别账号，无需手工填写` };
   }
 
   fs.mkdirSync(CFG.qrDir, { recursive: true });
@@ -1123,8 +1205,8 @@ async function multiLogin(platform) {
     if (fs.existsSync(png)) qr = `data:image/png;base64,${fs.readFileSync(png).toString('base64')}`;
   } catch { /* 截图失败仍可在前台 Chrome 窗口完成登录 */ }
   return {
-    ok: true, platform, name: spec.name, profile, loggedIn: false, qr, url: spec.url,
-    message: `已在 Chrome 前台打开 ${spec.name}，请扫码或完成登录；通过后本窗口会自动关闭并开始拉数`
+    ok: true, platform, name: spec.name, profile, loggedIn: false, detected: {}, qr, url: spec.url,
+    message: `已在 Chrome 前台打开 ${spec.name}，请扫码或完成登录；通过后会自动读取账号 ID 并开始拉数`
   };
 }
 
@@ -1135,11 +1217,13 @@ async function multiLoginCheck(platform) {
   const profile = activeLoginProfiles.get(platform) || profiles[0];
   const sess = `cs_login_${platform}`;
   let loggedIn = false;
+  let detected = {};
   try { loggedIn = Boolean(await evalJs(sess, spec.checkJs, 20000, '', profile)); } catch { /* 页面跳转中 */ }
   if (loggedIn) {
+    detected = await extractSessionIdentity(spec, sess, profile);
     try { await oc(['--profile', profile, 'browser', '--session', sess, 'close'], 15000); } catch { /* 忽略 */ }
   }
-  return { ok: true, platform, loggedIn, profile };
+  return { ok: true, platform, loggedIn, detected, profile };
 }
 
 async function multiStatus() {

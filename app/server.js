@@ -1964,12 +1964,20 @@ app.get('/api/multi/sync/:id', (req, res) => {
 
 app.post('/api/multi/login', wrap(async (req, res) => {
   const platform = String((req.body || {}).platform || '').trim();
-  res.json(await multiLogin(platform));
+  const r = await multiLogin(platform);
+  if (r?.loggedIn && r?.detected && Object.keys(r.detected).length) {
+    saveMultiConfig(r.detected);
+  }
+  res.json(r);
 }));
 
 app.post('/api/multi/login-check', wrap(async (req, res) => {
   const platform = String((req.body || {}).platform || '').trim();
-  res.json(await multiLoginCheck(platform));
+  const r = await multiLoginCheck(platform);
+  if (r?.loggedIn && r?.detected && Object.keys(r.detected).length) {
+    saveMultiConfig(r.detected);
+  }
+  res.json(r);
 }));
 
 /* SPA fallback */

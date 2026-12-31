@@ -422,7 +422,7 @@ async function renderMultiView(root, params, ctx) {
       <span class="view-note">${lastSyncTxt} · 点击任意平台卡或作品行可钻取深度指标</span>
     </div>
     <div class="toolbar-right">
-      <button class="btn btn-sm" id="mp-cfg-btn">账号配置</button>
+      <button class="btn btn-sm" id="mp-cfg-btn" title="扫码登录会自动识别账号 ID；这里仅用于多账号切换或手工覆盖">高级覆盖</button>
       <button class="btn btn-primary btn-sm" id="mp-sync-all">一键拉取全网数据</button>
     </div>
   </div>
@@ -627,14 +627,17 @@ async function renderMultiView(root, params, ctx) {
 
   root.querySelector('#mp-cfg-btn')?.addEventListener('click', () => {
     const c = ov.config || {};
-    openModal({
-      title: '多平台账号标识配置',
-      sub: '用于精准拉取各平台作品清单（只需配一次，存在本地 SQLite）',
-      okText: '保存配置',
+    const modal = openModal({
+      title: '账号标识高级覆盖（通常无需手动填）',
+      sub: '扫码登录或点击下方「自动识别」会直接从浏览器登录态/Cookie 抓取，留空即全自动识别；仅多账号切换时需手工覆盖。',
+      okText: '保存覆盖',
       body: `
-        <div class="field"><label>B 站 UID（登录态会自动识别，填了更稳）</label><input id="mc-bili" value="${esc(c.bilibiliUid || '')}" placeholder="如：520489857"></div>
-        <div class="field"><label>YouTube 频道 ID</label><input id="mc-yt" value="${esc(c.youtubeChannelId || '')}" placeholder="如：UCbqZg7map5F5LifCYF-e_lw"></div>
-        <div class="field"><label>X (Twitter) 用户名（不含 @）</label><input id="mc-x" value="${esc(c.xHandle || '')}" placeholder="如：HassanHuang0127"></div>
+        <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
+          <button class="btn btn-sm" id="mc-autodetect" type="button">✨ 从已登录浏览器自动识别</button>
+        </div>
+        <div class="field"><label>B 站 UID（登录态自动读取 DedeUserID）</label><input id="mc-bili" value="${esc(c.bilibiliUid || '')}" placeholder="留空即自动识别，如 12345678"></div>
+        <div class="field"><label>YouTube 频道 ID（登录 Studio 自动读取 /channel/UC…）</label><input id="mc-yt" value="${esc(c.youtubeChannelId || '')}" placeholder="留空即自动识别，如 UCxxxxxxxxxxxx"></div>
+        <div class="field"><label>X (Twitter) 用户名（登录 x.com 自动读取主页 handle）</label><input id="mc-x" value="${esc(c.xHandle || '')}" placeholder="留空即自动识别，如 your_handle"></div>
       `,
       onOk: async wrap => {
         await api.post('/multi/config', {
@@ -642,8 +645,22 @@ async function renderMultiView(root, params, ctx) {
           youtubeChannelId: wrap.querySelector('#mc-yt').value,
           xHandle: wrap.querySelector('#mc-x').value
         });
-        toast('多平台配置已保存');
+        toast('账号覆盖配置已保存');
         await render(root, params, ctx);
+      }
+    });
+    modal.wrap.querySelector('#mc-autodetect')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '识别中…';
+      try {
+        // 先清空手工值触发真实浏览器自动识别
+        await api.post('/multi/config', { bilibiliUid: '', youtubeChannelId: '', xHandle: '' });
+        modal.close();
+        toast('正在从已登录浏览器自动识别 B站 / YouTube / X 账号…');
+        await runPull(['bilibili', 'youtube', 'x'], null);
+      } catch (err) {
+        toast(err.message, 'err');
+        btn.disabled = false; btn.textContent = '✨ 从已登录浏览器自动识别';
       }
     });
   });
