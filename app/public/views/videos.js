@@ -573,7 +573,11 @@ export async function render(root, params, ctx) {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--surface-2,#faf7f2);border:1px solid var(--line,#e7e2da);border-radius:10px">
         <span style="font-size:12px;font-weight:700">当前 Colab 任务：</span>
         <code>${esc(colab.currentJobId || '未生成')}</code>
-        ${colab.driveReady ? badge('Drive 目录已配置', 'b-green') : badge('Drive 未配置', 'b-amber')} ${colab.driveCliAvailable ? '' : badge('CLI 未检测到', 'b-amber')}
+        ${colab.driveReady ? badge('Drive 目录已配置', 'b-green') : badge('Drive 未配置', 'b-amber')}
+        <span id="drive-auth-badge" class="badge b-amber">正在检测授权</span>
+        <button class="btn btn-sm" id="drive-connect-btn" disabled>连接 Google Drive</button>
+        <button class="btn btn-sm" id="drive-check-btn">检测连接</button>
+        <div id="drive-auth-note" class="muted" style="flex-basis:100%;font-size:12px" role="status"></div>
         <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
           ${colab.notebookUrl
             ? `<a class="btn btn-primary btn-sm" id="colab-jump-top" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">🚀 直接跳转 Google Colab T4 ↗</a>`
@@ -772,6 +776,34 @@ export async function render(root, params, ctx) {
   // TTS pronunciation guard & Colab T4 direct-jump loop
   const ttsBox = root.querySelector('#tts-result');
   let activeColabJobId = data.colab?.currentJobId || '';
+  const driveBadge=root.querySelector('#drive-auth-badge');
+  const driveConnect=root.querySelector('#drive-connect-btn');
+  const driveCheck=root.querySelector('#drive-check-btn');
+  const driveNote=root.querySelector('#drive-auth-note');
+  let drivePoll=null;
+  const renderDrive=(s)=>{
+    if(!driveBadge?.isConnected)return;
+    const pending=s.code==='authorizing';
+    driveBadge.textContent=s.ok?'Google Drive 已授权':pending?'等待 Google 授权':s.code==='missing_cli'?'CLI 未检测到':'Google Drive 未授权';
+    driveBadge.className='badge '+(s.ok?'b-green':'b-amber');
+    driveConnect.disabled=s.ok||pending||s.code==='missing_cli';
+    driveConnect.textContent=s.ok?'已连接':pending?'授权中…':'连接 Google Drive';
+    driveNote.textContent=s.message||'';
+    if(drivePoll)clearTimeout(drivePoll);
+    if(pending)drivePoll=setTimeout(checkDrive,2000);
+  };
+  async function checkDrive(){
+    if(!driveBadge?.isConnected)return;
+    try{renderDrive(await api.get('/video-assets/drive/status'));}
+    catch{renderDrive({code:'auth_check_failed',message:'暂时无法检测授权状态，请重试。'});}
+  }
+  driveCheck?.addEventListener('click',checkDrive);
+  driveConnect?.addEventListener('click',async()=>{
+    driveConnect.disabled=true;
+    try{renderDrive(await api.post('/video-assets/drive/connect',{}));}
+    catch{renderDrive({code:'auth_check_failed',message:'无法启动 Google 授权，请重试。'});}
+  });
+  if(driveBadge)void checkDrive();
   let loadedScript = null;
   const loadProjScript = async (slug, silent = false) => {
     if (!slug) return;

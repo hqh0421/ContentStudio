@@ -63,11 +63,42 @@ export function driveFailureReason(result) {
 export async function checkDriveCli({resolve=resolveDriveCli,run=runCmdCapture,cwd}={}) {
   const bin=resolve();
   if(!bin)return {ok:false,code:'missing_cli',message:'未检测到 Google Drive CLI。请安装 AGY Drive 插件或配置 gdrive.exe 后重试。'};
-  const result=await run(bin,['auth','status','--json'],{cwd});
+  const result=await run(bin,['auth','status','--json'],{cwd,signal:AbortSignal.timeout(10000)});
   if(result.code!==0)return {ok:false,code:'auth_check_failed',message:driveFailureReason(result)};
   let status;
   try{status=JSON.parse(result.out);}catch{}
   if(status?.authenticated===true)return {ok:true,code:'authorized',bin,message:'本机 Drive CLI 已授权'};
-  if(status?.authenticated===false)return {ok:false,code:'auth_required',message:'本机 Google Drive CLI 尚未授权。请先运行 gdrive auth login 完成 Google 登录，再重新同步任务单。'};
+  if(status?.authenticated===false)return {ok:false,code:'auth_required',message:'本机 Google Drive CLI 尚未授权。请在平台点击「连接 Google Drive」完成 Google 授权，再重新同步任务单。'};
   return {ok:false,code:'auth_check_failed',message:'无法确认本机 Google Drive 授权状态，请检查 CLI 版本和登录状态。'};
+}
+
+/** OAuth stays in the native CLI and Google browser. Never return its output, URLs, or tokens. */
+let loginInFlight = false;
+let loginNotice = '';
+export async function publicDriveConnection({cwd}={}) {
+  if (loginInFlight) return {ok:false,code:'authorizing',message:'请在 Google 官方浏览器页面完成授权，授权后会自动检测。'};
+  const {bin,...status}=await checkDriveCli({cwd});
+  if(loginInFlight)return {ok:false,code:'authorizing',message:'正在等待 Google 授权。'};
+  return !status.ok && loginNotice ? {...status,message:loginNotice+' '+status.message} : status;
+}
+export async function startDriveConnection({cwd}={}) {
+  if (loginInFlight) return {ok:false,code:'authorizing',message:'正在等待 Google 授权。'};
+  loginInFlight=true; loginNotice='';
+  try {
+    const status=await checkDriveCli({cwd});
+    if(status.ok){loginInFlight=false;return {ok:true,code:'authorized',message:status.message};}
+    if(status.code!=='auth_required'){loginInFlight=false;return {ok:false,code:status.code,message:status.message};}
+    const bin=resolveDriveCli();
+    if(!bin){loginInFlight=false;return {ok:false,code:'missing_cli',message:'未检测到 Google Drive CLI。'};}
+    // No shell, fixed args; the CLI owns the random loopback callback. No credentials in the app.
+    const child=spawn(bin,['auth','login','--port','0','--timeout','5m'],{
+      cwd,windowsHide:true,shell:false,stdio:'ignore',signal:AbortSignal.timeout(310000)
+    });
+    let settled=false;
+    const finish=(failed)=>{if(settled)return;settled=true;loginInFlight=false;
+      loginNotice=failed?'Google 授权未完成或已取消，请重新连接。':'';};
+    child.once('error',()=>finish(true));
+    child.once('close',code=>finish(code!==0));
+    return {ok:false,code:'authorizing',message:'请在弹出的 Google 官方页面选择你的账号并确认授权。'};
+  } catch {loginInFlight=false;return {ok:false,code:'auth_check_failed',message:'无法启动 Google 授权，请检查本机 Drive CLI。'};}
 }

@@ -19,7 +19,14 @@ fs.writeFileSync(path.join(project,'script.md'),initial,'utf8');
 // script always returns authenticated:false; the mutate script is a tripwire.
 const fakeExe=path.join(box,process.platform==='win32'?'gdrive.exe':'gdrive');
 fs.copyFileSync(process.execPath,fakeExe);if(process.platform!=='win32')fs.chmodSync(fakeExe,0o755);
-fs.writeFileSync(path.join(vault,'auth'),"console.log(JSON.stringify({authenticated:false}));");
+fs.writeFileSync(path.join(vault,'auth'),`const fs=require('node:fs');
+const args=process.argv.slice(2);
+if(args[0]==='status'){console.log(JSON.stringify({authenticated:fs.existsSync('qa-authenticated'),token_file:'DO_NOT_EXPOSE_FIXTURE'}));}
+else if(args[0]==='login'){
+  if(JSON.stringify(args)!==JSON.stringify(['login','--port','0','--timeout','5m']))process.exit(91);
+  fs.appendFileSync('qa-login-count','1');
+  setTimeout(()=>{fs.writeFileSync('qa-authenticated','yes');},600);
+}else process.exit(92);`);
 fs.writeFileSync(path.join(vault,'mutate'),"require('fs').writeFileSync('unexpected-mutation','bad'); process.exit(1);");
 fs.writeFileSync(path.join(vault,'readonly'),"require('fs').writeFileSync('unexpected-read','bad'); process.exit(1);");
 const guardRoot=process.env.TTS_GUARD_FIXTURE_ROOT;
@@ -92,6 +99,26 @@ try {
  await until(()=>ev("document.querySelector('.toast')?.textContent.includes('尚未授权')"),'pull auth warning');
  assert.equal(fs.existsSync(path.join(vault,'unexpected-read')),false);
  console.log('PASS pull requires real auth; no raw Windows error or wrong audio');
+ await until(()=>ev("document.querySelector('#drive-auth-badge').textContent.includes('未授权')"),'initial Drive state');
+ const forbidden=await fetch(base+'/api/video-assets/drive/connect',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://example.invalid'},body:'{}'});
+ assert.equal(forbidden.status,403);
+ assert.equal(fs.existsSync(path.join(vault,'qa-login-count')),false);
+ const naked=await fetch(base+'/api/video-assets/drive/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+ assert.equal(naked.status,403);
+ await click('#drive-connect-btn');
+ await until(()=>ev("document.querySelector('#drive-auth-badge').textContent.includes('等待')"),'OAuth pending');
+ const duplicate=await fetch(base+'/api/video-assets/drive/connect',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:'{}'}).then(r=>r.json());
+ assert.equal(duplicate.code,'authorizing');
+ await until(()=>ev("document.querySelector('#drive-auth-badge').textContent.includes('已授权')"),'OAuth authorized');
+ assert.equal(fs.readFileSync(path.join(vault,'qa-login-count'),'utf8'),'1');
+ assert.equal(await ev("document.querySelector('#drive-connect-btn').disabled"),true);
+ const publicStatus=await fetch(base+'/api/video-assets/drive/status').then(r=>r.json());
+ assert.equal(publicStatus.ok,true);assert.equal('bin' in publicStatus,false);
+ assert.ok(!JSON.stringify(publicStatus).includes('DO_NOT_EXPOSE_FIXTURE'));
+ assert.equal(fs.existsSync(path.join(vault,'unexpected-mutation')),false);
+ assert.equal(fs.existsSync(path.join(vault,'unexpected-read')),false);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(vault,'cloud-studio','jobs','current_job.json'),'utf8')).job_id,newJob.job_id);
+ console.log('PASS browser OAuth launch, duplicate guard, same-origin guard, automatic status refresh, no credentials or automatic upload');
  assert.equal(fs.readFileSync(path.join(project,'script.md'),'utf8'),initial);
 }finally{
  if(closeBrowser){try{await closeBrowser();}catch{}}

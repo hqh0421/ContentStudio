@@ -40,13 +40,14 @@ import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 import {
   publicRunnerConfig, startRunnerJob, getRunnerJob, listRunnerJobs, cancelRunnerJob,
-  installLocalCli, loginLocalCli, testRunnerConnection, bindJobToChatMessage
+  installLocalCli, loginLocalCli, testRunnerConnection, bindJobToChatMessage, studioRoot
 } from './lib/runner.js';
 import {
   listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
   saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative, deleteVideoProject
 } from './lib/video-assets.js';
+import { publicDriveConnection, startDriveConnection } from './lib/drive-cli.js';
 import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
 import { multiLogin, multiLoginCheck } from './lib/mp-bridge.js';
 
@@ -1929,6 +1930,26 @@ app.post('/api/video-assets/tts/prepare-job', wrap(async (req, res) => {
     voiceId: b.voiceId,
     syncDrive: b.syncDrive !== false
   }));
+}));
+
+// Native OAuth can only be invoked from the actual local ContentStudio origin.
+function localDriveRequest(req, res, next) {
+  let allowed=false;
+  try{
+    const host=new URL('http://'+req.headers.host);
+    allowed=['127.0.0.1','localhost','[::1]'].includes(host.hostname)
+      && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+      && (!req.headers.origin || req.headers.origin===host.origin)
+      && (req.method!=='POST' || (req.headers.origin===host.origin && Boolean(req.is('application/json'))));
+  }catch{}
+  if(!allowed)return res.status(403).json({error:'请在本机 ContentStudio 连接 Google Drive'});
+  res.setHeader('Cache-Control','no-store');next();
+}
+app.get('/api/video-assets/drive/status',localDriveRequest,wrap(async(req,res)=>{
+  res.json(await publicDriveConnection({cwd:studioRoot()}));
+}));
+app.post('/api/video-assets/drive/connect',localDriveRequest,wrap(async(req,res)=>{
+  res.json(await startDriveConnection({cwd:studioRoot()}));
 }));
 
 app.post('/api/video-assets/colab/config', wrap(async (req, res) => {
