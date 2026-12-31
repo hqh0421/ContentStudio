@@ -18,6 +18,7 @@ import { log } from './logger.js';
 import { chat, resolveConfig } from './llm.js';
 import { startTask, listTasks } from './tasks.js';
 import { dailyBrief } from './brief.js';
+import { deleteNativeCliSession, isNativeSessionId } from './runner.js';
 
 const MAX_ROUNDS = 6;
 const MAX_DELEGATES_PER_TURN = 3;
@@ -107,25 +108,75 @@ export function createConversation(title = null) {
   return Number(info.lastInsertRowid);
 }
 
-export function deleteConversation(id) {
+export function deleteConversation(id, { deleteNative = deleteNativeCliSession, allowNativeCleanup = false } = {}) {
   const cid = Number(id);
   if (!conversationExists(cid)) { const e = new Error(`会话 #${cid} 不存在`); e.status = 404; throw e; }
-  const del = transaction(() => {
-    const runningTask = db.prepare("SELECT 1 FROM tasks WHERE conversation_id = ? AND status IN ('queued', 'running', 'awaiting_confirmation') LIMIT 1").get(cid);
-    const runningCli = db.prepare(`
+  // Synchronous within the single local server: do not allow another request to
+  // start/resume a CLI session between ownership checks and deleting the history.
+  const runningTask = db.prepare("SELECT 1 FROM tasks WHERE conversation_id = ? AND status IN ('queued', 'running', 'awaiting_confirmation') LIMIT 1").get(cid);
+  const runningCli = db.prepare(`
       SELECT 1 FROM messages m JOIN runner_jobs j
       ON j.id = json_extract(CASE WHEN json_valid(m.payload_json) THEN m.payload_json ELSE '{}' END, '$.runner_job_id')
       WHERE m.conversation_id = ? AND j.status = 'running' LIMIT 1
     `).get(cid);
-    if (runningTask || runningCli) {
-      const e = new Error('该对话仍有任务正在执行，请先停止或等待任务结束');
-      e.status = 409;
-      throw e;
+  if (runningTask || runningCli) {
+    const e = new Error('该对话仍有任务正在执行，请先停止或等待任务结束');
+    e.status = 409;
+    throw e;
+  }
+  const nativeProviders = new Set(['agy', 'codex']);
+  const bindings = [];
+  const legacyRuns = new Set();
+  const addBinding = (owner, provider, session) => {
+    if (!nativeProviders.has(provider) || !session) return;
+    if (!isNativeSessionId(session)) {
+      if (owner === cid) { const e = new Error('对话含无效原生会话 ID，拒绝联动删除'); e.status = 409; throw e; }
+      return;
     }
+    bindings.push({ owner, provider, session: session.toLowerCase() });
+  };
+  for (const row of db.prepare("SELECT key,value FROM settings WHERE key LIKE 'conv.cli_session.%'").all()) {
+    const parts = /^conv\.cli_session\.(\d+)\.(agy|codex)$/.exec(row.key);
+    if (parts) addBinding(Number(parts[1]), parts[2], row.value);
+  }
+  for (const m of db.prepare("SELECT id,conversation_id,payload_json FROM messages WHERE kind='cli_run' AND payload_json IS NOT NULL").all()) {
+    let payload; try { payload = JSON.parse(m.payload_json); } catch { continue; }
+    if (!payload || !nativeProviders.has(payload.provider)) continue;
+    const session = payload.session_id;
+    if (!session && m.conversation_id === cid) legacyRuns.add(m.id);
+    addBinding(m.conversation_id, payload.provider, session);
+  }
+  const byKey = new Map();
+  for (const b of bindings) if (b.owner === cid) byKey.set(b.provider + ':' + b.session, b);
+  const plan = [...byKey.values()];
+  if (plan.length && !allowNativeCleanup) { const e = new Error('请在本机 ContentStudio 中删除原生 CLI 会话'); e.status = 403; throw e; }
+  for (const b of plan) {
+    if (bindings.some(x => x.owner !== cid && x.provider === b.provider && x.session === b.session)) {
+      const e = new Error('原生会话被其他对话引用，拒绝删除共享会话'); e.status = 409; throw e;
+    }
+  }
+
+  // A successful native cleanup is recorded before proceeding to the next one.
+  // If a later cleanup fails, preserve the local history; retry skips completed IDs.
+  let cleaned = 0;
+  for (const b of plan) {
+    const marker = `conv.cli_deleted.${cid}.${b.provider}.${b.session}`;
+    if (getSetting(marker, '') !== '1') {
+      try { deleteNative(b.provider, b.session); }
+      catch (cause) {
+        const e = new Error(`原生会话已清理 ${cleaned}/${plan.length}；本地对话保留，请恢复 CLI 后重试（${cause.message || '清理失败'}）`);
+        e.status = 409; throw e;
+      }
+      setSetting(marker, '1');
+    }
+    cleaned++;
+  }
+  return transaction(() => {
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(cid);
     db.prepare('DELETE FROM conversations WHERE id = ?').run(cid);
+    db.prepare("DELETE FROM settings WHERE key LIKE ? OR key LIKE ?").run(`conv.cli_session.${cid}.%`, `conv.cli_deleted.${cid}.%`);
+    return { deletedNativeSessions: cleaned, unlinkedCliRuns: legacyRuns.size };
   });
-  return del;
 }
 
 export function listConversations(limit = 30) {

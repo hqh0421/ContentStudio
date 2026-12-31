@@ -36,13 +36,13 @@ export function extractCleanCliReply(logText = '') {
   for (const line of lines) {
     if (/^\[(runner|cli|qianzhi-harness|harness-remote|exit)\]\s/.test(line)) continue;
     // Skip raw NDJSON stream-json lines when falling back to DB log_text
-    if (/^\{"event":"(init|step_update|result)"/.test(line.trim())) continue;
+    if (/^\{"event":"(init|step_update|result)"/.test(line.trim()) || /^\{"type":"(?:thread\.|turn\.|item\.|error)/.test(line.trim())) continue;
     kept.push(line);
   }
   return kept.join('\n').trim();
 }
 
-function extractReplyFromStreamJsonLog(logText = '') {
+export function extractReplyFromStreamJsonLog(logText = '') {
   const lines = String(logText || '').replace(/\r\n/g, '\n').split('\n');
   let finalResp = '';
   let deltas = '';
@@ -53,6 +53,8 @@ function extractReplyFromStreamJsonLog(logText = '') {
       const ev = JSON.parse(t);
       if (ev.event === 'result' && typeof ev.result?.response === 'string') {
         finalResp = ev.result.response;
+      } else if (ev.type === 'item.completed' && ev.item?.type === 'agent_message' && typeof ev.item.text === 'string') {
+        finalResp = ev.item.text;
       } else if (ev.event === 'step_update' && ev.step_update?.step_type === 'agent_response' && typeof ev.step_update?.text_delta === 'string') {
         deltas += ev.step_update.text_delta;
       }
@@ -282,7 +284,45 @@ function finishJob(id, { status, exitCode = null, error = '' }) {
   syncBoundChatMessage(id, { status, exitCode, error });
 }
 
-function buildCliCommand(provider, cliBin, { prompt, workspace, model, resumeSessionId = '' }) {
+export function isNativeSessionId(id) {
+  return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+}
+
+// Never accept a name, selection filter, or an empty ID. The caller supplies only persisted bindings.
+export function nativeSessionDeleteArgs(provider, id) {
+  if (!isNativeSessionId(id)) throw new Error('原生会话 ID 无效，拒绝清理');
+  if (provider === 'agy') return ['conversations', 'clean', '--yes', id];
+  if (provider === 'codex') return ['delete', '--force', id];
+  throw new Error('该执行引擎不支持原生会话清理');
+}
+
+export function deleteNativeCliSession(provider, id) {
+  const args = nativeSessionDeleteArgs(provider, id);
+  const cli = detectLocalClis()[provider];
+  if (!cli?.available || !cli.path) throw new Error('未检测到对应 CLI，请安装或恢复后重试');
+  const run = commandArgs => spawnSync(cli.path, commandArgs, {
+    encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024,
+    shell: process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(cli.path),
+    env: { ...process.env, FORCE_COLOR: '0' }
+  });
+  const isAbsent = result => {
+    // Only accept an explicit not-found diagnostic referring to this exact UUID.
+    const diagnostic = String(result.stderr || '') + '\n' + String(result.stdout || '');
+    return !result.error && result.status !== 0 && diagnostic.toLowerCase().includes(id.toLowerCase()) &&
+      /(?:session|conversation|thread).{0,100}(?:not found|does not exist|no such)|(?:no|unknown) (?:session|conversation|thread)/i.test(diagnostic);
+  };
+  const result = run(args);
+  if (isAbsent(result)) return;
+  if (result.status !== 0 || result.error) throw new Error('原生 CLI 清理失败，请确认 CLI 版本支持按 ID 删除后重试');
+  if (provider === 'agy') {
+    // The installed AGY CLI reports the exact missing UUID and exits nonzero.
+    // A successful command alone does not prove the session vanished.
+    const proof = run(['conversations','clean','--dry-run',id]);
+    if (!isAbsent(proof)) throw new Error('AGY 原生会话删除后无法确认，请稍后重试');
+  }
+}
+
+export function buildCliCommand(provider, cliBin, { prompt, workspace, model, resumeSessionId = '' }) {
   if (provider === 'agy') {
     const args = ['--print', prompt, '--mode', 'auto', '--output-format', 'stream-json'];
     if (resumeSessionId) args.push('--resume', resumeSessionId);
@@ -297,7 +337,8 @@ function buildCliCommand(provider, cliBin, { prompt, workspace, model, resumeSes
       : ['exec', '-', '--full-auto', '--skip-git-repo-check'];
     if (workspace && !resumeSessionId) args.push('--cd', workspace);
     if (model) args.push('--model', model);
-    return { cmd: cliBin, args, stdinText: prompt, streamJson: false };
+    args.push('--json');
+    return { cmd: cliBin, args, stdinText: prompt, streamJson: true };
   }
   throw new Error(`不支持的本地 CLI: ${provider}`);
 }
@@ -385,12 +426,21 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
     try { ev = JSON.parse(t); } catch { return; }
     const live = liveJobReplies.get(id);
     if (!live) return;
-    const sid = ev.conversation_id || ev.step_update?.conversation_id || ev.result?.conversation_id || '';
-    if (sid && sid !== live.sessionId) {
+    const sid = provider === 'codex' ? (ev.type === 'thread.started' ? ev.thread_id : '') : (ev.conversation_id || ev.step_update?.conversation_id || ev.result?.conversation_id || '');
+    if (isNativeSessionId(sid) && sid !== live.sessionId) {
       live.sessionId = sid;
       if (opts.onSessionId) { try { opts.onSessionId(sid); } catch { /* ignore */ } }
       const b = jobChatBindings.get(id);
       if (b?.onSessionId) { try { b.onSessionId(sid); } catch { /* ignore */ } }
+    }
+    if (provider === 'codex') {
+      if ((ev.type === 'item.updated' || ev.type === 'item.completed') && ev.item?.type === 'agent_message' && typeof ev.item.text === 'string') {
+        live.text = ev.item.text;
+        live.statusText = ev.type === 'item.completed' ? '' : '正在回复…';
+      } else if (ev.type === 'item.started' || ev.type === 'item.updated') {
+        live.statusText = '正在执行…';
+      }
+      return;
     }
     if (ev.event === 'step_update' && ev.step_update) {
       const st = ev.step_update;

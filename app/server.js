@@ -1419,8 +1419,16 @@ app.post('/api/brain/conversations', (req, res) => {
   res.json({ ok: true, id: createConversation(title || null) });
 });
 app.delete('/api/brain/conversations/:id', wrap(async (req, res) => {
-  deleteConversation(req.params.id);
-  res.json({ ok: true });
+  const remote = req.socket.remoteAddress || '';
+  let hostIsLocal = false, originIsLocal = false;
+  try {
+    const host = new URL('http://' + req.headers.host);
+    hostIsLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname);
+    originIsLocal = !req.headers.origin || new URL(req.headers.origin).host === host.host;
+  } catch { /* reject native cleanup on invalid host/origin */ }
+  const allowNativeCleanup = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote) && hostIsLocal && originIsLocal;
+  const result = deleteConversation(req.params.id, { allowNativeCleanup });
+  res.json({ ok: true, ...result });
 }));
 
 /* 技能生态（0.4.36）：内置技能 + 用户导入（app/data/skills/*.md，丢文件即识别）；
@@ -1718,6 +1726,9 @@ app.post('/api/brain/cli-chat', wrap(async (req, res) => {
   // 后续轮次直接 --resume 续接，零手工拼提示词、完整保留工具记忆与服务端 prompt cache。
   const sessKey = `conv.cli_session.${cid}.${useProvider}`;
   const savedSessionId = useMode === 'local_cli' ? String(getSetting(sessKey, '') || '').trim() : '';
+  if (useMode === 'local_cli' && db.prepare("SELECT 1 FROM settings WHERE key LIKE ? AND value='1' LIMIT 1").get(`conv.cli_deleted.${cid}.%`)) {
+    return res.status(409).json({ error: '这条对话已开始清理原生会话，请先完成删除或新建对话' });
+  }
 
   const attBlock = atts.length
     ? `\n\n附带文件：\n${atts.map(a => `- ${a.name} (${path.join(DATA_DIR, a.rel_path)})`).join('\n')}`

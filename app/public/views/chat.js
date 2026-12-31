@@ -508,11 +508,11 @@ export async function render(root, params, ctx) {
         if (!selected || !Number.isSafeInteger(id) || id <= 0) return;
         openModal({
           title: '删除对话？',
-          body: `<p>确定删除「${esc(selected.title || '未命名对话')}」及其消息？此操作不可撤销。</p><p class="muted">不会删除原生 CLI 会话、任务记录或创作素材。</p>`,
+          body: `<p>确定删除「${esc(selected.title || '未命名对话')}」及其消息？此操作不可撤销。</p><p class="muted">同时移除已绑定的 AGY/Codex 原生会话。未绑定的旧 CLI 记录无法自动匹配；保留任务记录和创作素材。</p>`,
           okText: '删除', cancelText: '取消', width: 420,
           onOk: async () => {
             if (sending) throw new Error('请等待当前消息发送完成后再删除对话');
-            await api.del(`/brain/conversations/${id}`);
+            const result = await api.del(`/brain/conversations/${id}`);
             if (storedConversation() === id) {
               localStorage.removeItem(CONV_KEY);
               pendingAtts = [];
@@ -520,7 +520,7 @@ export async function render(root, params, ctx) {
               if (currentInput) currentInput.value = '';
               stickBottom = true;
             }
-            toast('对话已删除');
+            toast(result.unlinkedCliRuns ? `对话已删除，清理 ${result.deletedNativeSessions || 0} 个原生会话；有旧调用未绑定，未自动清理` : `对话已删除，清理 ${result.deletedNativeSessions || 0} 个原生会话`);
             await refresh();
           }
         });
