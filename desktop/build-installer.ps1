@@ -35,12 +35,13 @@ if (-not $Version) {
 
 Write-Host "=== ContentStudio Windows Standalone Installer Builder (v$Version) ===" -ForegroundColor Cyan
 
-# 1. Verify Inno Setup compiler (ISCC.exe)
+# 1. Verify Inno Setup compiler (prioritize commercial-free Inno Setup 6!)
 $isccCandidates = @(
-  "$env:LOCALAPPDATA\Programs\InnoSetup\ISCC.exe",
+  "$env:LOCALAPPDATA\Programs\InnoSetup6\ISCC.exe",
   "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
   "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-  "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+  "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+  "$env:LOCALAPPDATA\Programs\InnoSetup\ISCC.exe"
 )
 $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) {

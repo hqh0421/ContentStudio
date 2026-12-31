@@ -100,7 +100,7 @@ function renderMsg(m, tasksById) {
     return `<div class="msg msg-system"><span class="msg-body">${esc(m.content)}</span></div>`;
   }
   return `<div class="msg msg-brain">
-    <div class="brain-avatar">CS</div>
+    <img class="brain-avatar-img" src="/brand/logo.svg" alt="ContentStudio">
     <div class="brain-body">
       <div class="msg-body">${fmtBody(m.content)}</div>
       ${extra}
@@ -198,7 +198,7 @@ export async function render(root, params, ctx) {
   const feed = msgs.items.length
     ? msgs.items.map(m => renderMsg(m, tasksById)).join('')
     : `<div class="chat-hero">
-        <div class="chat-hero-mark">CS</div>
+        <img class="chat-hero-logo" src="/brand/logo.svg" alt="ContentStudio">
         <h3>今天想推进什么？</h3>
         <p>直接发指令即可派活，支持粘贴截图、拖入附件，或随时展开右上角查看历史与任务。</p>
         <div class="chat-chips">${HERO_CHIPS.map(p => `<button class="chat-chip" data-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
@@ -388,7 +388,7 @@ export async function render(root, params, ctx) {
     // 思考中的临时气泡：刷新后由真实回复替换
     const think = document.createElement('div');
     think.className = 'msg msg-brain msg-thinking';
-    think.innerHTML = '<div class="brain-avatar">CS</div><div>正在思考<span class="think-dots"><i></i><i></i><i></i></span></div>';
+    think.innerHTML = '<img class="brain-avatar-img" src="/brand/logo.svg" alt="CS"><div>正在思考<span class="think-dots"><i></i><i></i><i></i></span></div>';
     feedEl.appendChild(think);
     feedEl.scrollTop = feedEl.scrollHeight;
     try {
