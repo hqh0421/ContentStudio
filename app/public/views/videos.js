@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc } from '../format.js';
+import { esc, renderMd } from '../format.js';
 import { card, badge, empty, openModal, toast } from '../ui.js';
 import { openSettings } from '../agentui.js';
 import { openRunnerCenter, openRunnerLogModal, jobStatusBadge } from '../runnerui.js';
@@ -97,21 +97,29 @@ async function openProjectDetail(slug, refresh) {
     ${covers.length ? `<div class="field"><label>三规格配套封面（${covers.length} 张）</label><div class="vh-cover-strip">${covers.map(([lab, u]) => `<a class="vh-cover-box" href="${esc(u)}" target="_blank"><img src="${esc(u)}" alt="${esc(lab)}"><span>${esc(lab)}</span></a>`).join('')}</div></div>` : ''}
     <div class="field"><label>产品承接（productHook）</label><div>${esc(d.productHook || '未填写（过闸门必填）')}</div></div>
     <div class="field">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
-        <label style="margin:0">口播脚本（script.md · 可直接编辑保存）</label>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <label style="margin:0">口播脚本（script.md）</label>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="pd-script-mode" type="button" title="在排版阅读视图与纯文本编辑之间切换">✏️ 编辑</button>
           <button class="btn btn-sm" id="pd-check-script" type="button">🔍 多音字预检</button>
-          <button class="btn btn-primary btn-sm" id="pd-save-script" type="button">💾 保存脚本</button>
-          <button class="btn btn-sm" id="pd-to-colab" type="button">🎙 保存并去 Colab 合成原声</button>
+          <button class="btn btn-primary btn-sm" id="pd-save-script" type="button" style="display:none">💾 保存脚本</button>
+          <button class="btn btn-sm" id="pd-to-colab" type="button">🎙 去 Colab 合成原声</button>
         </div>
       </div>
-      <textarea id="pd-script-txt" style="width:100%;height:210px;font-size:12.5px;line-height:1.6">${esc(d.scriptMd || '')}</textarea>
+      <div id="pd-script-view" class="md-view" title="双击进入编辑模式">${renderMd(d.scriptMd || '') || '<span class="muted">暂无脚本，点右上角「编辑」开始写。</span>'}</div>
+      <textarea id="pd-script-txt" style="display:none;width:100%;height:240px;font-size:12.5px;line-height:1.65">${esc(d.scriptMd || '')}</textarea>
       <div id="pd-script-check" style="margin-top:6px"></div>
     </div>
     ${findings ? `<div class="field"><label>发布闸门明细（${esc(d.gateReport?.checkedAt || '')}）</label>
       <div style="max-height:170px;overflow:auto;border:1px solid var(--line,#e5e5e5);border-radius:8px;padding:8px">${findings}</div></div>` : ''}
-    <div class="field"><label>5 平台发布包（publish-pack.md）</label>
-      <textarea readonly id="vp-pack-txt" style="width:100%;height:190px;font-size:12px">${esc(d.publishPackMd || '尚未生成发布包，点击下方「重跑发布闸门」一键生成。')}</textarea></div>
+    <div class="field">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <label style="margin:0">5 平台发布包（publish-pack.md）</label>
+        ${d.publishPackMd ? `<button class="btn btn-sm" id="pd-pack-mode" type="button">查看原文</button>` : ''}
+      </div>
+      <div id="vp-pack-view" class="md-view">${d.publishPackMd ? renderMd(d.publishPackMd) : '<span class="muted">尚未生成发布包，点击下方「重跑发布闸门」一键生成。</span>'}</div>
+      <textarea readonly id="vp-pack-txt" style="display:none;width:100%;height:210px;font-size:12px;line-height:1.6">${esc(d.publishPackMd || '')}</textarea>
+    </div>
     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
       ${d.video16x9Url || d.video9x16Url ? '<button class="btn btn-sm" id="pd-play">播放成片</button>' : ''}
       ${d.srtUrl ? `<a class="btn btn-sm" href="${esc(d.srtUrl)}" download>下载 SRT</a>` : ''}
@@ -123,16 +131,46 @@ async function openProjectDetail(slug, refresh) {
   const modal = openModal({ title: d.title, sub: `视频工程 · ${d.episodeId}`, body, okText: '关闭', cancelText: '关闭', width: 780 });
   modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
   const scriptEl = modal.wrap.querySelector('#pd-script-txt');
+  const scriptView = modal.wrap.querySelector('#pd-script-view');
+  const scriptModeBtn = modal.wrap.querySelector('#pd-script-mode');
+  const saveScriptBtn = modal.wrap.querySelector('#pd-save-script');
   const scriptCheckBox = modal.wrap.querySelector('#pd-script-check');
+  let editingScript = false;
+  const setScriptEditing = (on) => {
+    editingScript = Boolean(on);
+    if (scriptView) {
+      if (!editingScript) scriptView.innerHTML = renderMd(scriptEl?.value || '') || '<span class="muted">暂无脚本，点右上角「编辑」开始写。</span>';
+      scriptView.style.display = editingScript ? 'none' : '';
+    }
+    if (scriptEl) scriptEl.style.display = editingScript ? '' : 'none';
+    if (saveScriptBtn) saveScriptBtn.style.display = editingScript ? '' : 'none';
+    if (scriptModeBtn) scriptModeBtn.textContent = editingScript ? '👁 预览' : '✏️ 编辑';
+    if (editingScript) scriptEl?.focus();
+  };
+  scriptModeBtn?.addEventListener('click', () => setScriptEditing(!editingScript));
+  scriptView?.addEventListener('dblclick', () => setScriptEditing(true));
+
+  const packView = modal.wrap.querySelector('#vp-pack-view');
+  const packTxt = modal.wrap.querySelector('#vp-pack-txt');
+  const packModeBtn = modal.wrap.querySelector('#pd-pack-mode');
+  let showPackRaw = false;
+  packModeBtn?.addEventListener('click', () => {
+    showPackRaw = !showPackRaw;
+    if (packView) packView.style.display = showPackRaw ? 'none' : '';
+    if (packTxt) packTxt.style.display = showPackRaw ? '' : 'none';
+    packModeBtn.textContent = showPackRaw ? '👁 排版预览' : '查看原文';
+  });
+
   const saveScriptNow = async () => {
     const scriptMd = scriptEl?.value ?? '';
     await api.put(`/video-assets/project/${encodeURIComponent(slug)}/script`, { scriptMd });
   };
-  modal.wrap.querySelector('#pd-save-script')?.addEventListener('click', async (e) => {
+  saveScriptBtn?.addEventListener('click', async (e) => {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = '保存中…';
     try {
       await saveScriptNow();
       toast('口播脚本已保存到 script.md');
+      setScriptEditing(false);
       refresh();
     } catch (err) { toast(err.message, 'err'); }
     finally { btn.disabled = false; btn.textContent = '💾 保存脚本'; }
