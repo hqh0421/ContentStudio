@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { openExternalUrl } from '../external-browser.js';
 import { esc, fmt, pct, shortDate, statusLabel } from '../format.js';
 import { card, badge, empty, toast, openModal, pager, bindPager } from '../ui.js';
 
@@ -208,7 +209,7 @@ function openMultiPostDetail(p, meta) {
     cancelText: '关闭',
     width: 740,
     onOk: () => {
-      if (isExt) window.open(p.url, '_blank', 'noopener');
+      if (isExt) void openExternalUrl(p.url);
       return true;
     }
   });

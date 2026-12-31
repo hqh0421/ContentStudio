@@ -1,5 +1,7 @@
 /** Real browser regression: native Drive CLI resolution, readable GBK/UTF-8 errors and unauthorized sync without remote writes. */
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {externalHttpUrl,preferredBrowserCandidates,openPreferredBrowser} from '../lib/preferred-browser.js';
 import {decodeCommandOutput,driveFailureReason,checkDriveCli,resolveDriveCli,runCmdCapture,googleDriveAuthorizationUrl,driveOAuthOutputHandler} from '../lib/drive-cli.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -68,6 +70,20 @@ handle('stdout',Buffer.from(oauth.slice(75)+'\n'));
 handle('stdout',Buffer.from(oauth+'\n'));
 assert.deepEqual(opened,[oauth]);
 console.log('PASS strict OAuth URL filter, split CLI output, explicit single browser dispatch (no network)');
+const candidates=()=>[{name:'Chrome',bin:'qaChrome'},{name:'Edge',bin:'qaEdge'},{name:'Firefox',bin:'qaFirefox'}];
+const attempts=[];
+const launch=(bin,args,opts)=>{attempts.push(bin);assert.deepEqual(args,['https://colab.research.google.com/drive/QA_FAKE_NB']);assert.equal(opts.shell,false);
+ const child=new EventEmitter();child.unref=()=>{};queueMicrotask(()=>child.emit(bin==='qaFirefox'?'spawn':'error'));return child;};
+assert.equal((await openPreferredBrowser('https://colab.research.google.com/drive/QA_FAKE_NB',{candidates,launch})).browser,'Firefox');
+assert.deepEqual(attempts,['qaChrome','qaEdge','qaFirefox']);
+const noChrome=preferredBrowserCandidates({platform:process.platform,exists:p=>/edge|firefox/i.test(p)});
+assert.equal(noChrome[0]?.name,'Edge');
+assert.ok(noChrome.every(x=>x.name!=='Chrome'));
+assert.equal(externalHttpUrl('file:///C:/Windows/System32/cmd.exe'),'');
+assert.equal(externalHttpUrl('https://alice:secret@example.invalid/'),'');
+assert.equal((await openPreferredBrowser('javascript:alert(1)',{candidates,launch})).code,'invalid_url');
+console.log('PASS native browser preference, fallback and URL safety without external navigation');
+
 
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -135,6 +151,21 @@ try {
  assert.equal(fs.existsSync(path.join(vault,'unexpected-read')),false);
  assert.equal(JSON.parse(fs.readFileSync(path.join(vault,'cloud-studio','jobs','current_job.json'),'utf8')).job_id,newJob.job_id);
  console.log('PASS browser OAuth launch, duplicate guard, same-origin guard, automatic status refresh, no credentials or automatic upload');
+ // Intercept only the browser-open request in this isolated headless page.
+ const bad=await fetch(base+'/api/browser/open',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({url:'file:///C:/Windows'})});
+ assert.equal(bad.status,400);
+ const cross=await fetch(base+'/api/browser/open',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://example.invalid'},body:JSON.stringify({url:'https://colab.research.google.com/drive/QA_FAKE_NB'})});
+ assert.equal(cross.status,403);
+ await ev(`(()=>{window.qaBrowserRequests=[];const old=window.fetch;
+ window.fetch=(url,options)=>{if(url==='/api/browser/open'){window.qaBrowserRequests.push(JSON.parse(options.body));return Promise.resolve(new Response(JSON.stringify({ok:true,browser:'Chrome'}),{status:200}));}return old(url,options);};})()`);
+ await click('#colab-jump-top');await click('#colab-jump-btn');
+ await until(()=>ev("window.qaBrowserRequests.length===2"),'both Colab links route through browser policy');
+ assert.deepEqual(await ev('window.qaBrowserRequests'),[{url:'https://colab.research.google.com/drive/QA_FAKE_NB'},{url:'https://colab.research.google.com/drive/QA_FAKE_NB'}]);
+ // Dynamically generated success link uses the same delegated handler.
+ await ev(`(()=>{const a=document.createElement('a');a.id='qa-dynamic-link';a.href='https://colab.research.google.com/drive/QA_FAKE_NB';a.target='_blank';document.querySelector('#tts-result').append(a);})()`);
+ await click('#qa-dynamic-link');await until(()=>ev("window.qaBrowserRequests.length===3"),'dynamic Colab shortcut');
+ console.log('PASS all Colab buttons use shared preferred-browser endpoint, cross-origin and unsafe URLs rejected');
+
  assert.equal(fs.readFileSync(path.join(project,'script.md'),'utf8'),initial);
 }finally{
  if(closeBrowser){try{await closeBrowser();}catch{}}

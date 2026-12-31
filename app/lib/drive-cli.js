@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
+import { openPreferredBrowser } from './preferred-browser.js';
 
 function isFile(p) { try { return fs.statSync(p).isFile(); } catch { return false; } }
 export function resolveDriveCli({ platform=process.platform, env=process.env, home=os.homedir() }={}) {
@@ -108,22 +109,9 @@ export function driveOAuthOutputHandler(onUrl) {
     }
   };
 }
-export function resolveChrome({platform=process.platform,env=process.env}={}) {
-  const candidates=platform==='win32'
-    ? [env.ProgramFiles,env['ProgramFiles(x86)'],env.LOCALAPPDATA].filter(Boolean).map(d=>path.join(d,'Google','Chrome','Application','chrome.exe'))
-    : platform==='darwin'?['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
-    : ['/usr/bin/google-chrome','/usr/bin/google-chrome-stable'];
-  return candidates.find(isFile)||'';
-}
-function openDriveChrome(url,onResult) {
-  const chrome=resolveChrome();
-  if(!chrome){onResult('未检测到 Chrome，请在本机安装 Chrome 后重新连接，或检查 CLI 是否已打开系统浏览器。');return;}
-  try{
-    const child=spawn(chrome,[url],{shell:false,stdio:'ignore',detached:true,windowsHide:false});
-    child.once('spawn',()=>onResult('已打开 Chrome，请在 Google 官方页面完成授权。'));
-    child.once('error',()=>onResult('未能打开 Chrome，请确认 Chrome 可以启动后重试。'));
-    child.unref();
-  }catch{onResult('未能打开 Chrome，请确认 Chrome 可以启动后重试。');}
+async function openDriveBrowser(url,onResult) {
+  const r=await openPreferredBrowser(url);
+  onResult(r.ok?'已打开 '+r.browser+'，请在 Google 官方页面完成授权。':r.message);
 }
 
 /** OAuth stays in the native CLI and Google browser. Never return its output, URLs, or tokens. */
@@ -145,12 +133,12 @@ export async function startDriveConnection({cwd}={}) {
     if(status.code!=='auth_required'){loginInFlight=false;return {ok:false,code:status.code,message:status.message};}
     const bin=resolveDriveCli();
     if(!bin){loginInFlight=false;return {ok:false,code:'missing_cli',message:'未检测到 Google Drive CLI。'};}
-    // No shell, fixed args; explicitly open Chrome from the CLI's validated Google URL.
+    // No shell, fixed args; explicitly open the preferred browser from the CLI's validated Google URL.
     const child=spawn(bin,['auth','login','--port','0','--timeout','5m'],{
       cwd,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe'],signal:AbortSignal.timeout(310000)
     });
     let settled=false;
-    const handleOutput=driveOAuthOutputHandler(url=>openDriveChrome(url,message=>{
+    const handleOutput=driveOAuthOutputHandler(url=>openDriveBrowser(url,message=>{
       if(!settled)loginProgress=message;
     }));
     child.stdout?.on('data',d=>handleOutput('stdout',d));
@@ -159,6 +147,6 @@ export async function startDriveConnection({cwd}={}) {
       loginNotice=failed?'Google 授权未完成或已取消，请重新连接。':'';};
     child.once('error',()=>finish(true));
     child.once('close',code=>finish(code!==0));
-    return {ok:false,code:'authorizing',message:'正在启动 Chrome 授权流程…'};
+    return {ok:false,code:'authorizing',message:'正在启动浏览器授权流程…'};
   } catch {loginInFlight=false;return {ok:false,code:'auth_check_failed',message:'无法启动 Google 授权，请检查本机 Drive CLI。'};}
 }

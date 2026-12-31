@@ -48,6 +48,7 @@ import {
   saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative, deleteVideoProject
 } from './lib/video-assets.js';
 import { publicDriveConnection, startDriveConnection } from './lib/drive-cli.js';
+import { openPreferredBrowser } from './lib/preferred-browser.js';
 import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
 import { multiLogin, multiLoginCheck } from './lib/mp-bridge.js';
 
@@ -1933,7 +1934,7 @@ app.post('/api/video-assets/tts/prepare-job', wrap(async (req, res) => {
 }));
 
 // Native OAuth can only be invoked from the actual local ContentStudio origin.
-function localDriveRequest(req, res, next) {
+function localNativeRequest(req, res, next) {
   let allowed=false;
   try{
     const host=new URL('http://'+req.headers.host);
@@ -1942,13 +1943,18 @@ function localDriveRequest(req, res, next) {
       && (!req.headers.origin || req.headers.origin===host.origin)
       && (req.method!=='POST' || (req.headers.origin===host.origin && Boolean(req.is('application/json'))));
   }catch{}
-  if(!allowed)return res.status(403).json({error:'请在本机 ContentStudio 连接 Google Drive'});
+  if(!allowed)return res.status(403).json({error:'请在本机 ContentStudio 操作'});
   res.setHeader('Cache-Control','no-store');next();
 }
-app.get('/api/video-assets/drive/status',localDriveRequest,wrap(async(req,res)=>{
+app.post('/api/browser/open',localNativeRequest,wrap(async(req,res)=>{
+  const result=await openPreferredBrowser(req.body?.url);
+  res.status(result.ok?200:result.code==='invalid_url'?400:503).json(result.ok?result:{error:result.message});
+}));
+
+app.get('/api/video-assets/drive/status',localNativeRequest,wrap(async(req,res)=>{
   res.json(await publicDriveConnection({cwd:studioRoot()}));
 }));
-app.post('/api/video-assets/drive/connect',localDriveRequest,wrap(async(req,res)=>{
+app.post('/api/video-assets/drive/connect',localNativeRequest,wrap(async(req,res)=>{
   res.json(await startDriveConnection({cwd:studioRoot()}));
 }));
 

@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { bindExternalBrowserLinks } from './external-browser.js';
 import { go, route } from './nav.js';
 import { esc } from './format.js';
 import { openSettings } from './agentui.js';
@@ -104,4 +105,5 @@ document.getElementById('runner-pill')?.addEventListener('click', () => openRunn
 window.addEventListener('hashchange', render);
 window.addEventListener('DOMContentLoaded', () => {});
 
+bindExternalBrowserLinks();
 boot();
