@@ -24,7 +24,7 @@ function friendly(err) {
   return m;
 }
 
-async function call(path, { method = 'GET', body = null, timeout = 30000 } = {}) {
+async function call(path, { method = 'GET', body = null, timeout = 30000, redirect = 'follow' } = {}) {
   let res;
   try {
     res = await fetch(BASE + path, {
@@ -34,7 +34,7 @@ async function call(path, { method = 'GET', body = null, timeout = 30000 } = {})
         ...(body ? { 'Content-Type': 'application/json' } : {})
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeout)
+      signal: AbortSignal.timeout(timeout), redirect
     });
   } catch (err) { throw new Error(friendly(err)); }
   const text = await res.text();
@@ -103,8 +103,8 @@ export async function multiStatus() {
 }
 
 /** 多平台只读运营数据采集：由宿主机 opencli 拉回标准化账号与作品指标。 */
-export function multiPull(opts = {}) {
-  return call('/multi/pull', { method: 'POST', body: opts, timeout: 420000 });
+export function multiPull(opts = {}, {strictScoped=false} = {}) {
+  return call('/multi/pull', { method: 'POST', body: opts, timeout: 420000, redirect: strictScoped?'error':'follow' });
 }
 
 /** 唤起前台 Chrome 登录页并回传扫码截图（不保存 Cookie，凭证留在用户 Chrome）。 */
