@@ -8,9 +8,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { db, getSetting } from './db.js';
+import { db, DATA_DIR, getSetting } from './db.js';
+import { resolveConfig as resolveLlmConfig } from './llm.js';
 import { log } from './logger.js';
+
+const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const HARNESS_WORKER_PY = path.join(APP_DIR, 'scripts', 'qianzhi_harness_runner.py');
 
 function resolveDefaultStudioRoot() {
   if (process.env.VIDEO_STUDIO_ROOT) return process.env.VIDEO_STUDIO_ROOT;
@@ -25,6 +30,8 @@ const activeProcs = new Map(); // jobId -> ChildProcess | AbortController
 
 let cliCache = null;
 let cliCacheAt = 0;
+let harnessCache = null;
+let harnessCacheAt = 0;
 
 function whichBin(name) {
   const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
@@ -92,17 +99,66 @@ export function studioRoot() {
   return String(getSetting('runner.studio_root', DEFAULT_STUDIO_ROOT) || DEFAULT_STUDIO_ROOT).trim();
 }
 
+/** 探测本机可导入 qianzhi_harness SDK 的 Python 解释器（支持内嵌模式，零远端服务） */
+export function detectEmbeddedHarness(force = false) {
+  if (!force && harnessCache && Date.now() - harnessCacheAt < 60000) return harnessCache;
+  const root = studioRoot();
+  const candidates = [
+    process.env.QIANZHI_PYTHON || '',
+    path.join(APP_DIR, '.venv', 'Scripts', 'python.exe'),
+    path.join(APP_DIR, '.venv', 'bin', 'python'),
+    path.join(root, '.venv', 'Scripts', 'python.exe'),
+    path.join(root, '.venv', 'bin', 'python'),
+    whichBin('python'),
+    whichBin('python3')
+  ].filter(Boolean);
+
+  // 本地开发兜底：若 D:\AI\qianzhi-harness\src 存在，附加到 PYTHONPATH
+  const localSdkSrc = [
+    process.env.QIANZHI_HARNESS_SRC || '',
+    'D:\\AI\\qianzhi-harness\\src',
+    path.resolve(APP_DIR, '..', '..', 'qianzhi-harness', 'src')
+  ].find(p => p && fs.existsSync(path.join(p, 'qianzhi_harness', '__init__.py'))) || '';
+
+  let found = { available: false, pythonBin: '', version: '', sdkPath: '', extraPythonPath: localSdkSrc };
+  for (const py of [...new Set(candidates)]) {
+    if (!fs.existsSync(py) && !/^python3?$/i.test(py)) continue;
+    try {
+      const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
+      if (localSdkSrc) env.PYTHONPATH = env.PYTHONPATH ? `${localSdkSrc}${path.delimiter}${env.PYTHONPATH}` : localSdkSrc;
+      const r = spawnSync(py, ['-c', 'import qianzhi_harness; print(qianzhi_harness.__version__ + "|" + qianzhi_harness.__file__)'], {
+        encoding: 'utf8', timeout: 4000, windowsHide: true, env
+      });
+      if (r.status === 0 && r.stdout && r.stdout.includes('|')) {
+        const [ver, file] = r.stdout.trim().split('|');
+        found = { available: true, pythonBin: py, version: ver.trim(), sdkPath: file.trim(), extraPythonPath: localSdkSrc };
+        break;
+      }
+    } catch { /* try next */ }
+  }
+  harnessCache = found;
+  harnessCacheAt = Date.now();
+  return found;
+}
+
 export function publicRunnerConfig(forceDetect = false) {
-  const mode = String(getSetting('runner.mode', 'local_cli') || 'local_cli');
+  const clis = detectLocalClis(forceDetect);
+  const hasAnyCli = Object.values(clis).some(c => c.available);
+  const savedMode = getSetting('runner.mode', '');
+  // 新用户本机无 AGY / Codex CLI 时，自动默认走内嵌 Qianzhi-Harness SDK（只需填自己的大模型 API）
+  const mode = String(savedMode || (hasAnyCli ? 'local_cli' : 'qianzhi_harness'));
   const cliProvider = String(getSetting('runner.cli_provider', 'agy') || 'agy');
   const cliModel = String(getSetting('runner.cli_model', '') || '').trim();
   const harnessUrl = String(getSetting('runner.harness_url', '') || '').trim();
   const harnessToken = String(getSetting('runner.harness_token', '') || '').trim();
-  const clis = detectLocalClis(forceDetect);
+  const harnessProfile = String(getSetting('runner.harness_profile', 'balanced') || 'balanced');
   const root = studioRoot();
+  const embedded = detectEmbeddedHarness(forceDetect);
+  const llm = resolveLlmConfig();
 
+  const harnessReady = Boolean(harnessUrl) || (embedded.available && llm.ready);
   const ready = mode === 'qianzhi_harness'
-    ? Boolean(harnessUrl)
+    ? harnessReady
     : Boolean(clis[cliProvider]?.available);
 
   return {
@@ -113,6 +169,19 @@ export function publicRunnerConfig(forceDetect = false) {
     studio_exists: fs.existsSync(root),
     harness_url: harnessUrl,
     harness_has_token: Boolean(harnessToken),
+    harness_profile: harnessProfile,
+    harness: {
+      mode: harnessUrl ? 'remote' : 'embedded_sdk',
+      available: embedded.available,
+      version: embedded.version,
+      pythonBin: embedded.pythonBin,
+      profile: harnessProfile,
+      llmReady: llm.ready,
+      llmProvider: llm.label,
+      llmModel: llm.model,
+      llmBaseUrl: llm.baseUrl,
+      ready: harnessReady
+    },
     clis,
     ready
   };
@@ -242,20 +311,71 @@ function runLocalCliAsync(id, provider, cliBin, opts) {
 }
 
 async function runHarnessAsync(id, { url, token, skill, workspace, prompt }) {
+  const llm = resolveLlmConfig();
+  const profile = String(getSetting('runner.harness_profile', 'balanced') || 'balanced');
+
+  // 默认：直接内嵌运行 Qianzhi-Harness Python SDK（零外部服务器，直接复用用户自己的大模型 API）
   if (!url) {
-    finishJob(id, { status: 'failed', error: '尚未配置 qianzhi-harness 服务地址（请在右上角「设置 → 执行引擎」填写）' });
+    const emb = detectEmbeddedHarness(false);
+    if (!emb.available) {
+      finishJob(id, { status: 'failed', error: '未检测到内嵌 qianzhi_harness SDK（请安装 qianzhi-harness Python 包）' });
+      return;
+    }
+    if (!llm.ready) {
+      finishJob(id, { status: 'failed', error: '尚未配置用户大模型 API：请先在右上角「设置 → ① 写作模型」填写 Base URL、模型名与 API Key' });
+      return;
+    }
+    const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+    if (emb.extraPythonPath) {
+      env.PYTHONPATH = env.PYTHONPATH ? `${emb.extraPythonPath}${path.delimiter}${env.PYTHONPATH}` : emb.extraPythonPath;
+    }
+    appendJobLog(id, `[qianzhi-harness] 内嵌 SDK v${emb.version} · model=${llm.model} · profile=${profile}\n`);
+    const child = spawn(emb.pythonBin, ['-u', HARNESS_WORKER_PY], {
+      cwd: workspace,
+      windowsHide: true,
+      env
+    });
+    activeProcs.set(id, { kind: 'proc', proc: child });
+    const payload = {
+      mode: 'run',
+      run_id: id,
+      workspace,
+      data_dir: DATA_DIR,
+      skill,
+      prompt,
+      profile,
+      max_steps: 12,
+      model: { base_url: llm.baseUrl, model: llm.model, api_key: llm.apiKey }
+    };
+    child.stdin.write(JSON.stringify(payload));
+    child.stdin.end();
+    child.stdout?.on('data', d => appendJobLog(id, d.toString('utf8')));
+    child.stderr?.on('data', d => appendJobLog(id, d.toString('utf8')));
+    child.on('error', err => {
+      appendJobLog(id, `\n[error] ${err.message}\n`);
+      finishJob(id, { status: 'failed', exitCode: -1, error: err.message });
+    });
+    child.on('close', code => {
+      appendJobLog(id, `\n[exit] code=${code}\n`);
+      finishJob(id, { status: code === 0 ? 'done' : 'failed', exitCode: code, error: code === 0 ? '' : `qianzhi-harness 退出码 ${code}` });
+    });
     return;
   }
+
+  // 可选：企业远端 qianzhi-harness 服务模式（透传用户模型配置）
   const ac = new AbortController();
   activeProcs.set(id, { kind: 'abort', ac });
-  appendJobLog(id, `[harness] POST ${url}\n`);
+  appendJobLog(id, `[harness-remote] POST ${url}\n`);
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ run_id: id, skill, workspace, prompt }),
+      body: JSON.stringify({
+        run_id: id, skill, workspace, prompt, profile,
+        ...(llm.ready ? { model: { provider: llm.provider, base_url: llm.baseUrl, model: llm.model, api_key: llm.apiKey } } : {})
+      }),
       signal: ac.signal
     });
     const text = await res.text();
@@ -371,14 +491,51 @@ export async function testRunnerConnection({ mode, provider }) {
   const t0 = Date.now();
 
   if (useMode === 'qianzhi_harness') {
-    if (!cfg.harness_url) return { ok: false, ms: 0, error: '未配置 qianzhi-harness 服务地址' };
-    try {
-      const healthUrl = cfg.harness_url.replace(/\/api\/runs\/?$/, '/health');
-      const r = await fetch(healthUrl, { method: 'GET', signal: AbortSignal.timeout(8000) });
-      return { ok: r.ok, ms: Date.now() - t0, reply: `HTTP ${r.status}`, error: r.ok ? '' : `HTTP ${r.status}` };
-    } catch (err) {
-      return { ok: false, ms: Date.now() - t0, error: err.message };
+    if (cfg.harness_url) {
+      try {
+        const healthUrl = cfg.harness_url.replace(/\/api\/runs\/?$/, '/health');
+        const r = await fetch(healthUrl, { method: 'GET', signal: AbortSignal.timeout(8000) });
+        return { ok: r.ok, ms: Date.now() - t0, reply: `远端 HTTP ${r.status}`, error: r.ok ? '' : `HTTP ${r.status}` };
+      } catch (err) {
+        return { ok: false, ms: Date.now() - t0, error: err.message };
+      }
     }
+    const emb = detectEmbeddedHarness(true);
+    if (!emb.available) return { ok: false, ms: Date.now() - t0, error: '未检测到内嵌 qianzhi_harness Python SDK' };
+    const llm = resolveLlmConfig();
+    if (!llm.ready) return { ok: false, ms: Date.now() - t0, error: '请先在右上角「设置 → ① 写作模型」填写 Base URL、模型名与 API Key' };
+    const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+    if (emb.extraPythonPath) {
+      env.PYTHONPATH = env.PYTHONPATH ? `${emb.extraPythonPath}${path.delimiter}${env.PYTHONPATH}` : emb.extraPythonPath;
+    }
+    return new Promise((resolve) => {
+      const child = spawn(emb.pythonBin, ['-u', HARNESS_WORKER_PY], { cwd: process.cwd(), windowsHide: true, env });
+      let out = '', err = '';
+      const timer = setTimeout(() => {
+        try { child.kill('SIGTERM'); } catch { /* ignore */ }
+        resolve({ ok: false, ms: Date.now() - t0, error: '内嵌 SDK 探测超时（35s）' });
+      }, 35000);
+      child.stdout?.on('data', d => (out += d.toString('utf8')));
+      child.stderr?.on('data', d => (err += d.toString('utf8')));
+      child.on('error', e => { clearTimeout(timer); resolve({ ok: false, ms: Date.now() - t0, error: e.message }); });
+      child.on('close', code => {
+        clearTimeout(timer);
+        if (code === 0) {
+          try {
+            const parsed = JSON.parse(out.trim().split(/\r?\n/).pop() || '{}');
+            return resolve({ ok: true, ms: Date.now() - t0, reply: `SDK v${parsed.sdk_version || emb.version} · ${parsed.model || llm.model} · ${parsed.reply || '连通'}` });
+          } catch {
+            return resolve({ ok: true, ms: Date.now() - t0, reply: `SDK v${emb.version} 已连通` });
+          }
+        }
+        resolve({ ok: false, ms: Date.now() - t0, error: (err.trim() || out.trim() || `退出码 ${code}`).slice(0, 220) });
+      });
+      child.stdin.write(JSON.stringify({
+        mode: 'probe',
+        model: { base_url: llm.baseUrl, model: llm.model, api_key: llm.apiKey }
+      }));
+      child.stdin.end();
+    });
   }
 
   const useProvider = provider || cfg.cli_provider || 'agy';

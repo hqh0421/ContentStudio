@@ -109,16 +109,26 @@ async function findSession() {
 }
 
 async function status() {
-  const session = await findSession();
-  let tabs = [];
-  try { tabs = parseOut(await oc(['browser', session, 'tab', 'list'])) || []; }
-  catch { /* 会话刚启动时可能还没有 tab */ }
-  if (!Array.isArray(tabs)) tabs = [];
-  const hit = tabs.find(t => /mp\.weixin\.qq\.com/.test(t.url || '') && /token=\d+/.test(t.url || ''));
-  const token = hit ? (hit.url.match(/token=(\d+)/) || [])[1] || '' : '';
+  const profiles = await findProfiles();
+  for (const profile of profiles) {
+    let tabs = [];
+    try { tabs = parseOut(await oc(['--profile', profile, 'browser', 'tab', 'list'])) || []; }
+    catch { /* 会话刚启动时可能还没有 tab */ }
+    if (tabs && typeof tabs === 'object' && !Array.isArray(tabs) && Array.isArray(tabs.data)) tabs = tabs.data;
+    if (!Array.isArray(tabs)) tabs = [];
+    const hit = tabs.find(t => /mp\.weixin\.qq\.com/.test(t.url || '') && /token=\d+/.test(t.url || ''));
+    if (hit) {
+      const token = (hit.url.match(/token=(\d+)/) || [])[1] || '';
+      return {
+        bridge: true, session: profile, loggedIn: true, token,
+        tabId: hit?.page || hit?.id || '', csvDir: CFG.csvDir, importDir: CFG.importDir,
+        skillDir: CFG.skillDir
+      };
+    }
+  }
   return {
-    bridge: true, session, loggedIn: Boolean(token), token,
-    tabId: hit?.page || '', csvDir: CFG.csvDir, importDir: CFG.importDir,
+    bridge: true, session: profiles[0], loggedIn: false, token: '',
+    tabId: '', csvDir: CFG.csvDir, importDir: CFG.importDir,
     skillDir: CFG.skillDir
   };
 }
@@ -127,16 +137,15 @@ async function status() {
 async function login() {
   let st = await status();
   if (st.loggedIn) return { ...st, qr: null, message: '后台已登录，无需扫码' };
-  await oc(['browser', st.session, 'open', 'https://mp.weixin.qq.com/', '--window', 'foreground'], 90000);
+  const sess = 'cs_mp_login';
+  await oc(['--profile', st.session, 'browser', '--session', sess, 'open', 'https://mp.weixin.qq.com/', '--window', 'foreground'], 90000);
   await sleep(2600);
   st = await status();
   if (st.loggedIn) return { ...st, qr: null, message: '登录态仍有效，已直接进入后台' };
 
-  const tabs = parseOut(await oc(['browser', st.session, 'tab', 'list'])) || [];
-  const tab = (Array.isArray(tabs) ? tabs : []).find(t => t.page) || {};
   fs.mkdirSync(CFG.qrDir, { recursive: true });
   const png = path.join(CFG.qrDir, `mp-qr-${Date.now()}.png`);
-  await oc(['browser', st.session, 'screenshot', png, ...(tab.page ? ['--tab', tab.page] : [])], 90000);
+  await oc(['--profile', st.session, 'browser', '--session', sess, 'screenshot', png], 90000);
   if (!fs.existsSync(png)) throw new Error('二维码截图失败，请检查浏览器桥连接');
   return {
     ...st, qr: `data:image/png;base64,${fs.readFileSync(png).toString('base64')}`,
@@ -1054,9 +1063,88 @@ const MULTI_COLLECTORS = {
   wechat_channels: collectWechatChannels
 };
 
+const MULTI_LOGIN_SPECS = {
+  douyin: {
+    name: '抖音创作者中心',
+    url: 'https://creator.douyin.com/creator-micro/content/manage',
+    checkJs: `(() => !/login|passport/i.test(location.href) && !/扫码登录|验证码登录/.test((document.body?.innerText||'').slice(0,400)))()`
+  },
+  wechat_channels: {
+    name: '微信视频号助手',
+    url: 'https://channels.weixin.qq.com/platform/post/list',
+    checkJs: `(() => !/login/i.test(location.href) && !/微信扫码登录|扫描二维码|登录视频号助手/.test((document.body?.innerText||'').slice(0,600)))()`
+  },
+  xiaohongshu: {
+    name: '小红书创作者中心',
+    url: 'https://creator.xiaohongshu.com/new/note-manager',
+    checkJs: `(() => !/login/i.test(location.href) && !/短信登录|扫码登录/.test((document.body?.innerText||'').slice(0,400)))()`
+  },
+  bilibili: {
+    name: 'B 站创作中心',
+    url: 'https://member.bilibili.com/platform/home',
+    checkJs: `(() => !/passport\\.bilibili\\.com|login/i.test(location.href))()`
+  },
+  youtube: {
+    name: 'YouTube Studio',
+    url: 'https://studio.youtube.com/',
+    checkJs: `(() => /studio\\.youtube\\.com/i.test(location.href) && !/accounts\\.google\\.com/i.test(location.href))()`
+  },
+  x: {
+    name: 'X (Twitter)',
+    url: 'https://x.com/home',
+    checkJs: `(() => /x\\.com\\/home/i.test(location.href) && !/\\/login|\\/i\\/flow/i.test(location.href))()`
+  }
+};
+
+const activeLoginProfiles = new Map(); // platform -> profileId
+
+async function multiLogin(platform) {
+  const spec = MULTI_LOGIN_SPECS[platform];
+  if (!spec) throw Object.assign(new Error(`不支持的登录平台：${platform}`), { status: 400 });
+  const profiles = await findProfiles();
+  const profile = activeLoginProfiles.get(platform) || profiles[0];
+  activeLoginProfiles.set(platform, profile);
+  const sess = `cs_login_${platform}`;
+
+  await oc(['--profile', profile, 'browser', '--session', sess, 'open', spec.url, '--window', 'foreground'], 90000);
+  await sleep(3000);
+  let loggedIn = false;
+  try { loggedIn = Boolean(await evalJs(sess, spec.checkJs, 25000, '', profile)); } catch { /* 容错 */ }
+  if (loggedIn) {
+    try { await oc(['--profile', profile, 'browser', '--session', sess, 'close'], 15000); } catch { /* 忽略 */ }
+    return { ok: true, platform, name: spec.name, profile, loggedIn: true, qr: null, url: spec.url, message: `${spec.name} 已处于登录状态，无需扫码` };
+  }
+
+  fs.mkdirSync(CFG.qrDir, { recursive: true });
+  const png = path.join(CFG.qrDir, `multi-qr-${platform}-${Date.now()}.png`);
+  let qr = null;
+  try {
+    await oc(['--profile', profile, 'browser', '--session', sess, 'screenshot', png], 60000);
+    if (fs.existsSync(png)) qr = `data:image/png;base64,${fs.readFileSync(png).toString('base64')}`;
+  } catch { /* 截图失败仍可在前台 Chrome 窗口完成登录 */ }
+  return {
+    ok: true, platform, name: spec.name, profile, loggedIn: false, qr, url: spec.url,
+    message: `已在 Chrome 前台打开 ${spec.name}，请扫码或完成登录；通过后本窗口会自动关闭并开始拉数`
+  };
+}
+
+async function multiLoginCheck(platform) {
+  const spec = MULTI_LOGIN_SPECS[platform];
+  if (!spec) throw Object.assign(new Error(`不支持的登录平台：${platform}`), { status: 400 });
+  const profiles = await findProfiles();
+  const profile = activeLoginProfiles.get(platform) || profiles[0];
+  const sess = `cs_login_${platform}`;
+  let loggedIn = false;
+  try { loggedIn = Boolean(await evalJs(sess, spec.checkJs, 20000, '', profile)); } catch { /* 页面跳转中 */ }
+  if (loggedIn) {
+    try { await oc(['--profile', profile, 'browser', '--session', sess, 'close'], 15000); } catch { /* 忽略 */ }
+  }
+  return { ok: true, platform, loggedIn, profile };
+}
+
 async function multiStatus() {
   const profiles = await findProfiles();
-  return { ok: true, profiles, supported: Object.keys(MULTI_COLLECTORS), version: '0.4.42' };
+  return { ok: true, profiles, supported: Object.keys(MULTI_COLLECTORS), version: '0.4.45' };
 }
 
 async function multiPull(body = {}) {
@@ -1095,6 +1183,8 @@ const ROUTES = {
   },
   'GET /multi/status': () => multiStatus(),
   'POST /multi/pull': body => multiPull(body),
+  'POST /multi/login': body => multiLogin(String(body?.platform || '').trim()),
+  'POST /multi/login-check': body => multiLoginCheck(String(body?.platform || '').trim()),
   'POST /benchmark-search': body => benchmarkRoute(benchmarkSearch, body),
   'POST /benchmark-list': body => benchmarkRoute(benchmarkList, body),
   'POST /own-articles': body => benchmarkRoute(ownArticles, body),

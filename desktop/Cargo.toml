@@ -1,0 +1,15 @@
+[package]
+name = "contentstudio-desktop"
+version = "0.4.45"
+edition = "2021"
+description = "ContentStudio Windows native desktop launcher (zero console flash, auto-starts server + bridge, native app window)"
+
+[[bin]]
+name = "ContentStudio"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1

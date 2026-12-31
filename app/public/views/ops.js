@@ -215,6 +215,92 @@ function openMultiPostDetail(p, meta) {
   if (!isExt) modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
 }
 
+/** 统一 6 端扫码/登录等待闭环：opencli 拉起 Chrome 登录页 → 弹窗展示实时二维码 → 每 3 秒轮询 → 登录即自动拉数 */
+async function openMultiLoginModal(acc, onAuthed) {
+  toast(`正在 Chrome 打开 ${acc.name} 登录页…`);
+  let res;
+  try {
+    res = await api.post('/multi/login', { platform: acc.id });
+  } catch (err) {
+    toast(`无法唤起登录：${err.message}`, 'err');
+    return;
+  }
+  if (res.loggedIn) {
+    toast(`${acc.name} 已处于登录状态，开始自动拉数`);
+    if (onAuthed) await onAuthed();
+    return;
+  }
+
+  let done = false;
+  let ticks = 0;
+  let timer = null;
+  const modal = openModal({
+    title: `登录 / 扫码绑定 · ${acc.name}`,
+    sub: '登录态由你的本机 Chrome 加密保管，ContentStudio 不导出也不保存任何 Cookie 或密码',
+    body: `<div style="text-align:center">
+      ${res.qr
+        ? `<img id="ml-qr-img" src="${res.qr}" alt="${esc(acc.name)} 登录页" style="width:100%;max-height:360px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">`
+        : `<div class="rc-box" style="margin:8px 0">已在 Chrome 前台打开 <code>${esc(res.url || acc.name)}</code>，请直接在浏览器完成扫码或登录。</div>`}
+      <div id="ml-status" class="muted" style="font-size:12px;margin-top:12px;line-height:1.7">
+        请手机扫码或在弹出的 Chrome 窗口完成登录（每 3 秒自动检测，通过后将自动关闭并开始采集）。
+      </div>
+    </div>`,
+    okText: '我已登录，立即拉数',
+    cancelText: '取消',
+    width: 560,
+    onOk: async () => {
+      finish(true);
+      return true;
+    }
+  });
+
+  const finish = async (triggerPull) => {
+    if (done) return;
+    done = true;
+    clearInterval(timer);
+    observer.disconnect();
+    modal.close();
+    if (triggerPull && onAuthed) await onAuthed();
+  };
+
+  const observer = new MutationObserver(() => {
+    if (!document.body.contains(modal.wrap) && !done) {
+      done = true;
+      clearInterval(timer);
+      observer.disconnect();
+    }
+  });
+  observer.observe(document.body, { childList: true });
+
+  timer = setInterval(async () => {
+    ticks++;
+    try {
+      const ck = await api.post('/multi/login-check', { platform: acc.id });
+      if (ck.loggedIn) {
+        toast(`${acc.name} 登录成功，自动开始采集数据`);
+        return finish(true);
+      }
+    } catch { /* 页面跳转中静默等待 */ }
+    // 每 24 秒刷新一次登录截图（防止二维码过期）
+    if (ticks % 8 === 0 && !done) {
+      try {
+        const again = await api.post('/multi/login', { platform: acc.id });
+        if (again.loggedIn) {
+          toast(`${acc.name} 登录成功，自动开始采集数据`);
+          return finish(true);
+        }
+        const img = modal.wrap.querySelector('#ml-qr-img');
+        if (img && again.qr) img.src = again.qr;
+      } catch { /* 容错 */ }
+    }
+    if (ticks >= 100) {
+      const stEl = modal.wrap.querySelector('#ml-status');
+      if (stEl) stEl.textContent = '等待已超过 5 分钟，若已在浏览器登录请直接点右下角「我已登录，立即拉数」。';
+      clearInterval(timer);
+    }
+  }, 3000);
+}
+
 function openPlatformDetail(acc, platPosts, runPull, onGoWechat) {
   const sumLikes = platPosts.reduce((s, p) => s + (p.likes || 0), 0);
   const sumComments = platPosts.reduce((s, p) => s + (p.comments || 0), 0);
@@ -410,7 +496,7 @@ async function renderMultiView(root, params, ctx) {
         <div class="mp-foot">
           <span class="mp-spec" title="${esc(a.tagStyle)}">${esc(a.coverSpec)}</span>
           <div class="mp-foot-btns">
-            ${a.status === 'error' && a.profile_url ? `<a class="btn btn-sm" href="${esc(a.profile_url)}" target="_blank" rel="noopener" data-stop="1" style="padding:2px 8px;font-size:11px">去登录 ↗</a>` : ''}
+            ${canPull ? `<button class="btn btn-sm ${a.status === 'error' ? 'btn-primary' : ''}" data-login-one="${a.id}" data-stop="1" style="padding:2px 8px;font-size:11px">${a.status === 'connected' ? '登录' : '扫码登录'}</button>` : ''}
             ${canPull
               ? `<button class="btn btn-sm" data-pull-one="${a.id}" data-stop="1" style="padding:2px 8px;font-size:11px">刷新</button>`
               : `<button class="btn btn-sm" data-scope="wechat" data-stop="1" style="padding:2px 8px;font-size:11px">深度 →</button>`}
@@ -534,6 +620,10 @@ async function renderMultiView(root, params, ctx) {
 
   root.querySelector('#mp-sync-all')?.addEventListener('click', e => runPull(null, e.currentTarget));
   root.querySelectorAll('[data-pull-one]').forEach(el => el.addEventListener('click', e => runPull([el.dataset.pullOne], e.currentTarget)));
+  root.querySelectorAll('[data-login-one]').forEach(el => el.addEventListener('click', () => {
+    const acc = metaMap.get(el.dataset.loginOne);
+    if (acc) openMultiLoginModal(acc, () => runPull([acc.id], null));
+  }));
 
   root.querySelector('#mp-cfg-btn')?.addEventListener('click', () => {
     const c = ov.config || {};

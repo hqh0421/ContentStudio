@@ -18,6 +18,8 @@ app/data/backups/
 *.log
 data-dev/
 app/data-dev/
+desktop/target/
+desktop/dist/
 
 # 项目记忆与工具产物：memory/ 纳入版本管理（多端同步），其余本地产物忽略
 .workbuddy/*

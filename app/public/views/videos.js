@@ -191,7 +191,7 @@ async function openDispatchModal(preset = {}, refresh) {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div class="field"><label>执行模式</label><select id="dp-mode">
         <option value="local_cli" ${cfg.mode === 'local_cli' ? 'selected' : ''}>本机 CLI 强脑模式</option>
-        <option value="qianzhi_harness" ${cfg.mode === 'qianzhi_harness' ? 'selected' : ''}>商业托管 (qianzhi-harness)</option>
+        <option value="qianzhi_harness" ${cfg.mode === 'qianzhi_harness' ? 'selected' : ''}>内嵌 Qianzhi-Harness SDK（自带大模型 API · 零 CLI）</option>
       </select></div>
       <div class="field"><label>本机 CLI 引擎</label><select id="dp-provider">${cliOpts}</select></div>
     </div>

@@ -106,3 +106,13 @@ export async function multiStatus() {
 export function multiPull(opts = {}) {
   return call('/multi/pull', { method: 'POST', body: opts, timeout: 420000 });
 }
+
+/** 唤起前台 Chrome 登录页并回传扫码截图（不保存 Cookie，凭证留在用户 Chrome）。 */
+export function multiLogin(platform) {
+  return call('/multi/login', { method: 'POST', body: { platform }, timeout: 120000 });
+}
+
+/** 轮询检测指定平台是否已在 Chrome 完成扫码/登录。 */
+export function multiLoginCheck(platform) {
+  return call('/multi/login-check', { method: 'POST', body: { platform }, timeout: 30000 });
+}

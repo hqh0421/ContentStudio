@@ -48,6 +48,7 @@ import {
   initStudioWorkspace, browseFolderNative
 } from './lib/video-assets.js';
 import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
+import { multiLogin, multiLoginCheck } from './lib/mp-bridge.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const APP_VERSION = process.env.APP_VERSION || '0.4.0';
@@ -1865,6 +1866,16 @@ app.get('/api/multi/sync/:id', (req, res) => {
   if (!job) return res.status(404).json({ error: '采集任务不存在或已过期' });
   res.json({ ok: true, job });
 });
+
+app.post('/api/multi/login', wrap(async (req, res) => {
+  const platform = String((req.body || {}).platform || '').trim();
+  res.json(await multiLogin(platform));
+}));
+
+app.post('/api/multi/login-check', wrap(async (req, res) => {
+  const platform = String((req.body || {}).platform || '').trim();
+  res.json(await multiLoginCheck(platform));
+}));
 
 /* SPA fallback */
 app.use((req, res, next) => {

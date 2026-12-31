@@ -23,7 +23,7 @@ export async function updateRunnerPill(el) {
     const isHarness = r.mode === 'qianzhi_harness';
     const dotCls = r.ready ? 'on' : 'warn';
     const label = isHarness
-      ? (r.ready ? '商业 Harness · 已连' : '商业 Harness · 待配')
+      ? (r.ready ? `Qianzhi-Harness · 就绪` : `Qianzhi-Harness · 待配 API`)
       : (r.ready ? `本机 ${r.cli_provider.toUpperCase()} · 已就绪` : `CLI ${r.cli_provider.toUpperCase()} · 未连接`);
     el.innerHTML = `<i class="r-dot ${dotCls}"></i><span>${esc(label)}</span>`;
     el.classList.toggle('is-ready', Boolean(r.ready));
@@ -127,20 +127,53 @@ export async function openRunnerCenter(afterChange) {
       </div>`;
     }).join('');
 
+    const hInfo = cfg.harness || {};
     container.innerHTML = `
       <div class="mode-grid">
         <div class="mode-card ${isLocal ? 'active' : ''}" data-pick-mode="local_cli">
-          <div class="mode-title"><span>⚡ 本机强脑模式</span>${isLocal ? badge('使用中', 'b-primary') : ''}</div>
-          <div class="mode-desc">直接调用本机顶级通用 CLI（AGY / GPT Codex）与全套本地 Skills，零重复造轮子，自用天花板。</div>
+          <div class="mode-title"><span>⚡ 本机强脑 CLI</span>${isLocal ? badge('使用中', 'b-primary') : ''}</div>
+          <div class="mode-desc">直接调用本机已装的 AGY / GPT Codex CLI 与全套本地 Skills，自用算力天花板。</div>
         </div>
         <div class="mode-card ${!isLocal ? 'active' : ''}" data-pick-mode="qianzhi_harness">
-          <div class="mode-title"><span>🏢 商业托管模式</span>${!isLocal ? badge('使用中', 'b-primary') : ''}</div>
-          <div class="mode-desc">切换至 qianzhi-harness 多 Agent 编排引擎，面向客户商业交付，免装本地 CLI，自带审计与权限治理。</div>
+          <div class="mode-title"><span>🧠 内嵌 Qianzhi-Harness SDK</span>${!isLocal ? badge('使用中', 'b-primary') : ''}</div>
+          <div class="mode-desc">无需装 AGY/Codex CLI，直接进程内跑自家 Qianzhi-Harness SDK + 用户自带大模型 API（支持 5 层护栏与 SQLite 断点）。</div>
         </div>
       </div>
 
+      <div class="rc-box" style="margin-bottom:14px;${!isLocal ? 'border-color:var(--primary);background:#FFFBF7' : ''}">
+        <div class="rc-sec-head" style="margin-bottom:8px">
+          <b>内嵌 Qianzhi-Harness SDK（零 CLI · 自带大模型 API）</b>
+          <div style="display:flex;gap:6px;align-items:center">
+            ${hInfo.available ? badge(`SDK v${hInfo.version || '0.4'}`, 'b-green') : badge('SDK 未安装', 'b-rose')}
+            ${hInfo.llmReady ? badge(`${hInfo.llmModel || '模型就绪'}`, 'b-sky') : badge('待配模型 API Key', 'b-amber')}
+          </div>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:10px;line-height:1.6">
+          模型凭据直接复用右上角 <b>「设置 → ① 写作模型」</b> 里填写的 Base URL / Model / API Key（支持 DeepSeek / 智谱 / OpenAI / Ollama 本地模型）。
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:11.5px;color:var(--text-2)">模型约束档位</label>
+          <select id="rc-h-profile" style="width:auto">
+            <option value="balanced" ${(cfg.harness_profile || 'balanced') === 'balanced' ? 'selected' : ''}>balanced（推荐·通用强模型）</option>
+            <option value="guarded" ${cfg.harness_profile === 'guarded' ? 'selected' : ''}>guarded（小模型/严格护栏）</option>
+            <option value="autonomous" ${cfg.harness_profile === 'autonomous' ? 'selected' : ''}>autonomous（旗舰推理模型）</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="rc-h-test">测内嵌 SDK 连通</button>
+          <button class="btn btn-sm" id="rc-open-llm">去配大模型 API Key →</button>
+        </div>
+        <details style="margin-top:10px">
+          <summary style="font-size:11px;color:var(--text-3);cursor:pointer">高级：可选切换至企业远端 qianzhi-harness 地址（留空即走本地内嵌 SDK）</summary>
+          <div style="display:grid;grid-template-columns:1.5fr 1fr auto;gap:8px;align-items:center;margin-top:8px">
+            <input type="text" id="rc-h-url" value="${esc(cfg.harness_url || '')}" placeholder="留空=内嵌 SDK；填地址=远端 http://.../api/runs">
+            <input type="password" id="rc-h-tok" autocomplete="off" placeholder="${cfg.harness_has_token ? '已存 Token，留空不改' : 'Bearer Token（可选）'}">
+            <button class="btn btn-sm" id="rc-h-save">保存</button>
+          </div>
+        </details>
+        <div class="cli-probe" id="probe-harness" style="margin-top:6px"></div>
+      </div>
+
       <div class="rc-sec-head">
-        <b>本机 CLI 连接状态</b>
+        <b>本机 CLI 连接状态（可选强脑）</b>
         <button class="btn btn-sm" id="rc-rescan">重新扫描本机 CLI</button>
       </div>
       <div class="cli-grid">${cliCards}</div>
@@ -154,19 +187,6 @@ export async function openRunnerCenter(afterChange) {
           <input type="text" id="rc-root-input" value="${esc(cfg.studio_root || '')}" style="flex:1">
           <button class="btn btn-sm" id="rc-save-root">保存路径</button>
         </div>
-      </div>
-
-      <div class="rc-box" style="margin-top:12px;${isLocal ? 'opacity:.85' : 'border-color:var(--primary)'}">
-        <div class="rc-sec-head" style="margin-bottom:8px">
-          <b>商业化 qianzhi-harness 接入（切商业模式时生效）</b>
-          ${cfg.harness_url ? badge('已填地址', 'b-green') : badge('待配置', 'b-neutral')}
-        </div>
-        <div style="display:grid;grid-template-columns:1.5fr 1fr auto;gap:8px;align-items:center">
-          <input type="text" id="rc-h-url" value="${esc(cfg.harness_url || '')}" placeholder="http://127.0.0.1:8090/api/runs">
-          <input type="password" id="rc-h-tok" autocomplete="off" placeholder="${cfg.harness_has_token ? '已存 Token，留空不改' : 'Bearer Token（可选）'}">
-          <button class="btn btn-sm" id="rc-h-save">保存并测通</button>
-        </div>
-        <div class="cli-probe" id="probe-harness"></div>
       </div>
     `;
 
@@ -258,20 +278,41 @@ export async function openRunnerCenter(afterChange) {
       syncTop();
     });
 
+    container.querySelector('#rc-h-profile')?.addEventListener('change', async (e) => {
+      await api.post('/settings', { 'runner.harness_profile': e.target.value });
+      toast(`已切换内嵌 Harness 档位：${e.target.value}`);
+    });
+
+    container.querySelector('#rc-open-llm')?.addEventListener('click', () => {
+      modal.close();
+      document.getElementById('settings')?.click();
+    });
+
+    const runHarnessProbe = async () => {
+      const outEl = container.querySelector('#probe-harness');
+      if (outEl) outEl.innerHTML = '<span class="muted">正在通过内嵌 Qianzhi-Harness SDK 实测你的大模型 API…</span>';
+      try {
+        const r = await api.post('/runner/test', { mode: 'qianzhi_harness' });
+        if (outEl) {
+          outEl.innerHTML = r.ok
+            ? `<span style="color:#2E9E6B">✅ 已连通 (${r.ms}ms · ${esc(r.reply)})</span>`
+            : `<span style="color:#D2453C">❌ ${esc(r.error)}</span>`;
+        }
+        if (r.ok) toast('内嵌 Qianzhi-Harness SDK 连通成功');
+      } catch (err) {
+        if (outEl) outEl.innerHTML = `<span style="color:#D2453C">❌ ${esc(err.message)}</span>`;
+      }
+    };
+
+    container.querySelector('#rc-h-test')?.addEventListener('click', runHarnessProbe);
+
     container.querySelector('#rc-h-save')?.addEventListener('click', async () => {
       const url = container.querySelector('#rc-h-url').value.trim();
       const tok = container.querySelector('#rc-h-tok').value.trim();
       const patch = { 'runner.harness_url': url };
       if (tok) patch['runner.harness_token'] = tok;
       await api.post('/settings', patch);
-      const outEl = container.querySelector('#probe-harness');
-      if (outEl) outEl.innerHTML = '<span class="muted">探测中…</span>';
-      const r = await api.post('/runner/test', { mode: 'qianzhi_harness' });
-      if (outEl) {
-        outEl.innerHTML = r.ok
-          ? `<span style="color:#2E9E6B">✅ 已连通 (${r.ms}ms · ${esc(r.reply)})</span>`
-          : `<span style="color:#D2453C">❌ ${esc(r.error)}</span>`;
-      }
+      toast(url ? '已保存远端 Harness 地址' : '已切回本地内嵌 Qianzhi-Harness SDK');
       await paint(true);
       syncTop();
     });
