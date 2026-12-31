@@ -1334,6 +1334,7 @@ async function multiStagePublish(body = {}) {
   }
   const videoPath = String(body.videoPath || '').trim();
   const coverPath = String(body.coverPath || '').trim();
+  const coverPathVert = String(body.coverPathVert || '').trim();
   const srtPath = String(body.srtPath || '').trim();
   const title = String(body.title || '').trim();
   const shortTitle = String(body.shortTitle || '').trim();
@@ -1482,12 +1483,58 @@ async function multiStagePublish(body = {}) {
     if (r && typeof r === 'object') fillRes = r;
   } catch { /* 容错 */ }
 
-  // YouTube 支持直接把 16:9 封面传进 #file-loader
+  // 封面自动上传：YouTube 直接传 #file-loader；抖音在 .semi-modal-content 内连传 4:3 横封 + 3:4 竖封并点完成
   let uploadedCover = false;
   if (platform === 'youtube' && coverPath && fs.existsSync(coverPath)) {
     try {
       await oc(['--profile', profile, 'browser', '--session', sess, 'upload', '#file-loader', coverPath], 30000);
       uploadedCover = true;
+    } catch {}
+  } else if (platform === 'douyin' && uploadedVideo && coverPath && fs.existsSync(coverPath)) {
+    try {
+      await evalJs(sess, `(() => {
+        const card = Array.from(document.querySelectorAll('[class*="coverControl"]')).find(c => (c.innerText||'').includes('横封面4:3'));
+        if (card) (card.querySelector('[class*="cover-Jg3T4p"], [class*="filter-"], [class*="cover-"]') || card).click();
+      })()`, 15000, '', profile);
+      await sleep(1200);
+      const uploadDouyinModalFile = async (filePath) => {
+        await evalJs(sess, `(() => {
+          const t = Array.from(document.querySelectorAll('div, span')).find(e => e.children.length === 0 && (e.innerText||'').trim() === '上传封面');
+          if (t) t.click();
+        })()`, 15000, '', profile);
+        await sleep(700);
+        const idx = await evalJs(sess, `(() => {
+          const ins = Array.from(document.querySelectorAll('input[type="file"][accept*="image"]'));
+          let i = ins.findIndex(el => /点击上传|拖拽文件/.test(el.parentElement?.innerText || '') && el.className.includes('semi-upload-hidden-input') && !el.className.includes('replace'));
+          if (i < 0) i = ins.findIndex(el => /点击上传|拖拽文件/.test(el.parentElement?.innerText || ''));
+          return i;
+        })()`, 15000, '', profile);
+        if (typeof idx === 'number' && idx >= 0) {
+          await oc(['--profile', profile, 'browser', '--session', sess, 'upload', '--nth', String(idx), 'input[type="file"][accept*="image"]', filePath], 30000);
+          await sleep(2400);
+          return true;
+        }
+        return false;
+      };
+      const okH = await uploadDouyinModalFile(coverPath);
+      if (coverPathVert && fs.existsSync(coverPathVert)) {
+        await evalJs(sess, `(() => {
+          const m = document.querySelector('.semi-modal-content, [role="dialog"]') || document;
+          const t = Array.from(m.querySelectorAll('span, div, button')).find(e => e.children.length === 0 && (e.innerText||'').trim() === '设置竖封面');
+          if (t) t.click();
+        })()`, 15000, '', profile);
+        await sleep(900);
+        await uploadDouyinModalFile(coverPathVert);
+      }
+      if (okH) {
+        await evalJs(sess, `(() => {
+          const m = document.querySelector('.semi-modal-content, [role="dialog"]') || document;
+          const btn = Array.from(m.querySelectorAll('button')).find(b => /^(完成|确定)$/.test((b.innerText||'').trim()) && !b.disabled);
+          if (btn) btn.click();
+        })()`, 15000, '', profile);
+        await sleep(1200);
+        uploadedCover = true;
+      }
     } catch {}
   }
 
