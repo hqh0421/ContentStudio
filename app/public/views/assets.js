@@ -33,8 +33,10 @@ function sampleStatusBadge(s) {
   return badge(s.status, 'b-neutral');
 }
 
-function samplesBody(items, bridge) {
-  const bridgeOk = bridge.available && bridge.tools && Object.values(bridge.tools).every(Boolean);
+function samplesBody(items, bridge = {}) {
+  const missing=['ytDlp','whisper','model','ffmpeg','ffprobe'].filter(k=>bridge.tools?.[k]!==true);
+  const bridgeOk = bridge.available === true && !missing.length;
+  const importEnabled=bridgeOk&&!bridge.running;
   const rows = items.map(s => `
     <tr>
       <td class="title-cell"><span>${esc(s.title || s.bvid || ('#' + s.id))}</span>
@@ -60,11 +62,14 @@ function samplesBody(items, bridge) {
         <input type="file" id="s-file" accept=".mp4,.m4v,.mov,.webm,.flv,.ts,.m4a,.mp3,.aac,.wav,.flac,.ogg" style="display:none">
       </div>
       <div class="toolbar-right">
-        <span class="muted" style="margin-right:10px">媒体桥：${bridgeOk ? '在线' : bridge.available ? '工具不齐' : '未启动'}</span>
-        <button class="btn btn-sm" id="s-upload" ${bridgeOk ? '' : 'disabled'} title="上传本机音视频文件（抖音/小红书/视频号的录屏或已保存文件）">上传文件转写</button>
-        <button class="btn btn-primary btn-sm" id="s-import" ${bridgeOk ? '' : 'disabled'}>代下并转写</button>
+        <span class="muted" style="margin-right:10px">媒体桥：${bridgeOk ? (bridge.running?'转写中':'在线') : bridge.available ? '工具不齐' : '未启动'}</span>
+        ${!bridge.available&&bridge.canStart ? '<button class="btn btn-sm" id="s-start-bridge">启动本地媒体桥</button>' : ''}
+        <button class="btn btn-sm" id="s-check-bridge">检测媒体桥</button>
+        <button class="btn btn-sm" id="s-upload" ${importEnabled ? '' : 'disabled'} title="上传本机音视频文件（抖音/小红书/视频号的录屏或已保存文件）">上传文件转写</button>
+        <button class="btn btn-primary btn-sm" id="s-import" ${importEnabled ? '' : 'disabled'}>代下并转写</button>
       </div>
     </div>
+    ${!bridge.available ? `<div class="notice">现有样本仍可查看。新导入暂不可用：${esc(bridge.error||'媒体桥未连接。')}</div>` : !bridgeOk ? `<div class="notice">缺少本地工具：${esc(missing.join('、'))}。现有样本仍可查看。</div>` : ''}
     <div class="view-note" style="margin-bottom:10px">
       B 站链接由平台代下（yt-dlp + whisper small-q5_1 本地转写，音频不出本机）；其他平台的视频请录屏或保存后点「上传文件转写」。
       一次只跑一个任务。转写稿先纠错（修同音字 + 繁转简）再写拆解卡更准；确认后的卡才能被选题与初稿引用。
@@ -104,15 +109,15 @@ export async function openSampleDetail(id, refresh) {
     ${c ? `<div class="field"><label>拆解卡（${c.status === 'confirmed' ? '已确认 ' + esc(c.confirmed_at || '') : '待确认'}）</label>
       <div style="max-height:330px;overflow:auto;border:1px solid var(--line,#e5e5e5);border-radius:8px;padding:10px">${renderCardBody(c.card)}</div></div>`
       : '<div class="notice">还没有拆解卡。左侧点「写拆解卡」由模型按转写稿生成，确认后才能被选题与初稿引用。</div>'}
-    ${t ? `<div class="field"><label>转写稿（${t.cleaned ? '已纠错' : '原始'} · ${t.engine} · ${(t.raw_text || '').length} 字）</label>
-      <textarea readonly id="s-transcript" style="width:100%;height:220px;font-size:12px">${esc(t.cleaned || t.raw_text || '')}</textarea></div>`
+    ${t ? `<div class="field"><label>转写稿（${t.clean_text != null ? '已纠错' : '原始'} · ${esc(t.engine)} · ${(t.raw_text || '').length} 字）</label>
+      <textarea readonly id="s-transcript" style="width:100%;height:220px;font-size:12px">${esc(t.clean_text ?? t.raw_text ?? '')}</textarea></div>`
       : '<div class="notice">还没有转写稿。</div>'}
     <div style="text-align:right">
-      ${t && !t.cleaned ? '<button class="btn btn-sm" id="s-clean">GLM 纠错 + 繁转简</button>' : ''}
+      ${t && t.clean_text == null ? '<button class="btn btn-sm" id="s-clean">GLM 纠错 + 繁转简</button>' : ''}
       ${c && c.status === 'draft' ? '<button class="btn btn-primary btn-sm" id="s-confirm">确认这张卡</button>' : ''}
-      <button class="btn btn-sm" data-ok>关闭</button>
+      <button class="btn btn-sm" data-close>关闭</button>
     </div>`;
-  const modal = openModal({ title: s.title || s.bvid || ('样本 #' + s.id), sub: '爆款样本', body, okText: '关闭', cancelText: '关闭', width: 720 });
+  const modal = openModal({ title: esc(s.title || s.bvid || ('样本 #' + s.id)), sub: '爆款样本', body, okText: '关闭', cancelText: '关闭', width: 720 });
   modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
   modal.wrap.querySelector('#s-clean')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -131,6 +136,13 @@ export async function openSampleDetail(id, refresh) {
 }
 
 function bindSamples(root, refresh) {
+  root.querySelector('#s-check-bridge')?.addEventListener('click',refresh);
+  root.querySelector('#s-start-bridge')?.addEventListener('click',async e=>{
+    const btn=e.currentTarget;btn.disabled=true;btn.textContent='启动中…';
+    try{const r=await api.post('/media/start',{});toast(r.available?'媒体桥已启动':r.error||'媒体桥启动失败',r.available?'ok':'err');refresh();}
+    catch(err){toast(err.message,'err');btn.disabled=false;btn.textContent='启动本地媒体桥';}
+  });
+
   root.querySelector('#s-upload')?.addEventListener('click', () => root.querySelector('#s-file')?.click());
   root.querySelector('#s-file')?.addEventListener('change', async (e) => {
     const input = e.target;
@@ -166,7 +178,7 @@ function bindSamples(root, refresh) {
     } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = '代下并转写'; }
   });
 
-  root.querySelectorAll('[data-s-view]').forEach(el => el.addEventListener('click', () => openSampleDetail(el.dataset.sView, refresh)));
+  root.querySelectorAll('[data-s-view]').forEach(el => el.addEventListener('click', () => openSampleDetail(el.dataset.sView, refresh).catch(err=>toast(err.message,'err'))));
 
   root.querySelectorAll('[data-s-clean]').forEach(el => el.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -210,10 +222,10 @@ function scheduleSamplePoll(root, params, ctx) {
     try {
       const { items } = await api.get('/samples');
       const importing = items.filter(s => s.status === 'importing');
-      if (!importing.length || state.tab !== 'samples') return;
+      if (state.tab !== 'samples'||!location.hash.startsWith('#/assets')) return;
       for (const s of importing) await api.get(`/samples/${s.id}/status`);
-      render(root, params, ctx);
-    } catch { /* 轮询失败静默，下轮再试 */ }
+      if(state.tab==='samples'&&location.hash.startsWith('#/assets'))render(root, params, ctx);
+    } catch { if(state.tab==='samples'&&location.hash.startsWith('#/assets'))scheduleSamplePoll(root,params,ctx); }
   }, 3000);
 }
 
@@ -509,8 +521,9 @@ export async function render(root, params, ctx) {
   }
   if (state.tab === 'samples') {
     stopSamplePoll();
-    const [samples, bridge] = await Promise.all([api.get('/samples'), api.get('/media/status')]);
-    body = samplesBody(samples.items, bridge.data);
+    const [samples, bridge] = await Promise.all([api.get('/samples'), api.get('/media/status').catch(()=>({available:false,error:'检测媒体桥失败，请重试。'}))]);
+    if(state.tab!=='samples'||!location.hash.startsWith('#/assets'))return;
+    body = samplesBody(samples.items, bridge);
     root.innerHTML = `${tabs}${body}`;
     const refresh = () => render(root, params, ctx);
     root.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => {

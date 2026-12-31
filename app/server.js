@@ -19,7 +19,7 @@ import {
   IMPORT_DIR, discoverSources, importMetrics
 } from './lib/metrics-csv.js';
 import { mpStatus, mpLogin, mpRefresh, mpProgress, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
-import { mediaStatus } from './lib/media.js';
+import { mediaStatus, startLocalMediaBridge } from './lib/media.js';
 import {
   listSamples, getSample, sampleDetail, startSampleImport, startSampleUpload, pollSampleStatus, sweepExpiredMedia,
   cleanSampleTranscript, generateSampleCard, setCardStatus, deleteSample
@@ -1303,6 +1303,10 @@ app.get('/api/articles/sync-from-wechat/:jobId', (req, res) => {
 
 app.get('/api/media/status', wrap(async (req, res) => {
   res.json(await mediaStatus());
+}));
+
+app.post('/api/media/start',localNativeRequest,wrap(async(req,res)=>{
+  res.json(await startLocalMediaBridge(DATA_DIR));
 }));
 
 app.get('/api/samples', (req, res) => {

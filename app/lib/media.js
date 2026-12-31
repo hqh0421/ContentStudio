@@ -7,7 +7,13 @@
  * 不走境外代理：host.docker.internal 是容器到宿主机的内网地址；
  * yt-dlp 的代理在桥进程内部自行处理（MEDIA_PROXY）。
  */
-const BASE = (process.env.MEDIA_BRIDGE_URL || 'http://host.docker.internal:19827').replace(/\/$/, '');
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+const NATIVE_BASE='http://127.0.0.1:19827';
+const BASE = (process.env.MEDIA_BRIDGE_URL || (process.platform==='win32'?NATIVE_BASE:'http://host.docker.internal:19827')).replace(/\/$/, '');
+const canStartLocal=()=>process.platform==='win32' && BASE===NATIVE_BASE && Boolean(process.env.DATA_DIR);
 const TOKEN = process.env.MEDIA_BRIDGE_TOKEN || 'local-media-bridge-token';
 
 export function mediaBridgeInfo() {
@@ -45,10 +51,40 @@ async function call(path, { method = 'GET', body = null, timeout = 30000 } = {})
 
 /** 媒体桥健康与工具在位探测；不可用时 available:false，不算接口错误。 */
 export async function mediaStatus() {
-  try { return { available: true, ...(await call('/health', { timeout: 8000 })) }; }
-  catch (err) {
-    return { available: false, error: friendly(err), url: BASE };
+  try {
+    const {dataDir,...health}=await call('/health', { timeout: 8000 });
+    if(canStartLocal() && (typeof dataDir!=='string'||path.resolve(dataDir).toLowerCase()!==path.resolve(process.env.DATA_DIR).toLowerCase())){
+      return {available:false,canStart:false,error:'发现的媒体桥与当前应用数据目录不一致，请先关闭旧桥。'};
+    }
+    return { available: true, ...health, canStart:canStartLocal() };
+  } catch (err) {
+    return { available: false, error: friendly(err), url: BASE, canStart:canStartLocal() };
   }
+}
+
+// Desktop-only explicit start: same runtime, same local data volume, fixed loopback.
+let starting=null;
+export function startLocalMediaBridge(dataDir) {
+  if(!canStartLocal()||path.resolve(dataDir)!==path.resolve(process.env.DATA_DIR))
+    return Promise.resolve({available:false,canStart:false,error:'当前部署不支持由桌面平台启动媒体桥。'});
+  if(starting)return starting;
+  starting=(async()=>{
+    const existing=await mediaStatus();
+    if(existing.available||!existing.canStart)return existing;
+    const script=path.join(process.cwd(),'scripts','media-bridge.mjs');
+    if(!fs.existsSync(script))return {available:false,canStart:true,error:'媒体桥组件缺失，请更新安装包。'};
+    try{
+      const p=spawn(process.execPath,[script],{cwd:process.cwd(),env:{...process.env,MEDIA_BRIDGE_PORT:'19827',MEDIA_DATA_DIR:path.resolve(dataDir),MEDIA_BRIDGE_TOKEN:TOKEN},shell:false,windowsHide:true,detached:true,stdio:'ignore'});
+      let failed=false;p.once('error',()=>{failed=true;});p.once('exit',()=>{failed=true;});p.unref();
+      for(let i=0;i<16&&!failed;i++){
+        await new Promise(r=>setTimeout(r,250));
+        const health=await mediaStatus();
+        if(health.available||!health.canStart)return health;
+      }
+    }catch{}
+    return {available:false,canStart:true,error:'媒体桥未能启动，请确认本机 19827 端口和媒体工具可用。'};
+  })().finally(()=>{starting=null;});
+  return starting;
 }
 
 /** 提交拆解任务：{url, transcribe} → 202 {jobId}（busy 时桥回 409，错误原样抛给路由）。 */

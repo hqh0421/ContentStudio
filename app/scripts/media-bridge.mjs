@@ -280,7 +280,7 @@ const server = http.createServer(async (req, res) => {
   if (req.headers['x-bridge-token'] !== TOKEN) return json(401, { error: 'token 不符' });
   const u = new URL(req.url, 'http://127.0.0.1');
   if (req.method === 'GET' && u.pathname === '/health') {
-    return json(200, { ok: true, running: running || null, jobs: jobs.size, tools: { ytDlp: fs.existsSync(YT_DLP), whisper: fs.existsSync(WHISPER), model: fs.existsSync(WHISPER_MODEL), ffmpeg: fs.existsSync(FFMPEG), ffprobe: fs.existsSync(FFPROBE) } });
+    return json(200, { ok: true, dataDir:path.resolve(DATA_DIR), running: running || null, jobs: jobs.size, tools: { ytDlp: fs.existsSync(YT_DLP), whisper: fs.existsSync(WHISPER), model: fs.existsSync(WHISPER_MODEL), ffmpeg: fs.existsSync(FFMPEG), ffprobe: fs.existsSync(FFPROBE) } });
   }
   if (req.method === 'POST' && (u.pathname === '/extract' || u.pathname === '/process-file')) {
     let body = '';
