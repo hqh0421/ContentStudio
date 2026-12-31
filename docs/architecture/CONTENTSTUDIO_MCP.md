@@ -124,3 +124,12 @@ URL, account identifier, raw metadata or credentials are returned. A client
 claiming the option cannot bypass the broker grant. Synthetic host DB tests
 check unauthorized option, cross-platform query, draft/private filtering,
 and no raw data leakage. The sync and original read suites still pass.
+
+Native sync follow-up on hqhsec: with explicit
+`CONTENTSTUDIO_NATIVE_SYNC_FIXTURE=SYNTHETIC-OPENCLI-BRIDGE`, the actual
+Codex app-server discovered `ops_sync_start` and `ops_sync_status` and
+invoked both directly (no model turn). One physical synthetic bridge request
+was made for douyin, the isolated host cache stored 81 views, and repeat start
+returned the same receipt without a second bridge request. This verifies
+actual Codex MCP client -> actual product tool/service -> synthetic bridge
+-> actual host DB, not a real browser/account refresh.

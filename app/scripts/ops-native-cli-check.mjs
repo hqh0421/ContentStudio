@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
+import http from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {createOpsReadBroker,listenOpsReadBroker} from '../lib/ops-tool-broker.js';
 
@@ -17,14 +18,31 @@ const app=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const node=process.execPath, entry=path.join(app,'scripts/contentstudio-mcp.mjs');
 function sub(...p){const full=path.join(root,...p);fs.mkdirSync(full,{recursive:true});return full;}
 const dbdir=sub('db'); process.env.DATA_DIR=dbdir;process.env.DB_PATH=path.join(dbdir,'fixture.db');
+const syncFixture=process.env.CONTENTSTUDIO_NATIVE_SYNC_FIXTURE==='SYNTHETIC-OPENCLI-BRIDGE';
+let fixtureRequests=0,fixtureBridge=null;
+if(syncFixture){
+ fixtureBridge=http.createServer((req,res)=>{
+   if(req.method!=='POST'||req.url!=='/multi/pull'||req.headers['x-bridge-token']!=='fixture-only-bridge'){res.writeHead(403);res.end('{}');return;}
+   let body='';req.on('data',d=>body+=d);req.on('end',()=>{
+     try{assert.deepEqual(JSON.parse(body).platforms,['douyin']);fixtureRequests++;
+       res.writeHead(200,{'Content-Type':'application/json'});
+       res.end(JSON.stringify({ok:true,requested:['douyin'],accounts:[{platform:'douyin',followers:27,post_count:1,total_views:81}],posts:[{platform:'douyin',external_id:'synthetic-post',title:'Synthetic test',views:81}],errors:{}}));
+     }catch{res.writeHead(400);res.end('{}');}
+   });
+ });
+ await new Promise(resolve=>fixtureBridge.listen(0,'127.0.0.1',resolve));
+ process.env.MP_BRIDGE_URL='http://127.0.0.1:'+fixtureBridge.address().port;process.env.MP_BRIDGE_TOKEN='fixture-only-bridge';
+}
 const {db,setSetting}=await import('../lib/db.js');
-const {getMultiOverview}=await import('../lib/multi-platform.js');
+const {getMultiOverview,startScopedMultiSync,getMultiSyncJob}=await import('../lib/multi-platform.js');
 db.prepare("INSERT INTO articles(title,title_norm,status,reads) VALUES ('QA synthetic','native-qa','published',137)").run();
 db.prepare("INSERT INTO metrics_overview(date,cumulative_follows) VALUES ('2026-12-31',43)").run();
 setSetting('sync.full_last_at','2026-12-31 12:00:00');
 let calls=0;
 const broker=createOpsReadBroker({readOverview:()=>{calls++;return getMultiOverview();}});
-const l=await listenOpsReadBroker(broker);
+const sync=syncFixture?(await import('../lib/ops-sync-ledger.js')).createOpsSyncLedger({db,dispatch:startScopedMultiSync,getJob:getMultiSyncJob}):null;
+const syncGrant=sync?sync.issue({platforms:['douyin']}):null;
+const l=await listenOpsReadBroker(broker,{sync});
 function isolated(vendor){
   const home=sub(vendor,'home'),work=sub(vendor,'workspace'),temp=sub(vendor,'temp'),local=sub(vendor,'local'),roaming=sub(vendor,'roaming');
   const env={
@@ -42,7 +60,7 @@ function isolated(vendor){
 }
 const marker='contentstudio_qa_fixture';
 const token=broker.issue({platforms:['wechat'],maxCalls:6});
-const e={CONTENTSTUDIO_MCP_PORT:String(l.port),CONTENTSTUDIO_MCP_GRANT:token};
+const e={CONTENTSTUDIO_MCP_PORT:String(l.port),CONTENTSTUDIO_MCP_GRANT:token,...(syncGrant?{CONTENTSTUDIO_MCP_SYNC_GRANT:syncGrant.token}:{})};
 const config={mcpServers:{[marker]:{command:node,args:[entry],env:e}}};
 function run(command,args,opts,timeout=16000){
  return new Promise(resolve=>{
@@ -62,7 +80,7 @@ async function codexProbe(binary){
   'model = "gpt-5"','model_provider = "fixture"','approval_policy = "never"','sandbox_mode = "read-only"',
   '[model_providers.fixture]','name="Fixture (no inference)"','base_url="http://127.0.0.1:1/v1"','wire_api="responses"',
   '[mcp_servers.'+marker+']','command='+quote(node),'args=['+quote(entry)+']',
-  '[mcp_servers.'+marker+'.env]','CONTENTSTUDIO_MCP_PORT='+quote(e.CONTENTSTUDIO_MCP_PORT),'CONTENTSTUDIO_MCP_GRANT='+quote(token)
+  '[mcp_servers.'+marker+'.env]','CONTENTSTUDIO_MCP_PORT='+quote(e.CONTENTSTUDIO_MCP_PORT),'CONTENTSTUDIO_MCP_GRANT='+quote(token),...(syncGrant?['CONTENTSTUDIO_MCP_SYNC_GRANT='+quote(syncGrant.token)]:[])
  ].join('\n'));
  const p=spawn(binary,['app-server','--listen','stdio://'],{cwd:c.work,env:c.env,shell:false,windowsHide:true,stdio:['pipe','pipe','pipe']});
  p.stderr.resume();
@@ -91,6 +109,18 @@ async function codexProbe(binary){
    const serialized=JSON.stringify(output);
    assert(serialized.includes('137')&&serialized.includes('43')&&serialized.includes('cached_not_live'));
    assert.equal(calls,1);assert(!serialized.includes(token));
+   if(syncFixture){
+     stage='sync-start';assert(JSON.stringify(inv).includes('ops_sync_start')&&JSON.stringify(inv).includes('ops_sync_status'));
+     const invoke=tool=>req('mcpServer/tool/call',{threadId:tid,server:marker,tool,arguments:{}});
+     const started=await invoke('ops_sync_start');assert(JSON.stringify(started).includes(syncGrant.id));
+     stage='sync-status';let result='';
+     for(let i=0;i<30;i++){result=JSON.stringify(await invoke('ops_sync_status'));if(result.includes('"status":"completed"')||result.includes('\"status\":\"completed\"'))break;await new Promise(r=>setTimeout(r,100));}
+     assert(result.includes('completed')&&result.includes(syncGrant.id),'sync not completed');
+     assert.equal(fixtureRequests,1);
+     assert.equal(db.prepare("SELECT views FROM platform_posts WHERE platform='douyin'").get().views,81);
+     stage='sync-replay';await invoke('ops_sync_start');assert.equal(fixtureRequests,1);
+     return {provider:'Codex',discovered:true,called:true,modelTurns:0,metrics:'137 reads / 43 followers',syncCompleted:true,syntheticBridgeRequests:fixtureRequests,cacheViews:81};
+   }
    return {provider:'Codex',discovered:true,called:true,modelTurns:0,metrics:'137 reads / 43 followers'};
  }catch(err){return {provider:'Codex',discovered:stage==='thread'||stage==='call',called:false,stage,error:String(err.message).slice(0,200),modelTurns:0};}
  finally{lines.close();p.stdin.end();p.kill();await new Promise(resolve=>{if(p.exitCode!==null)return resolve();p.once('close',resolve);setTimeout(resolve,1000);});}
@@ -122,4 +152,4 @@ try{
  }
  console.log(JSON.stringify({hostToolCalls:calls,realModelTurns:0}));
  if(failed)process.exitCode=1;
-}finally{await l.close();db.close();try{fs.rmSync(root,{recursive:true,force:true});}catch{console.error('Synthetic fixture cleanup pending');}}
+}finally{await l.close();if(fixtureBridge)await new Promise(resolve=>fixtureBridge.close(resolve));db.close();try{fs.rmSync(root,{recursive:true,force:true});}catch{console.error('Synthetic fixture cleanup pending');}}
