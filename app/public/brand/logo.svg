@@ -1,18 +1,22 @@
-<svg viewBox="0 0 128 128" width="128" height="128" xmlns="http://www.w3.org/2000/svg">
+<svg viewBox="0 0 512 512" width="512" height="512" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="cs-ga" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F06B38"/>
-      <stop offset="55%" stop-color="#E0522D"/>
-      <stop offset="100%" stop-color="#C43B1B"/>
+    <linearGradient id="cs-bg" x1="40" y1="24" x2="472" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7842"/>
+      <stop offset="52%" stop-color="#E65024"/>
+      <stop offset="100%" stop-color="#C23212"/>
     </linearGradient>
-    <linearGradient id="cs-hi" x1="64" y1="4" x2="64" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+    <linearGradient id="cs-rim" x1="256" y1="16" x2="256" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#cs-ga)"/>
-  <rect x="5" y="5" width="118" height="118" rx="27" fill="none" stroke="url(#cs-hi)" stroke-width="2"/>
-  <path d="M44 37.5C44 32.1 49.9 28.8 54.5 31.6L93.5 55.6C97.8 58.3 97.8 64.7 93.5 67.4L54.5 91.4C49.9 94.2 44 90.9 44 85.5V37.5Z" fill="#FFFFFF"/>
-  <path d="M61 48C61.8 55.4 64.6 58.2 72 59C64.6 59.8 61.8 62.6 61 70C60.2 62.6 57.4 59.8 50 59C57.4 58.2 60.2 55.4 61 48Z" fill="#E0522D"/>
-  <circle cx="96" cy="32" r="5.5" fill="#FFE29E"/>
+  <!-- Full-bleed crisp squircle (minimal 16px safe inset on 512px canvas for bold taskbar presence) -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#cs-bg)"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="none" stroke="url(#cs-rim)" stroke-width="8"/>
+  <!-- Bold geometric Play triangle (optically centered) -->
+  <path d="M168 144C168 122 192 108 211 119L378 217C397 228 397 256 378 267L211 365C192 376 168 362 168 340V144Z" fill="#FFFFFF"/>
+  <!-- Crisp high-contrast 4-point AI spark carved inside Play triangle -->
+  <path d="M242 184C246 218 258 230 292 234C258 238 246 250 242 284C238 250 226 238 192 234C226 230 238 218 242 184Z" fill="#E65024"/>
+  <!-- Crisp bright AI star accent at top-right -->
+  <path d="M394 94C396.5 114 404 121.5 424 124C404 126.5 396.5 134 394 154C391.5 134 384 126.5 364 124C384 121.5 391.5 114 394 94Z" fill="#FFE699"/>
 </svg>
