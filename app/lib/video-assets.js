@@ -16,6 +16,7 @@ import { db, getSetting, setSetting, transaction } from './db.js';
 import { studioRoot } from './runner.js';
 import { speechSpans, reviewSuggestion, applyEdits, spokenLines } from '../public/tts-script.js';
 import { resolveDriveCli, checkDriveCli, runCmdCapture, runDriveWithRetry, driveFailureReason } from './drive-cli.js';
+import { getCloudTtsConfig, saveCloudTtsConfig, synthesizeCloudTrack } from './cloud-tts.js';
 
 const ALLOWED_EXT = new Set([
   '.mp4', '.webm', '.mov', '.wav', '.mp3', '.m4a',
@@ -583,6 +584,7 @@ export function listVideoAssets() {
     suggestedRoot: path.join(os.homedir(), 'ContentStudioVault'),
     defaultAspect: '16:9',
     colab: getColabState(root),
+    cloudTts: getCloudTtsConfig(),
     projects,
     outputs,
     demos,
@@ -1084,6 +1086,60 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
     previewUrl,
     report,
     notice
+  };
+}
+
+export { getCloudTtsConfig, saveCloudTtsConfig };
+
+/** 云端 API 一键原声克隆（BYOK，1.0x 原速零压缩，不跳 Colab、无需本机独显） */
+export function runCloudTtsJob(args) { return withVideoOperation(() => runCloudTtsJobImpl(args)); }
+async function runCloudTtsJobImpl({ episodeId = 'ep_next', scriptText = '', voiceId = '', projectSlug = '' } = {}) {
+  const root = path.resolve(studioRoot());
+  const cleanText = String(scriptText || '').trim();
+  if (!cleanText) throw Object.assign(new Error('请先输入口播脚本文本'), { status: 400 });
+  const bound = projectSlug ? boundProject(root, projectSlug) : null;
+  if (bound && spokenLines(bound.script).trim() !== spokenLines(cleanText).trim()) {
+    throw PROJECT_DELETE_ERROR('脚本与已保存工程不一致，请先保存回工程脚本，再合成原声。', 409);
+  }
+  syncStudioVaultToDb();
+  const voice = voiceId
+    ? db.prepare('SELECT * FROM voice_profiles WHERE id = ?').get(voiceId)
+    : db.prepare('SELECT * FROM voice_profiles ORDER BY is_default DESC LIMIT 1').get();
+  if (!voice) throw Object.assign(new Error('声纹库为空，请先同步声纹母带'), { status: 400 });
+
+  const check = await checkScriptPronunciation(cleanText);
+  const { segments } = parseScriptToSegments(spokenLines(cleanText), spokenLines(check.tts_text));
+  if (!segments.length) throw Object.assign(new Error('未解析出有效口播台词段落'), { status: 400 });
+
+  const epSlug = String(episodeId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const jobId = `${epSlug.slice(0, 90)}_cloud_${Date.now().toString(36)}`;
+  const outDir = path.join(root, 'cloud-studio', 'local-assets', 'outputs', 'audio');
+  fs.mkdirSync(outDir, { recursive: true });
+  const outWav = path.join(outDir, `${jobId}.wav`);
+  const refAudioFull = path.resolve(root, voice.file_rel);
+
+  const { report } = await synthesizeCloudTrack({
+    segments,
+    refAudioPath: refAudioFull,
+    refText: voice.ref_text || '',
+    outWavPath: outWav,
+    cwd: root
+  });
+
+  const jobsDir = path.join(root, 'cloud-studio', 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  const binding = { version: 1, jobId, projectSlug: bound ? projectSlug : '', scriptSha256: bound ? bound.scriptSha256 : sha256Text(cleanText) };
+  fs.writeFileSync(path.join(jobsDir, `${jobId}_binding.json`), JSON.stringify(binding, null, 2), 'utf8');
+
+  return {
+    ok: true,
+    jobId,
+    binding,
+    fileName: `${jobId}.wav`,
+    audioUrl: relUrl(root, outWav),
+    voiceName: voice.name,
+    warnings: check.warnings || [],
+    report
   };
 }
 

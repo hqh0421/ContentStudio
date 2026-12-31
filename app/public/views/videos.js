@@ -565,6 +565,7 @@ export async function render(root, params, ctx) {
       </div>`).join('');
 
     const colab = data.colab || {};
+    const cloudTts = data.cloudTts || {};
     const projOpts = data.projects.map(p => `<option value="${esc(p.slug)}">${esc(p.episodeId)} · ${esc(p.title.slice(0, 22))}</option>`).join('');
     bodyHtml = card('创始人声纹库（vault/voices · 已持久化入 SQLite）', `支持在线试听、切换默认母带与上传新录音（.wav / .mp3 / .m4a）`, `
       <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
@@ -572,20 +573,25 @@ export async function render(root, params, ctx) {
         <input type="file" id="v-voice-file" accept=".wav,.mp3,.m4a" hidden>
       </div>
       <div class="vh-voice-grid">${vCards || empty('暂无声纹母带')}</div>
-    `) + card('Colab T4 原声克隆闭环（平台一键同步 → 直接跳转 Colab → 安全换音预览）', '免费借 Google Colab T4 显卡用你的真实声纹合成口播，无需本机独显；生成独立 16:9 换音预览，不覆盖母版', `
+    `) + card('原声克隆双通道（免费 Colab T4 / 极速云端 API · 统一 1.0× 原速零压缩）', '免费方案走 Google Colab T4（零费用）；追求一键直出可配置自己的云端声音克隆 API（硅基流动 / Fish Audio / 阿里云百炼 / 自建）', `
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--surface-2,#faf7f2);border:1px solid var(--line,#e7e2da);border-radius:10px">
-        <span style="font-size:12px;font-weight:700">当前 Colab 任务：</span>
+        <span style="font-size:12px;font-weight:700">通道 A · 免费 Colab T4：</span>
         <code>${esc(colab.currentJobId || '未生成')}</code>
         ${colab.driveReady ? badge('Drive 目录已配置', 'b-green') : badge('Drive 未配置', 'b-amber')}
         <span id="drive-auth-badge" class="badge b-amber">正在检测授权</span>
         <button class="btn btn-sm" id="drive-connect-btn" disabled>连接 Google Drive</button>
         <button class="btn btn-sm" id="drive-check-btn">检测连接</button>
         <div id="drive-auth-note" class="muted" style="flex-basis:100%;font-size:12px" role="status"></div>
-        <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-          ${colab.notebookUrl
-            ? `<a class="btn btn-primary btn-sm" id="colab-jump-top" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">🚀 直接跳转 Google Colab T4 ↗</a>`
-            : `<button class="btn btn-sm" id="colab-cfg-btn">配置 Colab 链接</button>`}
-          ${colab.notebookUrl ? `<button class="btn btn-sm" id="colab-cfg-btn" title="修改或替换为自己的 Colab Notebook 链接">改链接</button>` : ''}
+        <div style="flex-basis:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--line,#e2dbd0)">
+          <span style="font-size:12px;font-weight:700">通道 B · 云端 API（BYOK）：</span>
+          ${cloudTts.ready ? badge(`已就绪 · ${cloudTts.label.split(' ')[0]}`, 'b-green') : badge('未配置（可选）', 'b-neutral')}
+          <button class="btn btn-sm" id="cloud-tts-cfg-btn">⚙️ 配置云端 API</button>
+          <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
+            ${colab.notebookUrl
+              ? `<a class="btn btn-primary btn-sm" id="colab-jump-top" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">🚀 跳转免费 Colab T4 ↗</a>`
+              : `<button class="btn btn-sm" id="colab-cfg-btn">配置 Colab 链接</button>`}
+            ${colab.notebookUrl ? `<button class="btn btn-sm" id="colab-cfg-btn" title="修改或替换为自己的 Colab Notebook 链接">改链接</button>` : ''}
+          </div>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1.2fr 0.8fr 1fr;gap:10px;margin-bottom:10px">
@@ -601,12 +607,13 @@ export async function render(root, params, ctx) {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn btn-sm" id="tts-save-script-btn" title="把当前编辑的口播文本直接写回所选工程的 script.md">💾 保存回工程脚本</button>
         <button class="btn btn-sm" id="tts-check-btn">🔍 多音字预检</button>
-        <button class="btn btn-primary btn-sm" id="tts-job-btn">① 生成任务单并同步 Drive</button>
+        <button class="btn btn-primary btn-sm" id="tts-job-btn">① 免费 Colab：同步 Drive</button>
         ${colab.notebookUrl
-          ? `<a class="btn btn-sm" id="colab-jump-btn" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">② 跳转 Colab T4 运行 ↗</a>`
+          ? `<a class="btn btn-sm" id="colab-jump-btn" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">② 跳转 Colab 运行 ↗</a>`
           : ''}
-        <button class="btn btn-sm" id="colab-pull-btn">③ 从 Drive 拉回原声试听</button>
-        <button class="btn btn-sm" id="colab-remix-btn" title="拉回原声并生成独立 16:9 换音预览，母版不变">🎬 生成 16:9 换音预览</button>
+        <button class="btn btn-sm" id="colab-pull-btn">③ 从 Drive 拉回原声</button>
+        <button class="btn btn-sm" id="colab-remix-btn" title="拉回原声并生成独立 16:9 换音预览，母版不变">🎬 16:9 换音预览</button>
+        <button class="btn btn-sm" id="cloud-tts-run-btn" title="调用已配置的云端声音克隆 API 一键直出 1.0× 原声">⚡ 云端 API 一键直出</button>
       </div>
       ${colab.localAudioUrl ? `<div style="margin-top:10px;padding:8px 10px;border:1px solid var(--line,#e7e2da);border-radius:8px;font-size:12px">
         <div style="margin-bottom:4px"><b>最近已拉回原声：</b><code>${esc(colab.currentJobId)}.wav</code></div>
@@ -928,8 +935,76 @@ export async function render(root, params, ctx) {
     } catch (err) { toast(err.message, 'err'); }
     finally { btn.disabled = false; btn.textContent = label; }
   };
-  root.querySelector('#colab-pull-btn')?.addEventListener('click', (e) => doPullColab(false, e.currentTarget, '③ 从 Drive 拉回原声试听'));
-  root.querySelector('#colab-remix-btn')?.addEventListener('click', (e) => doPullColab(true, e.currentTarget, '🎬 生成 16:9 换音预览'));
+  root.querySelector('#colab-pull-btn')?.addEventListener('click', (e) => doPullColab(false, e.currentTarget, '③ 从 Drive 拉回原声'));
+  root.querySelector('#colab-remix-btn')?.addEventListener('click', (e) => doPullColab(true, e.currentTarget, '🎬 16:9 换音预览'));
+
+  // Cloud Voice-Cloning API (BYOK) config & 1-click synthesis
+  root.querySelector('#cloud-tts-cfg-btn')?.addEventListener('click', () => {
+    const ct = data.cloudTts || {};
+    const presets = ct.presets || [];
+    const modal = openModal({
+      title: '配置云端原声克隆 API（BYOK · 可选加速通道）',
+      sub: '与免费 Google Colab T4 共存：不填则默认走免费 Colab；填了自己的 API Key 后可一键 5 秒直出 1.0× 原声',
+      okText: '保存云端配置',
+      width: 600,
+      body: `
+        <div class="field"><label>服务商预设</label>
+          <select id="ct-provider">${presets.map(p => `<option value="${esc(p.id)}" ${p.id === ct.provider ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
+          <span class="hint" id="ct-hint">${esc(presets.find(p => p.id === ct.provider)?.hint || '')}</span>
+        </div>
+        <div class="field"><label>接口地址（Base URL）</label><input id="ct-url" value="${esc(ct.baseUrl || '')}"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="field"><label>模型名（Model）</label><input id="ct-model" value="${esc(ct.model || '')}"></div>
+          <div class="field"><label>音色 ID（硅基流动留空即零样本直传母带）</label><input id="ct-vid" value="${esc(ct.voiceId || '')}" placeholder="可选，Fish/百炼需填"></div>
+        </div>
+        <div class="field"><label>API Key（仅存本机 SQLite）</label><input type="password" id="ct-key" value="${ct.hasApiKey ? '__KEEP__' : ''}" placeholder="粘贴你的服务商 API Key"></div>
+      `,
+      onOk: async wrap => {
+        await api.post('/video-assets/tts/cloud-config', {
+          provider: wrap.querySelector('#ct-provider').value,
+          baseUrl: wrap.querySelector('#ct-url').value.trim(),
+          model: wrap.querySelector('#ct-model').value.trim(),
+          voiceId: wrap.querySelector('#ct-vid').value.trim(),
+          apiKey: wrap.querySelector('#ct-key').value
+        });
+        toast('云端原声 API 配置已保存');
+        refresh();
+      }
+    });
+    modal.wrap.querySelector('#ct-provider')?.addEventListener('change', (e) => {
+      const p = presets.find(x => x.id === e.currentTarget.value);
+      if (!p) return;
+      modal.wrap.querySelector('#ct-url').value = p.baseUrl;
+      modal.wrap.querySelector('#ct-model').value = p.model;
+      modal.wrap.querySelector('#ct-hint').textContent = p.hint || '';
+    });
+  });
+  root.querySelector('#cloud-tts-run-btn')?.addEventListener('click', async (e) => {
+    const scriptText = root.querySelector('#tts-input')?.value.trim();
+    if (!scriptText) return toast('请先选择工程或输入口播稿', 'err');
+    if (!data.cloudTts?.ready) {
+      toast('请先点上方「⚙️ 配置云端 API」填写你的 API Key', 'err');
+      root.querySelector('#cloud-tts-cfg-btn')?.click();
+      return;
+    }
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = '云端原声合成中…';
+    try {
+      const r = await api.post('/video-assets/tts/cloud-synthesize', {
+        episodeId: root.querySelector('#tts-ep')?.value.trim() || 'ep_next',
+        projectSlug: root.querySelector('#tts-proj')?.value || '',
+        voiceId: root.querySelector('#tts-voice')?.value || '',
+        scriptText
+      });
+      activeColabJobId = r.jobId;
+      currentBinding = r.binding || null;
+      toast(`云端 1.0× 原声已合成：${r.report?.total_duration || ''}s`);
+      ttsBox.innerHTML = `<div class="run-done">
+        <b>云端 API 1.0× 原声合成完成：</b><code>${esc(r.fileName)}</code>（${esc(r.report?.total_duration || '')}s · ${r.report?.segments?.length || 0} 句 · 引擎 ${esc(r.report?.engine || '')}）
+        <audio controls autoplay src="${esc(r.audioUrl)}" style="width:100%;height:36px;margin-top:8px"></audio>
+      </div>`;
+    } catch (err) { toast(err.message, 'err'); }
+    finally { btn.disabled = false; btn.textContent = '⚡ 云端 API 一键直出'; }
+  });
 
   // Avatar quick dispatch
   root.querySelector('#av-gen-cover')?.addEventListener('click', () => {

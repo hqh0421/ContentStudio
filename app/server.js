@@ -45,7 +45,7 @@ import {
 import {
   listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
-  saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative, deleteVideoProject, listProjectRecordings, saveProjectRecording, resolveProjectRecording
+  saveColabConfig, pullColabAudio, getCloudTtsConfig, saveCloudTtsConfig, runCloudTtsJob, initStudioWorkspace, browseFolderNative, deleteVideoProject, listProjectRecordings, saveProjectRecording, resolveProjectRecording
 } from './lib/video-assets.js';
 import { publicDriveConnection, startDriveConnection } from './lib/drive-cli.js';
 import { openPreferredBrowser } from './lib/preferred-browser.js';
@@ -1944,6 +1944,24 @@ app.post('/api/video-assets/tts/prepare-job', wrap(async (req, res) => {
     voiceId: b.voiceId,
     projectSlug: b.projectSlug,
     syncDrive: b.syncDrive !== false
+  }));
+}));
+
+app.get('/api/video-assets/tts/cloud-config', (req, res) => {
+  res.json({ ok: true, cloudTts: getCloudTtsConfig() });
+});
+
+app.post('/api/video-assets/tts/cloud-config', wrap(async (req, res) => {
+  res.json({ ok: true, cloudTts: saveCloudTtsConfig(req.body || {}) });
+}));
+
+app.post('/api/video-assets/tts/cloud-synthesize', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(await runCloudTtsJob({
+    episodeId: b.episodeId,
+    scriptText: b.scriptText,
+    voiceId: b.voiceId,
+    projectSlug: b.projectSlug
   }));
 }));
 
