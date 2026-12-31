@@ -66,3 +66,18 @@ External Agent -> ContentStudio MCP -> explicit scoped host tool -> existing
 service; ContentStudio -> selected Agent/CLI -> same MCP tool. No duplicate
 implementation of platform scraping. Release and installed hotpatch only
 after host/user/UI boundaries and actual client interaction pass.
+
+### Real native CLI discovery probe (H, 2026-12-31)
+
+Separate `app/scripts/ops-native-cli-check.mjs` requires
+`CONTENTSTUDIO_NATIVE_CLI_FIXTURE=SYNTHETIC-MCP-NO-MODEL` plus explicitly
+selected fixture CLI paths. It builds disposable HOME/config/workspace and
+SQLite records; no existing client profile, account credentials or model
+turn is used. On H, actual desktop-bundled Codex app-server discovered
+the tool and called it directly, returning 137 reads and 43 followers, with
+exactly one host tool call. Actual AGY listed the configured stdio entry as
+enabled; actual WorkBuddy Code listed the entry as Connected using its
+isolated CODEBUDDY_CONFIG_DIR. These last two results are discovery/connection
+evidence, not proof of a model choosing or invoking the tool. No actual
+OpenCLI refresh or real account data was used. Real vendor agent-driven
+calls and active refresh need separate scoped acceptance and user consent.
