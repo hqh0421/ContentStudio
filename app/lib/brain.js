@@ -111,6 +111,17 @@ export function deleteConversation(id) {
   const cid = Number(id);
   if (!conversationExists(cid)) { const e = new Error(`会话 #${cid} 不存在`); e.status = 404; throw e; }
   const del = transaction(() => {
+    const runningTask = db.prepare("SELECT 1 FROM tasks WHERE conversation_id = ? AND status IN ('queued', 'running', 'awaiting_confirmation') LIMIT 1").get(cid);
+    const runningCli = db.prepare(`
+      SELECT 1 FROM messages m JOIN runner_jobs j
+      ON j.id = json_extract(CASE WHEN json_valid(m.payload_json) THEN m.payload_json ELSE '{}' END, '$.runner_job_id')
+      WHERE m.conversation_id = ? AND j.status = 'running' LIMIT 1
+    `).get(cid);
+    if (runningTask || runningCli) {
+      const e = new Error('该对话仍有任务正在执行，请先停止或等待任务结束');
+      e.status = 409;
+      throw e;
+    }
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(cid);
     db.prepare('DELETE FROM conversations WHERE id = ?').run(cid);
   });

@@ -387,7 +387,7 @@ body.route-chat .content { flex: 1 1 auto; min-height: 0; padding: 0; overflow: 
 
 body.route-chat .chat-layout {
   flex: 1 1 auto; min-height: 0; height: 100%;
-  display: flex; position: relative; overflow: hidden; gap: 0;
+  display: flex; align-items: stretch; position: relative; overflow: hidden; gap: 0;
 }
 body.route-chat .chat-main {
   flex: 1 1 auto; min-width: 0; height: 100%; min-height: 0;
@@ -460,7 +460,7 @@ body.route-chat .chat-hero p { max-width: 460px; line-height: 1.65; }
 
 /* 历史与任务侧滑抽屉：默认收起不占画布，点右上角展开；DOM 常驻保证后台轮询与测试稳定 */
 .chat-drawer {
-  width: 0; flex: 0 0 auto; overflow: hidden; opacity: 0; pointer-events: none;
+  width: 0; flex: 0 0 auto; height: 100%; min-height: 0; overflow: hidden; opacity: 0; pointer-events: none;
   border-left: 0 solid var(--line); background: #FFFDF9;
   display: flex; flex-direction: column;
   transition: width .2s ease, opacity .16s ease;
@@ -475,8 +475,31 @@ body.route-chat .chat-hero p { max-width: 460px; line-height: 1.65; }
   font-size: 12.5px; color: var(--text);
 }
 .chat-drawer-body {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior-y: contain; scrollbar-gutter: stable;
   padding: 14px; display: flex; flex-direction: column; gap: 16px;
+}
+.chat-drawer-body > * { flex: 0 0 auto; }
+.chat-history-row { gap: 2px; padding: 2px 4px; }
+.chat-history-select, .chat-history-delete {
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+  border-radius: 6px; font: inherit;
+}
+.chat-history-select {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center;
+  gap: 8px; text-align: left; padding: 6px 4px;
+}
+.chat-history-select:hover { background: rgba(60,42,30,.045); }
+.chat-history-count { font-size: 10.5px; flex: 0 0 auto; }
+.chat-history-delete {
+  flex: 0 0 28px; height: 28px; display: grid; place-items: center;
+  color: var(--text-3);
+}
+.chat-history-delete:hover, .chat-history-delete:focus-visible {
+  background: rgba(224,82,45,.10); color: #b43421;
+}
+.chat-history-select:focus-visible, .chat-history-delete:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: -2px;
 }
 
 @media (max-width: 1100px) {
@@ -488,6 +511,14 @@ body.route-chat .chat-hero p { max-width: 460px; line-height: 1.65; }
   }
 }
 
+/* Keep the chat viewport bounded when navigation becomes a top bar. */
+@media (max-width: 860px) {
+  body.route-chat .sidebar { height: auto; max-height: 30vh; overflow-y: auto; flex: 0 0 auto; }
+  body.route-chat .main { height: auto; flex: 1 1 0; min-height: 0; }
+  body.route-chat .topbar { padding: 8px 12px; }
+  .chat-subbar { padding: 8px 12px; }
+  .chat-layout.drawer-open .chat-drawer { width: min(300px, 100%); }
+}
 /* ---------- 视频资产金库（声纹 / 形象 / 三规格封面 / 实时分发丸） ---------- */
 .vh-live-row { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
 .vh-plat-pill {

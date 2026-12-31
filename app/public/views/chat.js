@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { esc, renderMd } from '../format.js';
-import { badge, toast } from '../ui.js';
+import { badge, toast, openModal } from '../ui.js';
 import { openSampleDetail } from './assets.js';
 import { loadBrief, briefBlock, briefRail, bindBrief } from './brief.js';
 import { openRunnerCenter, openRunnerLogModal } from '../runnerui.js';
@@ -183,9 +183,14 @@ function railBudget(state) {
 
 function railConversations(convs, activeId) {
   const rows = convs.items.map(c => `
-    <div class="rail-row clickable${c.id === activeId ? ' active' : ''}" data-conv="${c.id}" title="${esc(c.title || '未命名对话')}">
-      <span class="grow">${esc((c.title || '未命名对话').slice(0, 18))}</span>
-      <span class="muted" style="font-size:10.5px;flex:0 0 auto">${c.message_count}条</span>
+    <div class="rail-row chat-history-row${c.id === activeId ? ' active' : ''}">
+      <button type="button" class="chat-history-select" data-conv="${c.id}" title="${esc(c.title || '未命名对话')}" ${c.id === activeId ? 'aria-current="true"' : ''}>
+        <span class="grow">${esc(c.title || '未命名对话')}</span>
+        <span class="muted chat-history-count">${c.message_count}条</span>
+      </button>
+      <button type="button" class="chat-history-delete" data-conv-delete="${c.id}" aria-label="删除对话：${esc(c.title || '未命名对话')}" title="删除对话">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6m4-6v6"/></svg>
+      </button>
     </div>`).join('');
   return `<div class="rail-card" id="rail-history">
     <div class="rail-title"><span>对话历史</span></div>
@@ -234,6 +239,7 @@ export async function render(root, params, ctx) {
   const prevFeed = root.querySelector('#chat-feed');
   if (!prevFeed) stickBottom = true;
   const prevTop = prevFeed ? prevFeed.scrollTop : 0;
+  const prevDrawerTop = root.querySelector('.chat-drawer-body')?.scrollTop || 0;
   const hadFocus = prevFeed && document.activeElement?.id === 'chat-input';
 
   root.innerHTML = `
@@ -289,7 +295,7 @@ export async function render(root, params, ctx) {
           <b>历史与任务</b>
           <button class="chat-ghost-btn" id="chat-drawer-close" title="收起侧栏">✕</button>
         </div>
-        <div class="chat-drawer-body">
+        <div class="chat-drawer-body" tabindex="0" aria-label="历史与任务列表">
           ${railConversations(convs, activeId)}
           ${railTasks(state)}
           ${state.decisions.length ? railDecisions(state) : '<div id="rail-decisions" hidden></div>'}
@@ -301,6 +307,7 @@ export async function render(root, params, ctx) {
 
   const feedEl = root.querySelector('#chat-feed');
   feedEl.scrollTop = stickBottom ? feedEl.scrollHeight : prevTop;
+  root.querySelector('.chat-drawer-body').scrollTop = prevDrawerTop;
   // 往上翻历史后不再自动贴底；滚回底部附近恢复跟随
   feedEl.addEventListener('scroll', () => {
     stickBottom = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 80;
@@ -472,7 +479,7 @@ export async function render(root, params, ctx) {
 
   // 事件委托：右栏每 6 秒被整块换掉，绑在按钮上的监听会随旧元素一起失效，所以统一挂在布局容器上
   root.querySelector('.chat-layout').addEventListener('click', async (e) => {
-    const el = e.target.closest('[data-task-cancel],[data-open-sample],[data-confirm-card],[data-dismiss-card],[data-conv],[data-runner-cancel],[data-runner-log]');
+    const el = e.target.closest('[data-task-cancel],[data-open-sample],[data-confirm-card],[data-dismiss-card],[data-conv-delete],[data-conv],[data-runner-cancel],[data-runner-log]');
     if (!el) return;
     try {
       if (el.hasAttribute('data-runner-cancel')) {
@@ -494,6 +501,29 @@ export async function render(root, params, ctx) {
       } else if (el.hasAttribute('data-dismiss-card')) {
         await api.post(`/samples/${el.dataset.dismissCard}/card`, { action: 'dismiss' });
         toast('已标为改完再确认'); refresh();
+      } else if (el.hasAttribute('data-conv-delete')) {
+        if (sending) { toast('请等待当前消息发送完成后再删除对话', 'err'); return; }
+        const id = Number(el.dataset.convDelete);
+        const selected = convs.items.find(c => c.id === id);
+        if (!selected || !Number.isSafeInteger(id) || id <= 0) return;
+        openModal({
+          title: '删除对话？',
+          body: `<p>确定删除「${esc(selected.title || '未命名对话')}」及其消息？此操作不可撤销。</p><p class="muted">不会删除原生 CLI 会话、任务记录或创作素材。</p>`,
+          okText: '删除', cancelText: '取消', width: 420,
+          onOk: async () => {
+            if (sending) throw new Error('请等待当前消息发送完成后再删除对话');
+            await api.del(`/brain/conversations/${id}`);
+            if (storedConversation() === id) {
+              localStorage.removeItem(CONV_KEY);
+              pendingAtts = [];
+              const currentInput = root.querySelector('#chat-input');
+              if (currentInput) currentInput.value = '';
+              stickBottom = true;
+            }
+            toast('对话已删除');
+            await refresh();
+          }
+        });
       } else if (el.hasAttribute('data-conv')) {
         localStorage.setItem(CONV_KEY, el.dataset.conv);
         stickBottom = true;
