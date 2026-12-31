@@ -42,6 +42,7 @@ import {
   publicRunnerConfig, startRunnerJob, getRunnerJob, listRunnerJobs, cancelRunnerJob,
   installLocalCli, loginLocalCli, testRunnerConnection, bindJobToChatMessage, studioRoot
 } from './lib/runner.js';
+import { CLI_MODELS_KEY, normalizeCliProfiles, readCliProfiles } from './lib/cli-model-options.js';
 import {
   listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
@@ -643,6 +644,7 @@ app.get('/api/agent/runs/:id', (req, res) => {
 /* ---------- 外部通道：代理 / 封面 / 公众号 / 一键流水线 ---------- */
 
 const SETTING_KEYS = new Set([
+  CLI_MODELS_KEY,
   'net.proxy_enabled', 'net.proxy_url', 'net.proxy_hosts',
   'image.provider', 'image.model', 'image.api_key',
   'wechat.appid', 'wechat.appsecret', 'wechat.author', 'wechat.confirm_push', 'wechat.nickname',
@@ -701,8 +703,12 @@ function publicDiscover() {
 
 app.get('/api/connections', (req, res) => res.json(connections()));
 
-app.post('/api/settings', (req, res) => {
+app.post('/api/settings', (req,res,next) => Object.hasOwn(req.body||{},CLI_MODELS_KEY) ? localNativeRequest(req,res,next) : next(), (req, res) => {
   const body = req.body || {};
+  if (Object.hasOwn(body,CLI_MODELS_KEY)) {
+    try {body[CLI_MODELS_KEY]=JSON.stringify(normalizeCliProfiles(body[CLI_MODELS_KEY]));}
+    catch (err) {return res.status(400).json({error:err.message});}
+  }
   let changed = 0;
   for (const [k, v] of Object.entries(body)) {
     if (!SETTING_KEYS.has(k)) continue;
@@ -1701,6 +1707,18 @@ function codebuddyLocalOnly(req,res,next){
 }
 app.get('/api/runner/config', (req, res) => {
   res.json(publicRunnerConfig(req.query.refresh === '1'));
+});
+
+app.post('/api/runner/model-selection', localNativeRequest, (req,res) => {
+  const {provider,model,effort}=req.body||{};
+  const profiles=readCliProfiles(getSetting(CLI_MODELS_KEY,''));
+  if (!Object.hasOwn(profiles,provider)) return res.status(400).json({error:'Invalid CLI provider'});
+  try {
+    profiles[provider]={...profiles[provider],model,effort};
+    const normalized=normalizeCliProfiles(profiles);
+    setSetting(CLI_MODELS_KEY,JSON.stringify(normalized));
+    res.json({ok:true,selection:normalized[provider]});
+  } catch(err){res.status(400).json({error:err.message});}
 });
 
 app.get('/api/runner/jobs', (req, res) => {

@@ -13,6 +13,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { db, DATA_DIR, getSetting, setSetting } from './db.js';
 import { resolveConfig as resolveLlmConfig } from './llm.js';
 import { log } from './logger.js';
+import { CLI_MODELS_KEY, CLI_EFFORTS, readCliProfiles, cliModelArgs, vendorDeclaredModels } from './cli-model-options.js';
 import { CODEBUDDY_PACKAGE, codebuddyPrefix, codebuddyEntry, codebuddyInvocation, codebuddyCommand, codebuddyEnv, codebuddyEvent, codebuddyDecoder, codebuddyWindowsLoginCommand } from './codebuddy-cli.js';
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -231,7 +232,8 @@ export function publicRunnerConfig(forceDetect = false) {
   // 新用户本机无 AGY / Codex CLI 时，自动默认走内嵌 Qianzhi-Harness SDK（只需填自己的大模型 API）
   const mode = String(savedMode || (hasAnyCli ? 'local_cli' : 'qianzhi_harness'));
   const cliProvider = String(getSetting('runner.cli_provider', 'agy') || 'agy');
-  const cliModel = String(getSetting('runner.cli_model', '') || '').trim();
+  const profiles = readCliProfiles(getSetting(CLI_MODELS_KEY,''));
+  const cliModel = profiles[cliProvider]?.model || '';
   const harnessUrl = String(getSetting('runner.harness_url', '') || '').trim();
   const harnessToken = String(getSetting('runner.harness_token', '') || '').trim();
   const harnessProfile = String(getSetting('runner.harness_profile', 'balanced') || 'balanced');
@@ -248,6 +250,10 @@ export function publicRunnerConfig(forceDetect = false) {
     mode,
     cli_provider: cliProvider,
     cli_model: cliModel,
+    cli_model_profiles: profiles,
+    cli_efforts: CLI_EFFORTS,
+    cli_declared_catalog: Object.fromEntries(Object.entries(clis).map(([provider,cli])=>[provider,vendorDeclaredModels(provider,cli.version)])),
+    cli_legacy_model: String(getSetting('runner.cli_model','')||''),
     studio_root: root,
     studio_exists: fs.existsSync(root),
     harness_url: harnessUrl,
@@ -327,13 +333,13 @@ export function deleteNativeCliSession(provider, id) {
   }
 }
 
-export function buildCliCommand(provider, cliBin, { prompt, workspace, model, resumeSessionId = '' }) {
-  if(provider==='codebuddy')return codebuddyCommand(cliBin,prompt);
+export function buildCliCommand(provider, cliBin, { prompt, workspace, model, effort = '', resumeSessionId = '' }) {
+  if(provider==='codebuddy')return codebuddyCommand(cliBin,prompt,{model,effort});
   if (provider === 'agy') {
     const args = ['--print', prompt, '--mode', 'auto', '--dangerously-skip-permissions', '--output-format', 'stream-json'];
     if (resumeSessionId) args.push('--resume', resumeSessionId);
     if (workspace) args.push('--add-dir', workspace);
-    if (model) args.push('--model', model);
+    args.push(...cliModelArgs(provider,model,effort));
     return { cmd: cliBin, args, stdinText: null, streamJson: true };
   }
   if (provider === 'codex') {
@@ -342,7 +348,7 @@ export function buildCliCommand(provider, cliBin, { prompt, workspace, model, re
       ? ['exec', 'resume', resumeSessionId, '-', '--full-auto', '--skip-git-repo-check']
       : ['exec', '-', '--full-auto', '--skip-git-repo-check'];
     if (workspace && !resumeSessionId) args.push('--cd', workspace);
-    if (model) args.push('--model', model);
+    args.push(...cliModelArgs(provider,model,effort));
     args.push('--json');
     return { cmd: cliBin, args, stdinText: prompt, streamJson: true };
   }
@@ -397,7 +403,7 @@ export function startRunnerJob({ mode, provider, skill = '', title = '', prompt,
       return getRunnerJob(id);
     }
     runLocalCliAsync(id, useProvider, cliInfo.path, {
-      prompt: fullPrompt, workspace: workDir, model: cfg.cli_model, resumeSessionId, onSessionId
+      prompt: fullPrompt, workspace: workDir, model: cfg.cli_model_profiles[useProvider]?.model || '', effort: cfg.cli_model_profiles[useProvider]?.effort || '', resumeSessionId, onSessionId
     });
   }
 
@@ -767,7 +773,9 @@ export async function testRunnerConnection({ mode, provider }) {
     stdinText = probePrompt;
   }
 
-  const c=useProvider==='codebuddy'?codebuddyCommand(info.path,probePrompt,{probe:true}):{cmd:info.path,args,stdinText};
+  const selection=cfg.cli_model_profiles[useProvider]||{};
+  args.push(...cliModelArgs(useProvider,selection.model,selection.effort));
+  const c=useProvider==='codebuddy'?codebuddyCommand(info.path,probePrompt,{probe:true,model:selection.model,effort:selection.effort}):{cmd:info.path,args,stdinText};
   stdinText=c.stdinText;
   const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(c.cmd);
   return new Promise((resolve) => {

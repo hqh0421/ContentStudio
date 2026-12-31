@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { go } from './nav.js';
 import { esc } from './format.js';
 import { openModal, toast } from './ui.js';
+import { modelOptions, effortOptions, parseCatalog } from './cli-model-ui.js';
 
 const TOOL_LABELS = {
   list_recent_articles: '读历史文章',
@@ -36,6 +37,7 @@ export async function openSettings(afterSave) {
   const gate = conn.gate || {};
   const disc = conn.discover || {};
   const runner = conn.runner || { mode: 'local_cli', cli_provider: 'agy', clis: {} };
+  const profiles = structuredClone(runner.cli_model_profiles || {});
   const cliSummary = Object.values(runner.clis || {}).map(c => `${c.id}:${c.available ? '就绪' : '未装'}`).join(' · ');
   const opts = cfg.providers.map(p =>
     `<option value="${esc(p.id)}" ${p.id === cfg.provider ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
@@ -112,7 +114,14 @@ export async function openSettings(afterSave) {
         <option value="codex" ${runner.cli_provider === 'codex' ? 'selected' : ''}>OpenAI Codex / GPT (codex) ${runner.clis?.codex?.available ? '✅ 已检测到' : '（点顶栏「连接 CLI」可一键安装）'}</option>
         <option value="codebuddy" ${runner.cli_provider === 'codebuddy' ? 'selected' : ''}>腾讯 WorkBuddy Code ${runner.clis?.codebuddy?.available ? '· 已安装' : '· 未安装'}</option>
       </select></div>
-      <div class="field"><label>CLI 指定模型（可选，留空走 CLI 默认）</label><input type="text" id="r-model" value="${esc(runner.cli_model || '')}" placeholder="留空即可"></div>
+      <div class="field"><label>当前 CLI 模型目录（每个 CLI 单独保存）</label>
+        <textarea id="r-catalog" rows="4" placeholder="model-id | low,medium,high"></textarea>
+        <div class="hint" id="r-effort-hint"></div><button class="btn btn-sm" type="button" id="r-catalog-apply">更新可选目录</button> <button class="btn btn-sm" type="button" id="r-catalog-import" hidden>导入 CLI 声明的型号</button>
+        <div class="hint">从官方模型列表登记实际可见的模型 ID 及支持强度，每行一项。不代表账号已获授权；登记不消耗模型额度。留空沿用 CLI 默认。</div>
+        ${runner.cli_legacy_model ? '<div class="hint">旧版跨 CLI 共用模型已停用，请在对应 CLI 重新登记选择。</div>':''}
+      </div>
+      <div class="field"><label>CLI 模型</label><select id="r-model"></select></div>
+      <div class="field"><label>思考强度（按所选模型支持项）</label><select id="r-effort"></select></div>
       <div class="field"><label>本地视频资产工坊根目录（CreatorVideoStudio）</label><input type="text" id="r-root" value="${esc(runner.studio_root || 'D:\\AI\\creator-video-studio')}">
         <div class="hint">${runner.studio_exists ? '✅ 目录存在，资产中台可直接扫描预览' : '⚠️ 目录未找到，请核对路径'}</div></div>
       <div class="field"><label>商业化 qianzhi-harness 接口地址（切商业模式时必填）</label><input type="text" id="r-harness-url" value="${esc(runner.harness_url || '')}" placeholder="http://127.0.0.1:8090/api/runs"></div>
@@ -129,6 +138,7 @@ export async function openSettings(afterSave) {
     width: 620,
     body,
     onOk: async (wrap) => {
+      try { captureProfile(); } catch(err) {toast(err.message,'err');return false;}
       const base = wrap.querySelector('#a-base').value.trim();
       const model = wrap.querySelector('#a-model').value.trim();
       if (!base || !model) { toast('Base URL 与模型名都要填', 'err'); return false; }
@@ -168,7 +178,7 @@ export async function openSettings(afterSave) {
       if (/^([01]\d|2[0-3]):[0-5]\d$/.test(hm)) settings['discover.auto_time'] = hm;
       settings['runner.mode'] = wrap.querySelector('#r-mode').value;
       settings['runner.cli_provider'] = wrap.querySelector('#r-cli').value;
-      settings['runner.cli_model'] = wrap.querySelector('#r-model').value.trim();
+      settings['runner.cli_model_profiles'] = JSON.stringify(profiles);
       const studioRootVal = wrap.querySelector('#r-root').value.trim();
       if (studioRootVal) settings['runner.studio_root'] = studioRootVal;
       settings['runner.harness_url'] = wrap.querySelector('#r-harness-url').value.trim();
@@ -180,6 +190,39 @@ export async function openSettings(afterSave) {
       if (afterSave) afterSave();
     }
   });
+
+  const cliSel=modal.wrap.querySelector('#r-cli'), catalogEl=modal.wrap.querySelector('#r-catalog');
+  const modelSel=modal.wrap.querySelector('#r-model'), effortSel=modal.wrap.querySelector('#r-effort');
+  let profileProvider=cliSel.value;
+  const vendorImport=modal.wrap.querySelector('#r-catalog-import');
+  function drawSelections(p){modelSel.innerHTML=modelOptions(p);effortSel.innerHTML=effortOptions(p);}
+  function loadProfile(){
+    const p=profiles[profileProvider] ||= {model:'',effort:'',catalog:[]};
+    catalogEl.value=p.catalog.map(m=>m.id+(m.efforts.length?' | '+m.efforts.join(','):'')).join('\n');
+    modal.wrap.querySelector('#r-effort-hint').textContent='CLI 支持的参数范围：'+(runner.cli_efforts?.[profileProvider]||[]).join(', ')+'（具体模型以官方列表为准）';
+    vendorImport.hidden=!(runner.cli_declared_catalog?.[profileProvider]||[]).length;
+    const commands={agy:'agy models（CLI 加载的模型目录）',codex:'Codex 原生 /model',codebuddy:'CodeBuddy 原生 /model list'};
+    modal.wrap.querySelector('#r-effort-hint').textContent+='；查看型号：'+commands[profileProvider];
+    drawSelections(p);
+  }
+  function captureProfile(){
+    const p=profiles[profileProvider];
+    const catalog=parseCatalog(catalogEl.value,runner.cli_efforts?.[profileProvider]||[]);
+    const model=catalog.some(m=>m.id===modelSel.value)?modelSel.value:'';
+    const effort=catalog.find(m=>m.id===model)?.efforts.includes(effortSel.value)?effortSel.value:'';
+    profiles[profileProvider]={catalog,model,effort};return profiles[profileProvider];
+  }
+  loadProfile();
+  cliSel.addEventListener('change',()=>{try{captureProfile();profileProvider=cliSel.value;loadProfile();}catch(err){cliSel.value=profileProvider;toast(err.message,'err');}});
+  modal.wrap.querySelector('#r-catalog-apply').addEventListener('click',()=>{try{drawSelections(captureProfile());}catch(err){toast(err.message,'err');}});
+  vendorImport.addEventListener('click',()=>{
+    try {
+      const p=captureProfile(), seen=new Set(p.catalog.map(m=>m.id));
+      for(const id of runner.cli_declared_catalog?.[profileProvider]||[]) if(!seen.has(id))p.catalog.push({id,efforts:[]});
+      loadProfile();toast('已导入厂商声明型号，账号权限及各模型强度仍需用户确认');
+    } catch(err) {toast(err.message,'err');}
+  });
+  modelSel.addEventListener('change',()=>{const p=profiles[profileProvider];p.model=modelSel.value;p.effort='';effortSel.innerHTML=effortOptions(p);});
 
   const sel = modal.wrap.querySelector('#a-provider');
   sel.addEventListener('change', () => {

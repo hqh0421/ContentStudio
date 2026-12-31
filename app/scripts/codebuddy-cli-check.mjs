@@ -19,6 +19,7 @@ if(args.includes('--version')){console.log('2.192.0');process.exit(0);}
 const assert=require('node:assert/strict');
 assert(args.includes('--no-session-persistence'));assert(args.includes('--print'));assert(!args.includes('-y'));assert(!args.includes('--dangerously-skip-permissions'));assert(!args.includes('--resume'));
 assert(!process.env.CODEBUDDY_IS_SANDBOX);
+assert.equal(args[args.indexOf('--model')+1],'qa-cb');assert.equal(args[args.indexOf('--effort')+1],'high');
 let text='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>text+=c);process.stdin.on('end',async()=>{
  if(args.includes('plan')){console.log('连通');return;}
  assert(args.includes('dontAsk'));
@@ -61,6 +62,11 @@ try{
  await until(async()=> (await get('/api/health')).ok,'server');
  const config=await get('/api/runner/config?refresh=1');assert.equal(config.clis.codebuddy.available,true);assert.equal(config.clis.codebuddy.version,'2.192.0');
  const denied=await post('/api/brain/cli-chat',{provider:'codebuddy',text:'BLOCK'},'https://example.invalid');assert.equal(denied.status,403);
+ const profiles={agy:{catalog:[{id:'qa-agy',efforts:['low']}],model:'qa-agy',effort:'low'},codebuddy:{catalog:[{id:'qa-cb',efforts:['low','high']}],model:'qa-cb',effort:'high'}};
+ assert.equal((await post('/api/settings',{'runner.cli_model_profiles':JSON.stringify(profiles),'runner.cli_provider':'agy'})).status,200);
+ assert.equal((await post('/api/runner/model-selection',{provider:'codebuddy',model:'qa-agy',effort:'low'})).status,400);
+ assert.equal((await post('/api/runner/model-selection',{provider:'codebuddy',model:'qa-cb',effort:'high'},'https://example.invalid')).status,403);
+ assert.equal((await get('/api/runner/config')).cli_model_profiles.codebuddy.model,'qa-cb');
  const first=await post('/api/brain/cli-chat',{provider:'codebuddy',text:'FIRST'});assert.equal(first.status,201);const a=await first.json();
  const waitJob=id=>until(async()=>{const j=await get('/api/runner/jobs/'+id);return ['done','failed'].includes(j.status)?j:null;},'CLI terminal');
  const j1=await waitJob(a.job.id);assert.equal(j1.status,'done');assert.equal(j1.clean_reply,'第一轮正常');
@@ -84,8 +90,14 @@ try{
  await send('Page.enable');await send('Runtime.enable');await send('Page.navigate',{url:base+'/#/chat'});
  await until(()=>ev("!!document.querySelector('#chat-engine option[value=codebuddy]')"),'chat selector');
  assert.equal(await ev("document.querySelector('#chat-engine option[value=codebuddy]').textContent.includes('WorkBuddy')"),true);
+ await ev("const s=document.querySelector('#chat-engine');s.value='codebuddy';s.dispatchEvent(new Event('change'));true");
+ await until(()=>ev("document.querySelector('#chat-model')?.value==='qa-cb'"),'model dropdown');
+ assert.equal(await ev("document.querySelector('#chat-effort').value"),'high');
+ await ev("const el=document.querySelector('#chat-effort');el.value='low';el.dispatchEvent(new Event('change'));true");
+ await until(async()=> (await get('/api/runner/config')).cli_model_profiles.codebuddy.effort==='low','effort persisted');
+ assert.equal((await get('/api/runner/config')).cli_model_profiles.agy.effort,'low');
  await ev("document.querySelector('#settings').click()");
  await until(()=>ev("!!document.querySelector('#r-cli option[value=codebuddy]')"),'settings option');
- console.log('PASS actual browser chat and settings WorkBuddy options');
+ console.log('PASS actual browser chat model/effort selection, persistence and isolated provider settings');
  console.log('PASS installed CLI detection, same-origin, stdin, stream-json UTF8, terminal guard, scoped continuation, no native persisted binding, explicit test');
 }finally{if(closeBrowser)try{await closeBrowser();}catch{}ws?.close();if(browserProc?.exitCode===null){await Promise.race([new Promise(r=>browserProc.once('exit',r)),sleep(2000)]);if(browserProc.exitCode===null)browserProc.kill();}server.kill();db.close();console.log('Synthetic isolated fixture:',box);}
