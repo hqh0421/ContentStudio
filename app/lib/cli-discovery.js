@@ -98,8 +98,10 @@ export function discoverCliCandidates({appRoot,dataDir,env=process.env,cwd=proce
       // Do not invoke .cmd/.bat/.ps1 shims. Known npm metadata identifies a
       // direct entry point without a shell; metadata alone does NOT prove trust.
       add(npmCandidate(id,dir));
-      const candidate=canonical(path.join(dir,process.platform==='win32'?id+'.exe':id),true);
-      if(candidate)add({path:candidate,version:null,kind:'native-executable'});
+      const entryPath=path.join(dir,process.platform==='win32'?id+'.exe':id);
+      const candidate=canonical(entryPath,true);
+      // A final-file symlink/junction must not inherit the source label of its alias.
+      if(candidate&&key(candidate)===key(entryPath))add({path:candidate,version:null,kind:'native-executable'});
     }
   }
   return output;
