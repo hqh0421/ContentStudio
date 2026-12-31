@@ -38,12 +38,69 @@ fn locate_app_dir() -> Option<PathBuf> {
     None
 }
 
-fn locate_node(app_dir: &Path) -> PathBuf {
-    let portable = app_dir.parent().unwrap_or(app_dir).join("runtime").join("node.exe");
+fn locate_node(install_root: &Path) -> PathBuf {
+    let portable = install_root.join("runtime").join("node.exe");
     if portable.is_file() {
         return portable;
     }
     PathBuf::from("node")
+}
+
+fn locate_python(install_root: &Path) -> Option<PathBuf> {
+    let portable = install_root.join("runtime").join("python").join("python.exe");
+    if portable.is_file() {
+        return Some(portable);
+    }
+    None
+}
+
+fn build_runtime_envs(install_root: &Path, data_dir: &Path, port: u16) -> Vec<(&'static str, String)> {
+    let mut envs = vec![
+        ("PORT", port.to_string()),
+        ("DATA_DIR", data_dir.to_string_lossy().to_string()),
+    ];
+    if let Some(py) = locate_python(install_root) {
+        envs.push(("QIANZHI_PYTHON", py.to_string_lossy().to_string()));
+        envs.push(("MP_PYTHON", py.to_string_lossy().to_string()));
+    }
+    let mut path_parts: Vec<String> = Vec::new();
+    let rt_dir = install_root.join("runtime");
+    let oc_bin = rt_dir.join("opencli-bin");
+    let py_dir = rt_dir.join("python");
+    if oc_bin.is_dir() {
+        path_parts.push(oc_bin.to_string_lossy().to_string());
+    }
+    if rt_dir.is_dir() {
+        path_parts.push(rt_dir.to_string_lossy().to_string());
+    }
+    if py_dir.is_dir() {
+        path_parts.push(py_dir.to_string_lossy().to_string());
+    }
+    if let Ok(cur_path) = env::var("PATH") {
+        path_parts.push(cur_path);
+    }
+    if !path_parts.is_empty() {
+        envs.push(("PATH", path_parts.join(";")));
+    }
+    envs
+}
+
+fn resolve_data_dir(install_root: &Path, app_dir: &Path) -> PathBuf {
+    if let Ok(explicit) = env::var("DATA_DIR") {
+        if !explicit.trim().is_empty() {
+            return PathBuf::from(explicit);
+        }
+    }
+    // Installed mode (has bundled runtime/node.exe): persist user DB/settings outside install dir
+    // so future Setup.exe upgrades cleanly overwrite program files without touching user data!
+    if install_root.join("runtime").join("node.exe").is_file() {
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            let p = PathBuf::from(local_app_data).join("ContentStudio").join("data");
+            let _ = std::fs::create_dir_all(&p);
+            return p;
+        }
+    }
+    app_dir.join("data")
 }
 
 fn is_port_open(port: u16) -> bool {
@@ -133,27 +190,22 @@ fn main() {
         }
     };
 
-    let data_dir = env::var("DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| app_dir.join("data"));
-
-    let node_bin = locate_node(&app_dir);
+    let install_root = app_dir.parent().unwrap_or(&app_dir).to_path_buf();
+    let data_dir = resolve_data_dir(&install_root, &app_dir);
+    let node_bin = locate_node(&install_root);
+    let shared_envs = build_runtime_envs(&install_root, &data_dir, port);
     let mut server_child: Option<Child> = None;
     let mut bridge_child: Option<Child> = None;
 
     // 1) Quietly start host opencli bridge if not already listening on 19826
     if !is_port_open(19826) && app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
-        bridge_child = spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &[]);
+        bridge_child = spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &shared_envs);
     }
 
     // 2) Quietly start ContentStudio server if not already listening on target port
     let spawned_server = !is_port_open(port);
     if spawned_server {
-        let envs = vec![
-            ("PORT", port.to_string()),
-            ("DATA_DIR", data_dir.to_string_lossy().to_string()),
-        ];
-        server_child = spawn_hidden(&node_bin, &["server.js"], &app_dir, &envs);
+        server_child = spawn_hidden(&node_bin, &["server.js"], &app_dir, &shared_envs);
         let deadline = Instant::now() + Duration::from_secs(12);
         while Instant::now() < deadline && !is_port_open(port) {
             thread::sleep(Duration::from_millis(150));
