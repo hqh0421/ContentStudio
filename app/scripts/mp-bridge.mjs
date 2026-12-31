@@ -1381,24 +1381,29 @@ async function multiStagePublish(body = {}) {
     await sleep(1600);
   }
 
-  // 1) 上传视频文件（支持主文档与 iframe）
+  // 1) 上传视频文件（B 站显式指定 --nth 0 避免匹配多个 file input；视频号 Wujie Shadow DOM 降级提示拖入）
   let uploadedVideo = false;
   let uploadNote = '';
+  const uploadArgs = platform === 'bilibili'
+    ? ['--profile', profile, 'browser', '--session', sess, 'upload', '--nth', '0', 'input[type="file"][accept*=".mp4"]', videoPath]
+    : ['--profile', profile, 'browser', '--session', sess, 'upload', '--nth', '0', stageSpec.videoInputSel, videoPath];
   try {
-    await oc(['--profile', profile, 'browser', '--session', sess, 'upload', stageSpec.videoInputSel, videoPath], 60000);
+    await oc(uploadArgs, 60000);
     uploadedVideo = true;
   } catch (err) {
-    // 尝试更宽松的 file input 选择器
     try {
-      await oc(['--profile', profile, 'browser', '--session', sess, 'upload', 'input[type="file"]', videoPath], 60000);
+      await oc(['--profile', profile, 'browser', '--session', sess, 'upload', '--nth', '0', 'input[type="file"]', videoPath], 60000);
       uploadedVideo = true;
     } catch (err2) {
-      uploadNote = String(err2?.message || err?.message || '').slice(0, 160);
+      uploadNote = platform === 'wechat_channels'
+        ? '视频号编辑器位于 Wujie 隔离层，请手动拖入成片（文案与短标题已自动填好）'
+        : String(err2?.message || err?.message || '').slice(0, 140);
     }
   }
 
-  // 等待编辑表单渲染出来（视频开始上传后会切到填写标题/简介/标签页）
-  await sleep(uploadedVideo ? 5500 : 1500);
+  // 轮询等待编辑表单就绪（B 站 / YouTube 上传后切到表单页通常需 6~10 秒）
+  const waitMs = (platform === 'bilibili' || platform === 'youtube') && uploadedVideo ? 9000 : (uploadedVideo ? 5500 : 1500);
+  await sleep(waitMs);
 
   // 2) 安全填写标题、短标题、描述/正文与标签（严禁点击任何发布按钮）
   const fillPayload = JSON.stringify({ platform, title, shortTitle, description, tags });
@@ -1409,6 +1414,12 @@ async function multiStagePublish(body = {}) {
       if (!el || !val) return false;
       el.focus();
       if (el.isContentEditable) {
+        if (P.platform === 'youtube') {
+          document.execCommand('selectAll', false, null);
+          document.execCommand('insertText', false, val);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        }
         el.textContent = val;
         el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: val }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1421,7 +1432,7 @@ async function multiStagePublish(body = {}) {
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     };
-    const qAll = (sel) => Array.from(document.querySelectorAll(sel)).filter(e => {
+    const qAll = (sel, root = document) => Array.from(root.querySelectorAll(sel)).filter(e => {
       const r = e.getBoundingClientRect();
       return r.width > 40 && r.height > 14 && getComputedStyle(e).visibility !== 'hidden';
     });
@@ -1432,9 +1443,11 @@ async function multiStagePublish(body = {}) {
       const descEd = qAll('.zone-container [contenteditable="true"], [data-placeholder*="作品简介"], [contenteditable="true"]')[0];
       if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
     } else if (P.platform === 'wechat_channels') {
-      const descEd = qAll('.input-editor[contenteditable="true"], [data-placeholder*="添加描述"], [contenteditable="true"]')[0];
+      const w = document.querySelector('wujie-app');
+      const root = (w && w.shadowRoot) ? w.shadowRoot : document;
+      const descEd = root.querySelector('.input-editor[contenteditable="true"], [data-placeholder*="添加描述"], [contenteditable="true"]');
       if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
-      const shortIn = qAll('input[placeholder*="短标题"], input[placeholder*="概括视频"]')[0];
+      const shortIn = root.querySelector('input[placeholder*="短标题"], input[placeholder*="概括视频"]');
       if (shortIn && P.shortTitle) res.filledShort = setNative(shortIn, P.shortTitle);
       res.filledTitle = res.filledShort || res.filledDesc;
     } else if (P.platform === 'xiaohongshu') {
@@ -1443,12 +1456,20 @@ async function multiStagePublish(body = {}) {
       const descEd = qAll('#post-textarea, .ql-editor[contenteditable="true"], [contenteditable="true"]')[0];
       if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
     } else if (P.platform === 'bilibili') {
-      const titleIn = qAll('input[placeholder*="标题"], .video-title input, input[maxlength="80"]')[0];
+      const titleIn = document.querySelector('input[placeholder*="标题"], .video-title input, input[maxlength="80"]');
       if (titleIn && P.title) res.filledTitle = setNative(titleIn, P.title);
-      const descEd = qAll('.ql-editor[contenteditable="true"], textarea[placeholder*="简介"], [contenteditable="true"]')[0];
+      const descEd = document.querySelector('.ql-editor[contenteditable="true"], textarea[placeholder*="简介"], [data-placeholder*="简介"]');
       if (descEd && P.description) res.filledDesc = setNative(descEd, P.description);
+      const tagIn = document.querySelector('input[placeholder*="按回车键Enter创建标签"], input[placeholder*="标签"]');
+      if (tagIn && Array.isArray(P.tags)) {
+        for (const t of P.tags) {
+          setNative(tagIn, t);
+          tagIn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          res.filledTags++;
+        }
+      }
     } else if (P.platform === 'youtube') {
-      const boxes = qAll('#textbox[contenteditable="true"], ytcp-social-suggestions-textbox #textbox');
+      const boxes = Array.from(document.querySelectorAll('#textbox[contenteditable="true"]'));
       if (boxes[0] && P.title) res.filledTitle = setNative(boxes[0], P.title);
       if (boxes[1] && P.description) res.filledDesc = setNative(boxes[1], P.description);
     }
@@ -1461,15 +1482,26 @@ async function multiStagePublish(body = {}) {
     if (r && typeof r === 'object') fillRes = r;
   } catch { /* 容错 */ }
 
+  // YouTube 支持直接把 16:9 封面传进 #file-loader
+  let uploadedCover = false;
+  if (platform === 'youtube' && coverPath && fs.existsSync(coverPath)) {
+    try {
+      await oc(['--profile', profile, 'browser', '--session', sess, 'upload', '#file-loader', coverPath], 30000);
+      uploadedCover = true;
+    } catch {}
+  }
+
   // 交还前台标签页给用户，绝不关闭也不点发布
   try { await oc(['--profile', profile, 'browser', '--session', sess, 'finish', '--handoff'], 15000); } catch {}
 
   const parts = [];
   if (uploadedVideo) parts.push('视频已提交上传');
-  else parts.push(`请手动拖入成片（${uploadNote || '页面未暴露直传控件'}）`);
+  else parts.push(uploadNote || '请手动拖入成片');
   if (fillRes.filledTitle) parts.push('标题已填');
   if (fillRes.filledDesc) parts.push('文案已填');
-  if (coverPath && fs.existsSync(coverPath)) parts.push(`请核对/上传专属封面 ${path.basename(coverPath)}`);
+  if (fillRes.filledTags > 0) parts.push(`已填 ${fillRes.filledTags} 个标签`);
+  if (uploadedCover) parts.push(`封面 ${path.basename(coverPath)} 已上传`);
+  else if (coverPath && fs.existsSync(coverPath)) parts.push(`请核对/上传专属封面 ${path.basename(coverPath)}`);
   if (srtPath && fs.existsSync(srtPath)) parts.push(`可在字幕页上传 ${path.basename(srtPath)}`);
   parts.push('已停在发布确认页等你点发布');
 
@@ -1480,8 +1512,10 @@ async function multiStagePublish(body = {}) {
     loggedIn: true,
     needsLogin: false,
     uploadedVideo,
+    uploadedCover,
     filledTitle: Boolean(fillRes.filledTitle),
     filledDesc: Boolean(fillRes.filledDesc),
+    filledTags: Number(fillRes.filledTags || 0),
     coverFile: coverPath ? path.basename(coverPath) : '',
     srtFile: srtPath ? path.basename(srtPath) : '',
     url: stageSpec.uploadUrl,
