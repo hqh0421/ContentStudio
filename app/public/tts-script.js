@@ -1,20 +1,32 @@
 /** Pure script handling shared by the browser and local TTS bridge. */
-const TIMED = /^\s*(?:\d+[.、]\s*)?`?\[(?:\d{1,2}:)?\d+(?:\.\d+)?\s*[-–]\s*(?:\d{1,2}:)?\d+(?:\.\d+)?\]`?\s*/;
-const NUMBERED = /^\s*\d+[.、]\s*/;
-const SPOKEN_HEADING = /^\s*#{1,6}\s*(?:口播正文|口播台词|口播稿|口播脚本|配音正文|配音台词|旁白正文|旁白台词|voiceover|narration)/i;
+const TIMED = /^\s*(?:>\s*)?(?:\d+[.、]\s*)?`?\[(?:\d{1,2}:)?\d+(?:\.\d+)?\s*[-–]\s*(?:\d{1,2}:)?\d+(?:\.\d+)?\]`?\s*/;
+const NUMBERED = /^\s*(?:>\s*)?\d+[.、]\s*/;
+const BLOCKQUOTE = /^\s*>\s*/;
+const SPOKEN_HEADING = /^\s*#{1,6}\s*(?:对轨)?(?:口播正文|口播台词|口播稿|口播脚本|配音正文|配音台词|旁白正文|旁白台词|voiceover|narration)/i;
+const META_QUOTE = /^\s*>\s*(?:账号|日期|选题类型|钩子公式|闭环验证|个人号隔离|结构骨架|语感校准|更新日期|统一视频母版|配套|暂不分发)[：:]/;
 
 export function speechSpans(source) {
   const text=String(source || '');
-  const rows=[]; let cursor=0, section=-1, fenced=false, hasNamedSection=false;
+  const rows=[]; let cursor=0, section=-1, sectionLevel=0, fenced=false, hasNamedSection=false;
   for(const piece of text.match(/[^\n\r]*(?:\r\n|\n|\r|$)/g)||[]) {
     if(!piece) continue;
     const line=piece.replace(/(?:\r\n|\r|\n)$/,''); const lineStart=cursor; cursor+=piece.length;
     if(/^\s*```|^\s*~~~/.test(line)){fenced=!fenced;continue;}
     if(fenced)continue;
-    if(/^\s*#{1,6}\s/.test(line)){section=SPOKEN_HEADING.test(line)?1:0;if(section===1)hasNamedSection=true;continue;}
-    if(!line.trim() || /^\s*(?:>|[-*+]\s|<!--)/.test(line))continue;
+    const hm=/^\s*(#{1,6})\s/.exec(line);
+    if(hm){
+      const lvl=hm[1].length;
+      if(SPOKEN_HEADING.test(line)){section=1;sectionLevel=lvl;hasNamedSection=true;}
+      else if(section===1 && lvl>sectionLevel){/* keep subheadings like ### 【第 1 幕】 inside spoken section */}
+      else {section=0;sectionLevel=lvl;}
+      continue;
+    }
+    const trimmed=line.trim();
+    if(!trimmed || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed) || /^\|.*\|$/.test(trimmed) || /^\s*(?:[-*+]\s|<!--)/.test(line))continue;
+    const isQuote=BLOCKQUOTE.test(line);
+    if(isQuote && (section!==1 || META_QUOTE.test(line)))continue;
     const timed=TIMED.exec(line);
-    const prefix=timed?.[0] || NUMBERED.exec(line)?.[0] || /^\s*/.exec(line)[0];
+    const prefix=timed?.[0] || NUMBERED.exec(line)?.[0] || (isQuote ? BLOCKQUOTE.exec(line)[0] : /^\s*/.exec(line)[0]);
     const spoken=line.slice(prefix.length);
     if(!spoken.trim())continue;
     rows.push({lineStart,lineEnd:lineStart+line.length,start:lineStart+prefix.length,end:lineStart+line.length,line,text:spoken,timed:Boolean(timed),section});

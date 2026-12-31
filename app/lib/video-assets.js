@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { db, getSetting, setSetting, transaction } from './db.js';
 import { studioRoot } from './runner.js';
 import { speechSpans, reviewSuggestion, applyEdits, spokenLines } from '../public/tts-script.js';
-import { resolveDriveCli, checkDriveCli, runCmdCapture, driveFailureReason } from './drive-cli.js';
+import { resolveDriveCli, checkDriveCli, runCmdCapture, runDriveWithRetry, driveFailureReason } from './drive-cli.js';
 
 const ALLOWED_EXT = new Set([
   '.mp4', '.webm', '.mov', '.wav', '.mp3', '.m4a',
@@ -820,36 +820,47 @@ export function saveColabConfig({ notebookUrl = '' }) {
   return getColabState();
 }
 
+function stripMdForSpeech(line) {
+  return String(line || '')
+    .replace(/^\s*>\s*/, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .trim();
+}
+
 function parseScriptToSegments(cleanText, normalizedText) {
   const rawLines = String(normalizedText || cleanText || '')
     .split(/\r?\n/)
     .map(l => l.trim())
-    .filter(l => l && !l.startsWith('#') && !l.startsWith('>') && !l.startsWith('- `'));
+    .filter(l => l && !l.startsWith('#') && !l.startsWith('- `') && !/^\|.*\|$/.test(l) && !/^(-{3,}|\*{3,})$/.test(l));
   const segs = [];
   let cursor = 0.2;
   let idx = 1;
-  for (const line of rawLines) {
-    const m = line.match(/^(?:\d+\.\s*)?`?\[(\d{1,2}:)?(\d+(?:\.\d+)?)\s*[-–]\s*(\d{1,2}:)?(\d+(?:\.\d+)?)\]`?\s*(.+)$/);
+  for (const raw of rawLines) {
+    const line = stripMdForSpeech(raw);
+    if (!line) continue;
+    const m = line.match(/^(?:\d+[.、]\s*)?\[(\d{1,2}:)?(\d+(?:\.\d+)?)\s*[-–]\s*(\d{1,2}:)?(\d+(?:\.\d+)?)\]\s*(.+)$/);
     if (m) {
       const toSec = (minPart, secPart) => (minPart ? parseInt(minPart, 10) * 60 : 0) + parseFloat(secPart);
       const s = Number(toSec(m[1], m[2]).toFixed(2));
       const e = Number(toSec(m[3], m[4]).toFixed(2));
       const txt = m[5].trim();
       if (txt) {
-        segs.push({ id: `s${String(idx++).padStart(2, '0')}`, start: s, end: Math.max(s + 1.0, e), text: txt });
-        cursor = Math.max(cursor, e + 0.16);
+        segs.push({ id: `s${String(idx++).padStart(2, '0')}`, start: s, end: Math.max(s + 1.0, e), pause_before: idx === 2 ? 0.0 : 0.28, text: txt });
+        cursor = Math.max(cursor, e + 0.28);
       }
       continue;
     }
-    const stripped = line.replace(/^\d+\.\s*/, '').trim();
+    const stripped = line.replace(/^\d+[.、]\s*/, '').trim();
     if (!stripped) continue;
-    const estDur = Math.max(1.8, Number((stripped.length / 4.2).toFixed(2)));
+    const estDur = Math.max(2.2, Number((stripped.length / 4.8).toFixed(2)));
     const s = Number(cursor.toFixed(2));
     const e = Number((s + estDur).toFixed(2));
-    segs.push({ id: `s${String(idx++).padStart(2, '0')}`, start: s, end: e, text: stripped });
-    cursor = e + 0.18;
+    segs.push({ id: `s${String(idx++).padStart(2, '0')}`, start: s, end: e, pause_before: segs.length === 0 ? 0.0 : 0.28, text: stripped });
+    cursor = e + 0.28;
   }
-  return { segments: segs, totalDuration: Number(Math.max(cursor, 2.0).toFixed(2)) };
+  return { segments: segs, totalDuration: Number(Math.max(cursor + 0.45, 2.0).toFixed(2)) };
 }
 
 /** 生成标准 Colab T4 口播克隆任务单（cloud-studio/jobs/current_job.json + timeline）并可选一键同步 Google Drive */
@@ -882,6 +893,8 @@ async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText
     episode: String(episodeId || 'ep_next'),
     title: String(title || episodeId || '口播克隆任务'),
     script_version: jobId,
+    natural_pace: true,
+    breath_gap: 0.28,
     total_duration: totalDuration,
     segments
   }, null, 2), 'utf8');
@@ -916,13 +929,13 @@ async function prepareTtsJobImpl({ episodeId = 'ep_next', title = '', scriptText
       driveSyncState = auth.code;
       driveNote = `本机任务单已生成，未同步 Drive：${auth.message}`;
     } else {
-      const upTl = await runCmdCapture(auth.bin, ['mutate', 'upload', timelineFile, '--parent', manifest.dirs.jobs], { cwd: root });
+      const upTl = await runDriveWithRetry(auth.bin, ['mutate', 'upload', timelineFile, '--parent', manifest.dirs.jobs], { cwd: root });
       if (upTl.code === 0) {
-        const upJob = await runCmdCapture(auth.bin, ['mutate', 'update', manifest.files['jobs/current_job.json'], jobFile], { cwd: root });
+        const upJob = await runDriveWithRetry(auth.bin, ['mutate', 'update', manifest.files['jobs/current_job.json'], jobFile], { cwd: root });
         if (upJob.code === 0) {
           driveSynced = true;
           driveSyncState = 'synced';
-          driveNote = '已自动同步 timeline 与 current_job.json 至 Google Drive（直接点跳转 Colab 运行即可）';
+          driveNote = '已自动同步 1.0× 原速零压缩 timeline 与 current_job.json 至 Google Drive（直接点跳转 Colab 运行即可）';
         } else {
           driveSyncState = 'update_failed';
           driveNote = `timeline 已上传，但远端 current_job.json 未更新：${driveFailureReason(upJob)}`;
@@ -977,7 +990,7 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
   const auth = await checkDriveCli({cwd:root});
   if (!auth.ok) throw Object.assign(new Error(auth.message), {status:409});
   const gdBin = auth.bin;
-  const lsRes = await runCmdCapture(gdBin, ['readonly', 'ls', manifest.dirs.out_audio, '--json'], { cwd: root });
+  const lsRes = await runDriveWithRetry(gdBin, ['readonly', 'ls', manifest.dirs.out_audio, '--json'], { cwd: root });
   if (lsRes.code !== 0) {
     throw Object.assign(new Error(`读取 Drive 音频目录失败：${driveFailureReason(lsRes)}`), { status: 500 });
   }
@@ -1000,46 +1013,64 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
   const localWav = path.join(outDir, hit.name);
   if(fs.existsSync(localWav)&&(!fs.lstatSync(localWav).isFile()||fs.lstatSync(localWav).isSymbolicLink()))
     throw PROJECT_DELETE_ERROR('原声本地路径不是普通文件',409);
-  const dlRes = await runCmdCapture(gdBin, ['readonly', 'download', hit.id, '--out', localWav], { cwd: root });
+  const dlRes = await runDriveWithRetry(gdBin, ['readonly', 'download', hit.id, '--out', localWav], { cwd: root });
   if (dlRes.code !== 0 || !fs.existsSync(localWav)) {
     throw Object.assign(new Error(`下载克隆原声失败：${driveFailureReason(dlRes)}`), { status: 500 });
   }
 
+  // 顺手拉回对应 _report.json 方便检查 tempo=1.0 与实际每句起止秒数
+  let report = null;
+  const repHit = items.find(f => f.name === `${targetJob}_report.json`);
+  if (repHit) {
+    const localRep = path.join(outDir, repHit.name);
+    const rDl = await runDriveWithRetry(gdBin, ['readonly', 'download', repHit.id, '--out', localRep], { cwd: root }, 2);
+    if (rDl.code === 0) report = safeJson(localRep);
+  }
+
   let remixedMp4 = '';
   let previewUrl='';
+  let notice = '';
   if(remix){
     const {full:mp4Full}=requirePreviewTarget(root,targetJob,projectSlug);
     const masterStat=fs.statSync(mp4Full);
     const unchanged=()=>{const t=requirePreviewTarget(root,targetJob,projectSlug);const now=fs.statSync(t.full);if(t.full!==mp4Full||now.size!==masterStat.size||now.mtimeMs!==masterStat.mtimeMs)throw PROJECT_DELETE_ERROR('母版在换音期间已变更，请重新生成预览。',409);};
     const source=await probeStream(mp4Full,'v',root);
     const audio=await probeStream(localWav,'a',root);
-    if(audio.duration>source.duration+0.25)throw PROJECT_DELETE_ERROR('原声比画面长，请先重新对齐口播时间；未修改母版。',422);
-    // Render OUTSIDE the project: scanner/publisher still sees the original unchanged.
-    const base=fs.realpathSync(root);
-    const cloud=safeDirectDirectory(base,'cloud-studio');
-    const local=safeDirectDirectory(cloud,'local-assets');
-    const outputs=safeDirectDirectory(local,'outputs',{create:true});
-    const previews=safeDirectDirectory(outputs,'previews',{create:true});
-    const nonce=crypto.randomBytes(6).toString('hex');
-    const norm=path.join(previews,nonce+'_norm.wav');
-    const tmp=path.join(previews,nonce+'_render.mp4');
-    const final=path.join(previews,projectSlug+'_'+targetJob+'_'+nonce+'.mp4');
-    try{
-      const n=await runCmdCapture('ffmpeg',['-y','-i',localWav,'-af','loudnorm=I=-16:TP=-1.5:LRA=11','-ar','48000','-ac','2',norm],{cwd:root});
-      if(n.code!==0)throw PROJECT_DELETE_ERROR('响度标准化失败，未修改母版',422);
-      unchanged();
-      const m=await runCmdCapture('ffmpeg',['-y','-i',mp4Full,'-i',norm,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k','-af','apad','-movflags','+faststart','-shortest',tmp],{cwd:root});
-      if(m.code!==0)throw PROJECT_DELETE_ERROR('换音预览生成失败，未修改母版',422);
-      const result=await probeStream(tmp,'v',root);
-      if(Math.abs(source.duration-result.duration)>0.05||(source.frames&&result.frames&&source.frames!==result.frames))
-        throw PROJECT_DELETE_ERROR('预览画面时长或帧数发生变化，已拒绝输出',422);
-      unchanged();
-      fs.renameSync(tmp,final);
-      remixedMp4=relPathStr(root,final);
-      previewUrl=relUrl(root,final);
-    }finally{
-      // Only the two uniquely named temporary files created by this call.
-      for(const f of [norm,tmp])try{if(fs.existsSync(f))fs.unlinkSync(f);}catch{}
+    const extraPad = Math.max(0, audio.duration - source.duration);
+    if (extraPad > 15.0) {
+      // 声音绝不压缩；若扩写脚本远长于旧画面，直接返回已拉回的原声与清晰提示，引导先重渲画面
+      notice = `原声已拉回（${audio.duration.toFixed(1)}s，1.0× 原速未压缩），比当前旧画面（${source.duration.toFixed(1)}s）长 ${extraPad.toFixed(1)}s；请先按新原声时长重新渲染 16:9 画面，再合成预览（未改动母版）。`;
+    } else {
+      // Render OUTSIDE the project: scanner/publisher still sees the original unchanged.
+      const base=fs.realpathSync(root);
+      const cloud=safeDirectDirectory(base,'cloud-studio');
+      const local=safeDirectDirectory(cloud,'local-assets');
+      const outputs=safeDirectDirectory(local,'outputs',{create:true});
+      const previews=safeDirectDirectory(outputs,'previews',{create:true});
+      const nonce=crypto.randomBytes(6).toString('hex');
+      const norm=path.join(previews,nonce+'_norm.wav');
+      const tmp=path.join(previews,nonce+'_render.mp4');
+      const final=path.join(previews,projectSlug+'_'+targetJob+'_'+nonce+'.mp4');
+      try{
+        const n=await runCmdCapture('ffmpeg',['-y','-i',localWav,'-af','loudnorm=I=-16:TP=-1.5:LRA=11','-ar','48000','-ac','2',norm],{cwd:root});
+        if(n.code!==0)throw PROJECT_DELETE_ERROR('响度标准化失败，未修改母版',422);
+        unchanged();
+        const ffmpegArgs = extraPad > 0.25
+          ? ['-y','-i',mp4Full,'-i',norm,'-map','0:v:0','-map','1:a:0','-vf',`tpad=stop_mode=clone:stop_duration=${(extraPad+0.25).toFixed(2)}`,'-c:v','libx264','-preset','fast','-crf','16','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart','-shortest',tmp]
+          : ['-y','-i',mp4Full,'-i',norm,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k','-af','apad','-movflags','+faststart','-shortest',tmp];
+        const m=await runCmdCapture('ffmpeg',ffmpegArgs,{cwd:root});
+        if(m.code!==0)throw PROJECT_DELETE_ERROR('换音预览生成失败，未修改母版',422);
+        const result=await probeStream(tmp,'v',root);
+        if (extraPad <= 0.25 && (Math.abs(source.duration-result.duration)>0.05||(source.frames&&result.frames&&source.frames!==result.frames)))
+          throw PROJECT_DELETE_ERROR('预览画面时长或帧数发生变化，已拒绝输出',422);
+        if (extraPad > 0.25) notice = `原声比旧画面略长 ${extraPad.toFixed(1)}s，已自动顺延尾帧适配 1.0× 原速原声（绝不压缩声音，原母版未改动）。`;
+        unchanged();
+        fs.renameSync(tmp,final);
+        remixedMp4=relPathStr(root,final);
+        previewUrl=relUrl(root,final);
+      }finally{
+        for(const f of [norm,tmp])try{if(fs.existsSync(f))fs.unlinkSync(f);}catch{}
+      }
     }
   }
 
@@ -1050,7 +1081,9 @@ async function pullColabAudioImpl({ jobId = '', projectSlug = '', remix = false 
     localPath: localWav,
     audioUrl: relUrl(root, localWav),
     remixedMp4,
-    previewUrl
+    previewUrl,
+    report,
+    notice
   };
 }
 

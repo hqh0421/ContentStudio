@@ -50,6 +50,21 @@ export function runCmdCapture(bin,args,opts={}) {
   });
 }
 
+/** 自动退避重试 Google Drive 瞬时限流（403 rateLimitExceeded / 429） */
+export async function runDriveWithRetry(bin, args, opts = {}, maxAttempts = 4) {
+  let last = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    last = await runCmdCapture(bin, args, opts);
+    if (last.code === 0) return last;
+    const combined = `${last.err || ''} ${last.out || ''}`;
+    if (!/429\b|rate.?limit|rateLimitExceeded|quota/i.test(combined) || attempt >= maxAttempts) {
+      return last;
+    }
+    await new Promise(r => setTimeout(r, 2500 * attempt));
+  }
+  return last;
+}
+
 export function driveFailureReason(result) {
   if(result.errorCode==='ENOENT')return '找不到 Google Drive CLI，请安装或重新配置本地 AGY Drive 插件';
   if(result.errorCode==='OUTPUT_LIMIT')return 'Drive 命令返回数据过多，请缩小查询范围';

@@ -915,9 +915,13 @@ export async function render(root, params, ctx) {
         projectSlug: slug,
         remix
       });
-      toast(remix ? `独立换音预览已生成，母版未改：${r.fileName}` : `原声已拉回：${r.fileName}`);
+      toast(r.previewUrl ? `独立换音预览已生成，母版未改：${r.fileName}` : `原声已拉回：${r.fileName}`);
+      const repSummary = r.report?.segments?.length
+        ? `（${Number(r.report.total_duration || 0).toFixed(1)}s · ${r.report.segments.length} 句 · 最高语速 ${Math.max(...r.report.segments.map(s => Number(s.tempo || 1))).toFixed(2)}×）`
+        : '';
       ttsBox.innerHTML = `<div class="run-done">
-        <b>已从 Google Drive 拉回克隆原声：</b><code>${esc(r.fileName)}</code>${r.remixedMp4 ? ` · 独立预览 <code>${esc(r.remixedMp4)}</code>` : ''}
+        <b>已从 Google Drive 拉回克隆原声：</b><code>${esc(r.fileName)}</code>${esc(repSummary)}${r.remixedMp4 ? ` · 独立预览 <code>${esc(r.remixedMp4)}</code>` : ''}
+        ${r.notice ? `<div class="muted" style="margin-top:6px;color:#b45309">${esc(r.notice)}</div>` : ''}
         <audio controls autoplay src="${esc(r.audioUrl)}" style="width:100%;height:36px;margin-top:8px"></audio>
         ${r.previewUrl ? `<video controls preload="metadata" src="${esc(r.previewUrl)}" style="width:100%;max-height:340px;margin-top:8px"></video><div class="muted">独立换音预览，原母版未修改。</div><a class="btn btn-sm" href="${esc(r.previewUrl)}" target="_blank">打开预览文件</a>` : ''}
       </div>`;
