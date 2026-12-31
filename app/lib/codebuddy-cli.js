@@ -44,3 +44,15 @@ export function codebuddyEvent(ev){
   return {};
 }
 export function codebuddyDecoder(){return new StringDecoder('utf8');}
+
+/** A non-interactive server starts a *new* visible console so the CLI has TTY.
+ * The wrapper exit confirms only window launch, not account authorization.
+ */
+export function codebuddyWindowsLoginCommand(binary){
+  const c=codebuddyInvocation(binary);
+  const quote=x=>"'"+String(x).replace(/'/g,"''")+"'";
+  const script='& '+[c.cmd,...c.args].map(quote).join(' ');
+  const inner=Buffer.from(script,'utf16le').toString('base64');
+  const wrapper="$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NoExit','-EncodedCommand','"+inner+"') -WindowStyle Normal -PassThru | Out-Null";
+  return {cmd:'powershell.exe',args:['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(wrapper,'utf16le').toString('base64')]};
+}

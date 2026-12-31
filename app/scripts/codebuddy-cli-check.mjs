@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {codebuddyCommand,codebuddyEvent,codebuddyEnv} from '../lib/codebuddy-cli.js';
+import {codebuddyCommand,codebuddyEvent,codebuddyEnv,codebuddyWindowsLoginCommand} from '../lib/codebuddy-cli.js';
 const app=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const box=fs.mkdtempSync(path.join(os.tmpdir(),'contentstudio-codebuddy-ui-'));
 const data=path.join(box,'data'),vault=path.join(box,'vault'),pkg=path.join(box,'cli','codebuddy','node_modules','@tencent-ai','codebuddy-code');
@@ -30,6 +30,16 @@ let text='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>text+=c
  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:response,session_id:'11111111-1111-4111-8111-111111111111'}));
 });`);
 assert(!codebuddyCommand(entry,'text').args.includes('--resume'));
+if(process.platform==='win32'){
+ const cmd=codebuddyWindowsLoginCommand(entry);
+ assert.equal(cmd.cmd,'powershell.exe');assert.equal(cmd.args[1],'-NonInteractive');
+ const wrapper=Buffer.from(cmd.args[3],'base64').toString('utf16le');
+ assert(wrapper.includes('Start-Process')&&wrapper.includes('-WindowStyle Normal')&&wrapper.includes('-NoExit'));
+ const inner=wrapper.match(/'([A-Za-z0-9+/=]{20,})'/)[1];
+ const command=Buffer.from(inner,'base64').toString('utf16le');
+ assert(command.includes(entry));assert(!command.includes('--print'));
+}
+
 assert.equal(codebuddyEvent({type:'result',subtype:'error',is_error:true}).error,true);
 assert.equal(codebuddyEnv().CODEBUDDY_DISABLE_BACKGROUND_TASKS,'1');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));

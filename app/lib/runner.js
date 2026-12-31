@@ -13,7 +13,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { db, DATA_DIR, getSetting, setSetting } from './db.js';
 import { resolveConfig as resolveLlmConfig } from './llm.js';
 import { log } from './logger.js';
-import { CODEBUDDY_PACKAGE, codebuddyPrefix, codebuddyEntry, codebuddyInvocation, codebuddyCommand, codebuddyEnv, codebuddyEvent, codebuddyDecoder } from './codebuddy-cli.js';
+import { CODEBUDDY_PACKAGE, codebuddyPrefix, codebuddyEntry, codebuddyInvocation, codebuddyCommand, codebuddyEnv, codebuddyEvent, codebuddyDecoder, codebuddyWindowsLoginCommand } from './codebuddy-cli.js';
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HARNESS_WORKER_PY = path.join(APP_DIR, 'scripts', 'qianzhi_harness_runner.py');
@@ -665,14 +665,11 @@ export function loginLocalCli(provider) {
   if(provider==='codebuddy'){
     setSetting('runner.codebuddy_verified','');
     if(process.platform!=='win32')throw Object.assign(Error('请在本机终端运行 codebuddy 完成官方交互登录'),{status:400});
-    const c=codebuddyInvocation(info.path);
-    const quote=x=>"'"+String(x).replace(/'/g,"''")+"'";
-    const script='& '+[c.cmd,...c.args].map(quote).join(' ');
-    const encoded=Buffer.from(script,'utf16le').toString('base64');
+    const command=codebuddyWindowsLoginCommand(info.path);
     const id='rj_auth_'+crypto.randomBytes(5).toString('hex');
     db.prepare("INSERT INTO runner_jobs (id,mode,provider,skill,title,workspace,prompt,status,log_text) VALUES (?,'local_cli',?,'cli-login',?,?,?,'running',?)").run(id,provider,'打开 WorkBuddy 登录终端',process.cwd(),'官方交互登录','请在弹出的终端完成登录；完成后手动测试连通。');
-    const child=spawn('powershell.exe',['-NoProfile','-NoExit','-EncodedCommand',encoded],{detached:true,windowsHide:false,stdio:'ignore',env:codebuddyEnv()});
-    child.once('spawn',()=>{child.unref();finishJob(id,{status:'done',exitCode:0});});
+    const child=spawn(command.cmd,command.args,{windowsHide:true,shell:false,stdio:'ignore',env:codebuddyEnv()});
+    child.once('close',code=>finishJob(id,{status:code===0?'done':'failed',exitCode:code,error:code===0?'':'无法打开官方登录终端'}));
     child.once('error',()=>finishJob(id,{status:'failed',error:'无法打开官方登录终端'}));
     return getRunnerJob(id);
   }
