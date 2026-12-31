@@ -64,6 +64,7 @@ export function resolveStudioFile(relPath) {
     err.status = 403;
     throw err;
   }
+  if (/^projects[\\/][^\\/]+[\\/]recordings(?:[\\/]|$)/i.test(rel)) throw PROJECT_DELETE_ERROR('录制素材仅限本机录制入口读取',403);
   const ext = path.extname(full).toLowerCase();
   if (!ALLOWED_EXT.has(ext)) {
     const err = new Error('不支持预览该文件类型');
@@ -1117,6 +1118,67 @@ function safeDirectDirectory(parent, name, { create=false } = {}) {
   const resolved=fs.realpathSync(target);
   if (path.relative(parent,resolved)!==name) throw PROJECT_DELETE_ERROR('工程目录越出允许范围',403);
   return resolved;
+}
+
+
+const RECORDING_NAME=/^(audio|video)-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.webm$/;
+const RECORDING_LIMIT=120*1024*1024;
+function recordingLocation(slug,{write=false}={}) {
+  if(typeof slug!=='string'||!/^[a-zA-Z0-9\-\u4e00-\u9fa5][a-zA-Z0-9_\-\u4e00-\u9fa5]{0,127}$/.test(slug))throw PROJECT_DELETE_ERROR('非法工程目录',400);
+  const root=fs.realpathSync(path.resolve(studioRoot())),projects=safeDirectDirectory(root,'projects'),project=safeDirectDirectory(projects,slug);
+  const metadataFile=path.join(project,'project.json');
+  if(!fs.existsSync(metadataFile)||!fs.lstatSync(metadataFile).isFile()||fs.lstatSync(metadataFile).isSymbolicLink())throw PROJECT_DELETE_ERROR('工程状态无法确认');
+  if(write){
+    if(!publicationPolicy(safeJson(metadataFile)).canDelete)throw PROJECT_DELETE_ERROR('仅未发表工程可新增录制素材');
+    const row=db.prepare('SELECT status,published_at,published_platforms_json FROM video_projects WHERE slug=?').get(slug);
+    if(row){
+      let platforms;try{platforms=JSON.parse(row.published_platforms_json||'[]');}catch{throw PROJECT_DELETE_ERROR('发布记录无法确认');}
+      if(!publicationPolicy({status:row.status,publishedAt:row.published_at,publishedPlatforms:platforms}).canDelete)throw PROJECT_DELETE_ERROR('工程已发表，禁止新增录制素材');
+    }
+  }
+  const dir=path.join(project,'recordings');
+  return !fs.existsSync(dir)&&!write?null:safeDirectDirectory(project,'recordings',{create:write});
+}
+function recordingItem(slug,dir,filename){
+  const m=RECORDING_NAME.exec(filename);
+  if(!m)throw PROJECT_DELETE_ERROR('无效录制素材',400);
+  const full=path.join(dir,filename);
+  if(!fs.existsSync(full))throw PROJECT_DELETE_ERROR('录制素材不存在',404);
+  const st=fs.lstatSync(full);
+  if(!st.isFile()||st.isSymbolicLink()||path.relative(dir,fs.realpathSync(full))!==filename)throw PROJECT_DELETE_ERROR('非法录制素材路径',403);
+  return {kind:m[1],filename,bytes:st.size,createdAt:st.mtime.toISOString(),url:'/api/video-assets/project/'+encodeURIComponent(slug)+'/recordings/'+encodeURIComponent(filename)};
+}
+export function listProjectRecordings(slug) {
+  const dir=recordingLocation(slug);
+  if(!dir)return {items:[]};
+  const items=[];
+  for(const f of fs.readdirSync(dir)){if(RECORDING_NAME.test(f)){try{items.push(recordingItem(slug,dir,f));}catch{}}}
+  return {items:items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt))};
+}
+export function saveProjectRecording(slug,{kind,id,buffer,contentType}) {
+  const filename=kind+'-'+id+'.webm';
+  if(typeof id!=='string'||!RECORDING_NAME.test(filename)||!['audio','video'].includes(kind)||contentType!==kind+'/webm')throw PROJECT_DELETE_ERROR('录制格式或编号无效',400);
+  if(!Buffer.isBuffer(buffer)||buffer.length<16||buffer.length>RECORDING_LIMIT||!buffer.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]))||!buffer.subarray(0,4096).includes(Buffer.from('webm')))throw PROJECT_DELETE_ERROR('无效或过大的 WebM 录制',400);
+  const dir=recordingLocation(slug,{write:true}),full=path.join(dir,filename);
+  if(fs.existsSync(full)){
+    const item=recordingItem(slug,dir,filename);
+    if(item.bytes!==buffer.length||!crypto.timingSafeEqual(crypto.createHash('sha256').update(fs.readFileSync(full)).digest(),crypto.createHash('sha256').update(buffer).digest()))throw PROJECT_DELETE_ERROR('录制编号冲突',409);
+    return item;
+  }
+  const tmp=path.join(dir,'.recording-'+crypto.randomUUID()+'.tmp');
+  let written=false;
+  try{
+    fs.writeFileSync(tmp,buffer,{flag:'wx'});written=true;
+    if(fs.existsSync(full))throw PROJECT_DELETE_ERROR('录制编号冲突',409);
+    fs.renameSync(tmp,full);written=false;
+    return recordingItem(slug,dir,filename);
+  }finally{if(written&&fs.existsSync(tmp))fs.unlinkSync(tmp);}
+}
+export function resolveProjectRecording(slug,filename) {
+  const dir=recordingLocation(slug);
+  if(!dir)throw PROJECT_DELETE_ERROR('录制素材不存在',404);
+  const item=recordingItem(slug,dir,filename);
+  return {full:path.join(dir,item.filename),mime:item.kind+'/webm'};
 }
 
 /** Move an unpublished local project out of the active vault, then remove its exact index row.

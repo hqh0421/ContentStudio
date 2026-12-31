@@ -45,7 +45,7 @@ import {
 import {
   listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
-  saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative, deleteVideoProject
+  saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative, deleteVideoProject, listProjectRecordings, saveProjectRecording, resolveProjectRecording
 } from './lib/video-assets.js';
 import { publicDriveConnection, startDriveConnection } from './lib/drive-cli.js';
 import { openPreferredBrowser } from './lib/preferred-browser.js';
@@ -1975,6 +1975,30 @@ app.post('/api/video-assets/colab/pull', wrap(async (req, res) => {
     projectSlug: b.projectSlug,
     remix: Boolean(b.remix)
   }));
+}));
+
+
+// Microphone/camera captures are local-only; no generic upload or external service.
+function localRecordingRequest(req,res,next){
+  let allowed=false;
+  try{
+    const host=new URL('http://'+req.headers.host);
+    allowed=['127.0.0.1','localhost','[::1]'].includes(host.hostname)
+      && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+      && (!req.headers.origin||req.headers.origin===host.origin)
+      && (!req.headers['sec-fetch-site']||['same-origin','none'].includes(req.headers['sec-fetch-site']))
+      && (req.method!=='POST'||(req.headers.origin===host.origin&&['audio/webm','video/webm'].includes(req.headers['content-type'])));
+  }catch{}
+  if(!allowed)return res.status(403).json({error:'仅限本机 ContentStudio 录制素材'});
+  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');next();
+}
+app.get('/api/video-assets/project/:slug/recordings',localRecordingRequest,wrap(async(req,res)=>res.json(listProjectRecordings(req.params.slug))));
+app.post('/api/video-assets/project/:slug/recordings',localRecordingRequest,express.raw({type:['audio/webm','video/webm'],limit:'120mb'}),wrap(async(req,res)=>{
+  res.status(201).json(saveProjectRecording(req.params.slug,{kind:req.query.kind,id:req.query.id,buffer:req.body,contentType:req.headers['content-type']}));
+}));
+app.get('/api/video-assets/project/:slug/recordings/:filename',localRecordingRequest,wrap(async(req,res)=>{
+  const {full,mime}=resolveProjectRecording(req.params.slug,req.params.filename);
+  res.type(mime).sendFile(full,{cacheControl:false});
 }));
 
 app.get('/api/video-assets/file', (req, res) => {

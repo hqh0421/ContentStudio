@@ -4,6 +4,7 @@ import { card, badge, empty, openModal, toast } from '../ui.js';
 import { openSettings } from '../agentui.js';
 import { openRunnerCenter, openRunnerLogModal, jobStatusBadge } from '../runnerui.js';
 import { applyEdits, spokenLines, mergeSpokenLines } from '../tts-script.js';
+import { recordingPanel, bindRecordingPanel } from '../recording.js';
 
 /** Review concrete, offset-bound edits. Applying is an explicit user action. */
 async function showPronunciationReview(box, input, persist) {
@@ -169,6 +170,7 @@ async function openProjectDetail(slug, refresh) {
       <textarea id="pd-script-txt" style="display:none;width:100%;height:240px;font-size:12.5px;line-height:1.65">${esc(d.scriptMd || '')}</textarea>
       <div id="pd-script-check" style="margin-top:6px"></div>
     </div>
+    ${recordingPanel(d)}
     ${findings ? `<div class="field"><label>发布闸门明细（${esc(d.gateReport?.checkedAt || '')}）</label>
       <div style="max-height:170px;overflow:auto;border:1px solid var(--line,#e5e5e5);border-radius:8px;padding:8px">${findings}</div></div>` : ''}
     <div class="field">
@@ -190,6 +192,7 @@ async function openProjectDetail(slug, refresh) {
   const modal = openModal({ title: d.title, sub: `视频工程 · ${d.episodeId}`, body, okText: '关闭', cancelText: '关闭', width: 780 });
   modal.wrap.querySelector('[data-ok]')?.style.setProperty('display', 'none');
   modal.wrap.querySelector('#pd-delete-project')?.addEventListener('click',()=>confirmVideoProjectDelete(d,refresh,()=>modal.close()));
+  bindRecordingPanel(modal.wrap.querySelector('#pd-recordings'),d);
   const scriptEl = modal.wrap.querySelector('#pd-script-txt');
   const scriptView = modal.wrap.querySelector('#pd-script-view');
   const scriptModeBtn = modal.wrap.querySelector('#pd-script-mode');
