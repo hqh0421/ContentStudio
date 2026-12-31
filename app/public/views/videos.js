@@ -131,7 +131,7 @@ async function openProjectDetail(slug, refresh) {
     openDispatchModal({
       defaultTitle: `加工视频工程 · ${d.title}`,
       defaultSkill: 'video-studio-pipeline',
-      defaultPrompt: `请处理视频工程 ${d.dir}（选题：${d.title}，产品承接：${d.productHook || '待补充'}）：按流程推进脚本/录屏/混剪并输出 16:9 与 9:16 双母版及剪映草稿，最后过 video-publish-gate。`
+      defaultPrompt: `请处理视频工程 ${d.dir}（选题：${d.title}，产品承接：${d.productHook || '待补充'}）：按流程推进脚本/录屏/混剪，全网统一输出 16:9 横屏 2K 母版 + 3 套原生封面 + 剪映草稿（默认不出竖版），最后过 video-publish-gate。`
     }, refresh);
   });
 }
@@ -196,14 +196,14 @@ async function openDispatchModal(preset = {}, refresh) {
       <div class="field"><label>本机 CLI 引擎</label><select id="dp-provider">${cliOpts}</select></div>
     </div>
     <div class="field"><label>调用技能（Skill）</label><select id="dp-skill">
-      <option value="video-studio-pipeline" ${(preset.defaultSkill || 'video-studio-pipeline') === 'video-studio-pipeline' ? 'selected' : ''}>video-studio-pipeline（全链路视频闭环：选题→脚本→录屏/动效→双画幅→闸门）</option>
-      <option value="agent-demo-video" ${preset.defaultSkill === 'agent-demo-video' ? 'selected' : ''}>agent-demo-video（纯实机录屏演示：网页 2x Retina / 桌面软件 → 纯正片双画幅）</option>
+      <option value="video-studio-pipeline" ${(preset.defaultSkill || 'video-studio-pipeline') === 'video-studio-pipeline' ? 'selected' : ''}>video-studio-pipeline（全链路视频闭环：选题→脚本→录屏/动效→16:9 横屏母版→闸门）</option>
+      <option value="agent-demo-video" ${preset.defaultSkill === 'agent-demo-video' ? 'selected' : ''}>agent-demo-video（纯实机录屏演示：网页 2x Retina / 桌面软件 → 16:9 纯正片横屏）</option>
       <option value="video-publish-gate" ${preset.defaultSkill === 'video-publish-gate' ? 'selected' : ''}>video-publish-gate（视频发布前自动闸门 + 5 端发布包）</option>
       <option value="wx-article-pipeline" ${preset.defaultSkill === 'wx-article-pipeline' ? 'selected' : ''}>wx-article-pipeline（公众号深度长文全流程）</option>
       <option value="">不限定技能（自由指令）</option>
     </select></div>
     <div class="field"><label>任务标题</label><input type="text" id="dp-title" value="${esc(preset.defaultTitle || '')}" placeholder="如：录一期 XX 产品 30 秒实机演示"></div>
-    <div class="field"><label>任务指令</label><textarea id="dp-prompt" rows="5" placeholder="描述你想让本机 AGY / GPT CLI 完成的内容，例如：访问 https://qianzhi.top 录一段 25 秒纯正片演示，横竖版都要，暖白纸面底。">${esc(preset.defaultPrompt || '')}</textarea></div>`;
+    <div class="field"><label>任务指令</label><textarea id="dp-prompt" rows="5" placeholder="描述你想让本机 AGY / GPT CLI 完成的内容，例如：访问 https://qianzhi.top 录一段 25 秒纯正片 16:9 横屏演示，暖白纸面底。">${esc(preset.defaultPrompt || '')}</textarea></div>`;
 
   openModal({
     title: '派发任务给本地 CLI / Harness',
@@ -417,26 +417,49 @@ export async function render(root, params, ctx) {
         ${v.ref_text ? `<div class="vh-ref-txt">参考文本：${esc(v.ref_text)}</div>` : ''}
       </div>`).join('');
 
+    const colab = data.colab || {};
+    const projOpts = data.projects.map(p => `<option value="${esc(p.slug)}">${esc(p.episodeId)} · ${esc(p.title.slice(0, 22))}</option>`).join('');
     bodyHtml = card('创始人声纹库（vault/voices · 已持久化入 SQLite）', `支持在线试听、切换默认母带与上传新录音（.wav / .mp3 / .m4a）`, `
       <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
         <button class="btn btn-sm" id="v-upload-voice">+ 上传新声纹录音</button>
         <input type="file" id="v-voice-file" accept=".wav,.mp3,.m4a" hidden>
       </div>
       <div class="vh-voice-grid">${vCards || empty('暂无声纹母带')}</div>
-    `) + card('口播多音字预检 & Colab T4 克隆派活', '直接复用 gate/tts_pronunciation_guard.py 检查「得/落/26年/量词」陷阱，并一键生成 cloud-studio/jobs/current_job.json', `
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px">
-        <div class="field" style="margin:0"><label>期号 / Episode</label><input type="text" id="tts-ep" value="ep002" placeholder="如：ep002"></div>
-        <div class="field" style="margin:0"><label>任务标题</label><input type="text" id="tts-title" placeholder="如：EP002 口播干声渲染"></div>
-        <div class="field" style="margin:0"><label>选用声纹</label><select id="tts-voice">${voices.map(v => `<option value="${esc(v.id)}" ${v.is_default ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+    `) + card('Colab T4 原声克隆闭环（平台一键同步 → 直接跳转 Colab → 拉回无损换音）', '免费借 Google Colab T4 显卡用你的真实声纹合成口播，无需本机独显；默认仅替换 16:9 横屏母版', `
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--surface-2,#faf7f2);border:1px solid var(--line,#e7e2da);border-radius:10px">
+        <span style="font-size:12px;font-weight:700">当前 Colab 任务：</span>
+        <code>${esc(colab.currentJobId || '未生成')}</code>
+        ${colab.driveReady ? badge('Google Drive 已绑定', 'b-green') : badge('Drive 未配置', 'b-amber')}
+        <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
+          ${colab.notebookUrl
+            ? `<a class="btn btn-primary btn-sm" id="colab-jump-top" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">🚀 直接跳转 Google Colab T4 ↗</a>`
+            : `<button class="btn btn-sm" id="colab-cfg-btn">配置 Colab 链接</button>`}
+          ${colab.notebookUrl ? `<button class="btn btn-sm" id="colab-cfg-btn" title="修改或替换为自己的 Colab Notebook 链接">改链接</button>` : ''}
+        </div>
       </div>
-      <div class="field"><label>口播脚本文本（支持直接粘贴试测）</label>
-        <textarea id="tts-input" rows="5" placeholder="粘贴口播稿，例如：到26年底了，原来一单得花十五分钟，今年落出来的三套系统已经跑顺了。"></textarea>
+      <div style="display:grid;grid-template-columns:1.2fr 0.8fr 1fr;gap:10px;margin-bottom:10px">
+        <div class="field" style="margin:0"><label>关联视频工程（一键载入脚本 & 拉回换音目标）</label>
+          <select id="tts-proj"><option value="">— 手动输入新脚本 —</option>${projOpts}</select>
+        </div>
+        <div class="field" style="margin:0"><label>期号 / Job 前缀</label><input type="text" id="tts-ep" value="${esc(data.projects[0]?.slug || 'ep002')}" placeholder="如：ep002"></div>
+        <div class="field" style="margin:0"><label>选用声纹母带</label><select id="tts-voice">${voices.map(v => `<option value="${esc(v.id)}" ${v.is_default ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+      </div>
+      <div class="field"><label>口播脚本文本（自动按行拆段并执行多音字/吃字预检）</label>
+        <textarea id="tts-input" rows="5" placeholder="选上方工程可一键载入 script.md，或直接粘贴口播台词（每行一句）…"></textarea>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="btn btn-sm" id="tts-check-btn">🔍 多音字 / 吃字预检</button>
-        <button class="btn btn-primary btn-sm" id="tts-job-btn">🎙 生成 Colab 口播任务单</button>
-        <button class="btn btn-sm" id="tts-sync-drive-btn">⚡ 派给本机 CLI 同步 Google Drive</button>
+        <button class="btn btn-sm" id="tts-check-btn">🔍 多音字预检</button>
+        <button class="btn btn-primary btn-sm" id="tts-job-btn">① 生成任务单并同步 Drive</button>
+        ${colab.notebookUrl
+          ? `<a class="btn btn-sm" id="colab-jump-btn" href="${esc(colab.notebookUrl)}" target="_blank" rel="noopener">② 跳转 Colab T4 运行 ↗</a>`
+          : ''}
+        <button class="btn btn-sm" id="colab-pull-btn">③ 从 Drive 拉回原声试听</button>
+        <button class="btn btn-sm" id="colab-remix-btn" title="拉回原声并无损替换到所选工程的 16:9 横屏母版">🎬 拉回并无损替换 16:9 成片音轨</button>
       </div>
+      ${colab.localAudioUrl ? `<div style="margin-top:10px;padding:8px 10px;border:1px solid var(--line,#e7e2da);border-radius:8px;font-size:12px">
+        <div style="margin-bottom:4px"><b>最近已拉回原声：</b><code>${esc(colab.currentJobId)}.wav</code></div>
+        <audio controls preload="none" src="${esc(colab.localAudioUrl)}" style="width:100%;height:34px"></audio>
+      </div>` : ''}
       <div id="tts-result" style="margin-top:12px"></div>
     `);
   } else if (state.tab === 'avatars') {
@@ -601,11 +624,41 @@ export async function render(root, params, ctx) {
     catch (err) { toast(err.message, 'err'); }
   });
 
-  // TTS pronunciation guard & Colab job prep
+  // TTS pronunciation guard & Colab T4 direct-jump loop
   const ttsBox = root.querySelector('#tts-result');
+  root.querySelector('#tts-proj')?.addEventListener('change', async (e) => {
+    const slug = e.currentTarget.value;
+    if (!slug) return;
+    try {
+      const detail = await api.get(`/video-assets/project/${encodeURIComponent(slug)}`);
+      const epInput = root.querySelector('#tts-ep');
+      const txtEl = root.querySelector('#tts-input');
+      if (epInput) epInput.value = slug;
+      if (txtEl && detail.scriptMd) {
+        const lines = detail.scriptMd.split(/\r?\n/).filter(l => /^\d+\.\s/.test(l.trim()));
+        txtEl.value = lines.length ? lines.join('\n') : detail.scriptMd;
+      }
+      toast(`已载入工程脚本：${detail.title}`);
+    } catch (err) { toast(err.message, 'err'); }
+  });
+  root.querySelector('#colab-cfg-btn')?.addEventListener('click', () => {
+    const curUrl = data.colab?.notebookUrl || '';
+    openModal({
+      title: '配置 Google Colab T4 Notebook 链接',
+      sub: '留空则自动使用 drive_manifest.json 里的 AI_Studio_Runner.ipynb',
+      okText: '保存',
+      width: 560,
+      body: `<div class="field"><label>Colab Notebook URL</label><input type="text" id="cb-url" value="${esc(curUrl)}" placeholder="https://colab.research.google.com/drive/..."></div>`,
+      onOk: async (wrap) => {
+        await api.post('/video-assets/colab/config', { notebookUrl: wrap.querySelector('#cb-url').value.trim() });
+        toast('Colab 跳转链接已保存');
+        refresh();
+      }
+    });
+  });
   root.querySelector('#tts-check-btn')?.addEventListener('click', async (e) => {
     const text = root.querySelector('#tts-input')?.value.trim();
-    if (!text) return toast('请先粘贴一段口播稿', 'err');
+    if (!text) return toast('请先选择工程或粘贴口播稿', 'err');
     const btn = e.currentTarget; btn.disabled = true;
     try {
       const r = await api.post('/video-assets/tts/check', { text });
@@ -615,44 +668,58 @@ export async function render(root, params, ctx) {
       ttsBox.innerHTML = `<div class="vh-tts-res">
         <div style="margin-bottom:6px"><b>读音清洗后（tts_text）：</b>${r.warnings?.length ? badge(`${r.warnings.length} 处提醒`, 'b-amber') : badge('零多音字风险', 'b-green')}</div>
         <div class="mp-raw-desc" style="margin-bottom:8px">${esc(r.tts_text)}</div>
-        ${warns || '<div class="muted" style="font-size:12px">未命中高危多音字或年份误读陷阱，可直接下发 Colab T4 渲染。</div>'}
+        ${warns || '<div class="muted" style="font-size:12px">未命中高危多音字或年份误读陷阱，可直接同步 Drive 去 Colab T4 合成。</div>'}
       </div>`;
     } catch (err) { toast(err.message, 'err'); }
     finally { btn.disabled = false; }
   });
   root.querySelector('#tts-job-btn')?.addEventListener('click', async (e) => {
     const scriptText = root.querySelector('#tts-input')?.value.trim();
-    if (!scriptText) return toast('请先输入口播稿', 'err');
-    const btn = e.currentTarget; btn.disabled = true;
+    if (!scriptText) return toast('请先输入口播稿或从上方选一个工程', 'err');
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = '生成并同步 Drive 中…';
     try {
       const r = await api.post('/video-assets/tts/prepare-job', {
         episodeId: root.querySelector('#tts-ep')?.value.trim() || 'ep_next',
-        title: root.querySelector('#tts-title')?.value.trim() || '',
         voiceId: root.querySelector('#tts-voice')?.value || '',
-        scriptText
+        scriptText,
+        syncDrive: true
       });
-      toast(`Colab 任务单已写入：${r.jobId}`);
+      toast(r.driveSynced ? `已同步 Drive：${r.jobId}` : `任务单已生成：${r.jobId}`);
       ttsBox.innerHTML = `<div class="run-done">
-        <b>任务单已生成：</b><code>${esc(r.jobFile)}</code><br>
-        选用声纹：<b>${esc(r.voiceName)}</b> · 多音字提醒 ${r.warnings.length} 处。点右侧「派给本机 CLI 同步 Google Drive」即可推上 Colab T4 渲染。
+        <b>任务单已就绪：</b><code>${esc(r.jobId)}</code>（共 ${r.segmentsCount} 句 · 声纹：${esc(r.voiceName)} · 多音字提醒 ${r.warnings.length} 处）<br>
+        <div style="margin:6px 0">${esc(r.driveNote || '')}</div>
+        ${r.colabUrl ? `<a class="btn btn-primary btn-sm" href="${esc(r.colabUrl)}" target="_blank" rel="noopener">🚀 立即打开 Google Colab T4 点全部运行 ↗</a>` : ''}
       </div>`;
     } catch (err) { toast(err.message, 'err'); }
-    finally { btn.disabled = false; }
+    finally { btn.disabled = false; btn.textContent = '① 生成任务单并同步 Drive'; }
   });
-  root.querySelector('#tts-sync-drive-btn')?.addEventListener('click', () => {
-    openDispatchModal({
-      defaultTitle: '同步最新口播任务单到 Google Drive 并拉起 Colab T4',
-      defaultSkill: 'video-studio-pipeline',
-      defaultPrompt: `请把 ${data.root}\\cloud-studio\\jobs\\current_job.json 同步上传到 Google Drive AI_Studio/jobs/，确认主声纹 hqh_voice_master_v2.wav 在云端就绪，并汇报 Colab 渲染状态与成品回拉路径。`
-    }, refresh);
-  });
+  const doPullColab = async (remix, btn, label) => {
+    const slug = root.querySelector('#tts-proj')?.value || '';
+    if (remix && !slug) return toast('请先在上方「关联视频工程」下拉框里选中要换音的工程', 'err');
+    btn.disabled = true; btn.textContent = remix ? '拉回并无损换音中…' : '从 Drive 拉回原声中…';
+    try {
+      const r = await api.post('/video-assets/colab/pull', {
+        jobId: data.colab?.currentJobId || '',
+        projectSlug: slug,
+        remix
+      });
+      toast(remix ? `已无损替换 16:9 横屏音轨：${r.fileName}` : `原声已拉回：${r.fileName}`);
+      ttsBox.innerHTML = `<div class="run-done">
+        <b>已从 Google Drive 拉回克隆原声：</b><code>${esc(r.fileName)}</code>${r.remixedMp4 ? ` · 已无损写入 <code>${esc(r.remixedMp4)}</code>` : ''}
+        <audio controls autoplay src="${esc(r.audioUrl)}" style="width:100%;height:36px;margin-top:8px"></audio>
+      </div>`;
+    } catch (err) { toast(err.message, 'err'); }
+    finally { btn.disabled = false; btn.textContent = label; }
+  };
+  root.querySelector('#colab-pull-btn')?.addEventListener('click', (e) => doPullColab(false, e.currentTarget, '③ 从 Drive 拉回原声试听'));
+  root.querySelector('#colab-remix-btn')?.addEventListener('click', (e) => doPullColab(true, e.currentTarget, '🎬 拉回并无损替换 16:9 成片音轨'));
 
   // Avatar quick dispatch
   root.querySelector('#av-gen-cover')?.addEventListener('click', () => {
     openDispatchModal({
-      defaultTitle: '基于本人脸底片生成三规格封面 (16:9 + 4:3 + 3:4)',
+      defaultTitle: '生成三规格原生封面 (16:9 + 4:3 + 3:4 · 轮换构图不重复动作)',
       defaultSkill: 'video-studio-pipeline',
-      defaultPrompt: `请严格使用 ${data.root}\\vault\\avatars\\portrait_winter_pointing_cutout.png（冬装本人脸透明抠图）作为人物底片，按白板工作台原创视觉规范，为下一期视频一次性生成 16:9 (1920×1080)、4:3 (1440×1080 抖音横版)、3:4 (1080×1440 竖版) 三规格封面。`
+      defaultPrompt: `请使用 ${data.root}\\vault\\avatars\\ 里的本人形象资产（优先轮换拍立得微笑卡片 / 实机英雄窗 / 不同姿势，不要每期重复同一斜指动作），为下一期视频一次性生成 16:9 (1920×1080)、4:3 (1440×1080 抖音横版)、3:4 (1080×1440 竖版) 三规格封面。`
     }, refresh);
   });
   root.querySelector('#av-gen-lipsync')?.addEventListener('click', () => {

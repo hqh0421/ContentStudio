@@ -12,7 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { db, setSetting, transaction } from './db.js';
+import { db, getSetting, setSetting, transaction } from './db.js';
 import { studioRoot } from './runner.js';
 
 const ALLOWED_EXT = new Set([
@@ -554,6 +554,8 @@ export function listVideoAssets() {
     initialized: true,
     root,
     suggestedRoot: path.join(os.homedir(), 'ContentStudioVault'),
+    defaultAspect: '16:9',
+    colab: getColabState(root),
     projects,
     outputs,
     demos,
@@ -669,8 +671,87 @@ export function checkScriptPronunciation(text) {
   });
 }
 
-/** 生成标准 Colab T4 口播克隆任务单（cloud-studio/jobs/current_job.json） */
-export async function prepareTtsJob({ episodeId = 'ep_next', title = '', scriptText = '', voiceId = '' }) {
+function runCmdCapture(bin, args, opts = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(bin, args, { windowsHide: true, shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin), ...opts });
+    let out = '', err = '';
+    p.stdout.on('data', d => (out += d.toString('utf8')));
+    p.stderr.on('data', d => (err += d.toString('utf8')));
+    p.on('error', e => resolve({ code: -1, out, err: e.message }));
+    p.on('close', code => resolve({ code: code ?? -1, out: out.trim(), err: err.trim() }));
+  });
+}
+
+function getDriveManifest(root) {
+  return safeJson(path.join(root, 'cloud-studio', 'local-assets', 'drive_manifest.json')) || null;
+}
+
+export function getColabState(root = path.resolve(studioRoot())) {
+  const manifest = getDriveManifest(root);
+  const nbId = manifest?.files?.['notebooks/AI_Studio_Runner.ipynb'] || '';
+  const customUrl = String(getSetting('colab.notebook_url') || '').trim();
+  const notebookUrl = customUrl || (nbId ? `https://colab.research.google.com/drive/${nbId}` : '');
+  const curJob = safeJson(path.join(root, 'cloud-studio', 'jobs', 'current_job.json')) || null;
+  const curJobId = curJob?.job_id || '';
+  const localAudioPath = curJobId ? path.join(root, 'cloud-studio', 'local-assets', 'outputs', 'audio', `${curJobId}.wav`) : '';
+  const hasLocalAudio = Boolean(localAudioPath && fs.existsSync(localAudioPath));
+  return {
+    configured: Boolean(notebookUrl),
+    notebookUrl,
+    customUrl,
+    driveReady: Boolean(manifest?.dirs?.jobs),
+    jobsFolderId: manifest?.dirs?.jobs || '',
+    outAudioFolderId: manifest?.dirs?.out_audio || '',
+    currentJobId: curJobId,
+    currentJob: curJob,
+    localAudioUrl: hasLocalAudio ? relUrl(root, localAudioPath) : '',
+    localAudioRel: hasLocalAudio ? relPathStr(root, localAudioPath) : ''
+  };
+}
+
+export function saveColabConfig({ notebookUrl = '' }) {
+  const clean = String(notebookUrl || '').trim();
+  if (clean && !/^https?:\/\/(colab\.research\.google\.com|drive\.google\.com)\//i.test(clean)) {
+    throw Object.assign(new Error('请填写合法的 Google Colab 或 Google Drive Notebook 链接'), { status: 400 });
+  }
+  setSetting('colab.notebook_url', clean);
+  return getColabState();
+}
+
+function parseScriptToSegments(cleanText, normalizedText) {
+  const rawLines = String(normalizedText || cleanText || '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith('#') && !l.startsWith('>') && !l.startsWith('- `'));
+  const segs = [];
+  let cursor = 0.2;
+  let idx = 1;
+  for (const line of rawLines) {
+    const m = line.match(/^(?:\d+\.\s*)?`?\[(\d{1,2}:)?(\d+(?:\.\d+)?)\s*[-–]\s*(\d{1,2}:)?(\d+(?:\.\d+)?)\]`?\s*(.+)$/);
+    if (m) {
+      const toSec = (minPart, secPart) => (minPart ? parseInt(minPart, 10) * 60 : 0) + parseFloat(secPart);
+      const s = Number(toSec(m[1], m[2]).toFixed(2));
+      const e = Number(toSec(m[3], m[4]).toFixed(2));
+      const txt = m[5].trim();
+      if (txt) {
+        segs.push({ id: `s${String(idx++).padStart(2, '0')}`, start: s, end: Math.max(s + 1.0, e), text: txt });
+        cursor = Math.max(cursor, e + 0.16);
+      }
+      continue;
+    }
+    const stripped = line.replace(/^\d+\.\s*/, '').trim();
+    if (!stripped) continue;
+    const estDur = Math.max(1.8, Number((stripped.length / 4.2).toFixed(2)));
+    const s = Number(cursor.toFixed(2));
+    const e = Number((s + estDur).toFixed(2));
+    segs.push({ id: `s${String(idx++).padStart(2, '0')}`, start: s, end: e, text: stripped });
+    cursor = e + 0.18;
+  }
+  return { segments: segs, totalDuration: Number(Math.max(cursor, 2.0).toFixed(2)) };
+}
+
+/** 生成标准 Colab T4 口播克隆任务单（cloud-studio/jobs/current_job.json + timeline）并可选一键同步 Google Drive */
+export async function prepareTtsJob({ episodeId = 'ep_next', title = '', scriptText = '', voiceId = '', syncDrive = true }) {
   const root = path.resolve(studioRoot());
   const cleanText = String(scriptText || '').trim();
   if (!cleanText) throw Object.assign(new Error('请先输入口播脚本文本'), { status: 400 });
@@ -682,32 +763,150 @@ export async function prepareTtsJob({ episodeId = 'ep_next', title = '', scriptT
 
   const check = await checkScriptPronunciation(cleanText);
   const voiceBase = path.basename(voice.file_rel);
-  const jobId = `${String(episodeId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now().toString(36)}`;
-  const jobPayload = {
-    job_id: jobId,
-    episode: String(episodeId || 'ep_next'),
-    title: String(title || episodeId || '口播克隆任务'),
-    task: 'voice_clone',
-    created_at: new Date().toISOString(),
-    voice_ref: `/content/drive/MyDrive/AI_Studio/assets/voice_refs/${voiceBase}`,
-    voice_ref_local: voice.file_rel,
-    drive_file_id: voice.drive_file_id || '',
-    ref_text: voice.ref_text || '',
-    display_text: cleanText,
-    tts_text: check.tts_text,
-    warnings_count: (check.warnings || []).length
-  };
+  const epSlug = String(episodeId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const jobId = `${epSlug}_${Date.now().toString(36)}`;
+  const { segments, totalDuration } = parseScriptToSegments(cleanText, check.tts_text);
+  if (!segments.length) throw Object.assign(new Error('未解析出有效口播台词段落'), { status: 400 });
+
   const jobsDir = path.join(root, 'cloud-studio', 'jobs');
   fs.mkdirSync(jobsDir, { recursive: true });
+  const timelineName = `${jobId}_timeline.json`;
+  const timelineFile = path.join(jobsDir, timelineName);
+  fs.writeFileSync(timelineFile, JSON.stringify({
+    episode: String(episodeId || 'ep_next'),
+    title: String(title || episodeId || '口播克隆任务'),
+    script_version: jobId,
+    total_duration: totalDuration,
+    segments
+  }, null, 2), 'utf8');
+
+  const jobPayload = {
+    job_id: jobId,
+    cache_dir: 'cache',
+    audio: {
+      enabled: true,
+      mode: 'timed_voice_clone',
+      timeline_json: `jobs/${timelineName}`,
+      ref_audio: `assets/voice_refs/${voiceBase}`,
+      ref_text: voice.ref_text || '',
+      base_tempo: 1.0,
+      output: `outputs/audio/${jobId}.wav`
+    },
+    video: { enabled: false },
+    image: { enabled: false }
+  };
   const jobFile = path.join(jobsDir, 'current_job.json');
   fs.writeFileSync(jobFile, JSON.stringify(jobPayload, null, 2), 'utf8');
+
+  let driveSynced = false;
+  let driveNote = '';
+  const manifest = getDriveManifest(root);
+  if (syncDrive && manifest?.dirs?.jobs && manifest?.files?.['jobs/current_job.json']) {
+    const gdBin = process.platform === 'win32' ? 'gdrive.cmd' : 'gdrive';
+    const upTl = await runCmdCapture(gdBin, ['mutate', 'upload', timelineFile, '--parent', manifest.dirs.jobs], { cwd: root });
+    if (upTl.code === 0) {
+      const upJob = await runCmdCapture(gdBin, ['mutate', 'update', manifest.files['jobs/current_job.json'], jobFile], { cwd: root });
+      if (upJob.code === 0) {
+        driveSynced = true;
+        driveNote = '已自动同步 timeline 与 current_job.json 至 Google Drive（直接点跳转 Colab 运行即可）';
+      } else {
+        driveNote = `timeline 已上传，但更新 current_job.json 失败：${(upJob.err || upJob.out).slice(0, 180)}`;
+      }
+    } else {
+      driveNote = `本机任务单已生成，但同步 Drive 失败（请确认 gdrive 已登录）：${(upTl.err || upTl.out).slice(0, 180)}`;
+    }
+  } else if (syncDrive) {
+    driveNote = '本机任务单已生成（未检测到 cloud-studio/local-assets/drive_manifest.json，可手工上传到 Google Drive AI_Studio/jobs/）';
+  }
+
+  const colab = getColabState(root);
   return {
     ok: true,
     jobId,
     jobFile,
+    timelineFile,
+    segmentsCount: segments.length,
     voiceName: voice.name,
     warnings: check.warnings || [],
-    ttsText: check.tts_text
+    ttsText: check.tts_text,
+    driveSynced,
+    driveNote,
+    colabUrl: colab.notebookUrl
+  };
+}
+
+/** 从 Google Drive AI_Studio/outputs/audio 拉回 Colab 克隆成品 WAV，并可选无损替换到指定工程的 16:9 横屏母版 */
+export async function pullColabAudio({ jobId = '', projectSlug = '', remix = false } = {}) {
+  const root = path.resolve(studioRoot());
+  const colab = getColabState(root);
+  const manifest = getDriveManifest(root);
+  const targetJob = String(jobId || colab.currentJobId || '').trim();
+  if (!manifest?.dirs?.out_audio) {
+    throw Object.assign(new Error('未找到 drive_manifest.json 的 out_audio 目录配置'), { status: 400 });
+  }
+  const gdBin = process.platform === 'win32' ? 'gdrive.cmd' : 'gdrive';
+  const lsRes = await runCmdCapture(gdBin, ['readonly', 'ls', manifest.dirs.out_audio, '--json'], { cwd: root });
+  if (lsRes.code !== 0) {
+    throw Object.assign(new Error(`读取 Drive 音频目录失败：${(lsRes.err || lsRes.out).slice(0, 220)}`), { status: 500 });
+  }
+  let items = [];
+  try {
+    const parsed = JSON.parse(lsRes.out);
+    items = Array.isArray(parsed) ? parsed : (parsed.files || parsed.items || []);
+  } catch {
+    throw Object.assign(new Error('Drive 文件列表解析失败'), { status: 500 });
+  }
+  const wavs = items.filter(f => /\.wav$/i.test(f.name || ''));
+  const wantedName = targetJob ? `${targetJob}.wav` : '';
+  const hit = (wantedName && wavs.find(f => f.name === wantedName))
+    || (targetJob && wavs.find(f => String(f.name || '').startsWith(targetJob)))
+    || wavs[0];
+  if (!hit) {
+    throw Object.assign(new Error(`Drive outputs/audio 中暂未找到 ${wantedName || '*.wav'}，请先在 Google Colab 运行完成再点拉回`), { status: 404 });
+  }
+
+  const outDir = path.join(root, 'cloud-studio', 'local-assets', 'outputs', 'audio');
+  fs.mkdirSync(outDir, { recursive: true });
+  const localWav = path.join(outDir, hit.name);
+  const dlRes = await runCmdCapture(gdBin, ['readonly', 'download', hit.id, '--out', localWav], { cwd: root });
+  if (dlRes.code !== 0 || !fs.existsSync(localWav)) {
+    throw Object.assign(new Error(`下载克隆原声失败：${(dlRes.err || dlRes.out).slice(0, 220)}`), { status: 500 });
+  }
+
+  let remixedMp4 = '';
+  if (remix && projectSlug) {
+    const detail = getVideoProjectDetail(projectSlug);
+    if (!detail.video16x9Rel) {
+      throw Object.assign(new Error(`工程 ${projectSlug} 尚无 16:9 横屏视频，无法替换音轨`), { status: 400 });
+    }
+    const mp4Full = path.join(root, detail.video16x9Rel);
+    const normWav = path.join(detail.dir, `${path.parse(hit.name).name}_norm.wav`);
+    const tmpMp4 = path.join(detail.dir, `_remix_${path.basename(mp4Full)}`);
+    const nRes = await runCmdCapture('ffmpeg', [
+      '-y', '-i', localWav,
+      '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
+      '-ar', '48000', '-ac', '2', normWav
+    ], { cwd: root });
+    if (nRes.code !== 0) throw new Error(`响度标准化失败：${nRes.err.slice(-300)}`);
+    const mRes = await runCmdCapture('ffmpeg', [
+      '-y', '-i', mp4Full, '-i', normWav,
+      '-map', '0:v:0', '-map', '1:a:0',
+      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+      '-movflags', '+faststart', '-shortest', tmpMp4
+    ], { cwd: root });
+    if (mRes.code !== 0) throw new Error(`无损换音失败：${mRes.err.slice(-300)}`);
+    fs.renameSync(tmpMp4, mp4Full);
+    remixedMp4 = detail.video16x9Rel;
+    syncStudioVaultToDb();
+  }
+
+  return {
+    ok: true,
+    fileName: hit.name,
+    fileId: hit.id,
+    localPath: localWav,
+    audioUrl: relUrl(root, localWav),
+    remixedMp4
   };
 }
 

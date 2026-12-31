@@ -45,7 +45,7 @@ import {
 import {
   listVideoAssets, getVideoProjectDetail, createVideoProject, runVideoProjectGate, resolveStudioFile,
   syncStudioVaultToDb, setDefaultVoice, uploadVaultAsset, checkScriptPronunciation, prepareTtsJob,
-  initStudioWorkspace, browseFolderNative
+  saveColabConfig, pullColabAudio, initStudioWorkspace, browseFolderNative
 } from './lib/video-assets.js';
 import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getMultiSyncJob, multiStatus } from './lib/multi-platform.js';
 import { multiLogin, multiLoginCheck } from './lib/mp-bridge.js';
@@ -1801,7 +1801,22 @@ app.post('/api/video-assets/tts/prepare-job', wrap(async (req, res) => {
     episodeId: b.episodeId,
     title: b.title,
     scriptText: b.scriptText,
-    voiceId: b.voiceId
+    voiceId: b.voiceId,
+    syncDrive: b.syncDrive !== false
+  }));
+}));
+
+app.post('/api/video-assets/colab/config', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json({ ok: true, colab: saveColabConfig({ notebookUrl: b.notebookUrl }) });
+}));
+
+app.post('/api/video-assets/colab/pull', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(await pullColabAudio({
+    jobId: b.jobId,
+    projectSlug: b.projectSlug,
+    remix: Boolean(b.remix)
   }));
 }));
 
