@@ -40,7 +40,7 @@ import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 import {
   publicRunnerConfig, startRunnerJob, getRunnerJob, listRunnerJobs, cancelRunnerJob,
-  installLocalCli, loginLocalCli, testRunnerConnection
+  installLocalCli, loginLocalCli, testRunnerConnection, bindJobToChatMessage
 } from './lib/runner.js';
 import {
   listVideoAssets, getVideoProjectDetail, saveVideoProjectScript, createVideoProject, runVideoProjectGate, resolveStudioFile,
@@ -1691,6 +1691,77 @@ app.get('/api/runner/jobs/:id', (req, res) => {
   if (!job) return res.status(404).json({ error: '执行任务不存在' });
   res.json(job);
 });
+
+app.post('/api/brain/cli-chat', wrap(async (req, res) => {
+  const b = req.body || {};
+  const text = String(b.text || '').trim();
+  const attIds = Array.isArray(b.attachment_ids) ? b.attachment_ids.map(Number).filter(Boolean) : [];
+  if (!text && !attIds.length) return res.status(400).json({ error: '消息不能为空' });
+
+  let cid = Number(b.conversation_id) || null;
+  if (!cid || !conversationExists(cid)) cid = ensureConversation();
+
+  const convRow = db.prepare('SELECT title FROM conversations WHERE id = ?').get(cid);
+  if (convRow && (!convRow.title || convRow.title === '新对话')) {
+    db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run((text || '附件对话').slice(0, 28), cid);
+  }
+
+  const atts = attIds.length
+    ? db.prepare(`SELECT id, name, path, bytes, mime FROM brain_attachments WHERE id IN (${attIds.map(() => '?').join(',')})`).all(...attIds)
+    : [];
+
+  const prevMsgs = listMessages(cid, 12).filter(m => m.content && (m.role === 'user' || m.role === 'brain')).slice(-6);
+  const historyBlock = prevMsgs.length
+    ? `以下是当前对话的最近上下文（仅供参考连贯回复）：\n${prevMsgs.map(m => `${m.role === 'user' ? '用户' : '助手'}：${String(m.content).slice(0, 450)}`).join('\n')}\n\n`
+    : '';
+  const attBlock = atts.length
+    ? `\n\n用户本轮附带文件：\n${atts.map(a => `- ${a.name} (${a.path})`).join('\n')}`
+    : '';
+  const cliPrompt = `${historyBlock}用户最新消息：${text || '请查看用户附带的文件'}${attBlock}`;
+
+  const userMsgId = appendMessage(
+    cid, 'user', 'text', text || '（看附件）',
+    atts.length ? { attachments: atts.map(a => ({ id: a.id, name: a.name, bytes: a.bytes })) } : null
+  );
+
+  const useMode = b.mode === 'qianzhi_harness' ? 'qianzhi_harness' : 'local_cli';
+  const useProvider = String(b.provider || (useMode === 'qianzhi_harness' ? 'qianzhi_harness' : 'agy'));
+  const useSkill = String(b.skill || '');
+
+  const job = startRunnerJob({
+    mode: useMode,
+    provider: useProvider,
+    skill: useSkill,
+    title: (text || '对话任务').slice(0, 36),
+    prompt: cliPrompt,
+    workspace: b.workspace || ''
+  });
+
+  const assistantMsgId = appendMessage(cid, 'brain', 'cli_run', job.clean_reply || '', {
+    runner_job_id: job.id,
+    mode: job.mode,
+    provider: job.provider,
+    skill: job.skill || '',
+    status: job.status,
+    exit_code: job.exit_code ?? null,
+    error: job.error || ''
+  });
+  bindJobToChatMessage(job.id, {
+    messageId: assistantMsgId,
+    conversationId: cid,
+    mode: job.mode,
+    provider: job.provider,
+    skill: job.skill || ''
+  });
+
+  res.status(201).json({
+    ok: true,
+    conversationId: cid,
+    userMessageId: userMsgId,
+    assistantMessageId: assistantMsgId,
+    job
+  });
+}));
 
 app.post('/api/runner/dispatch', wrap(async (req, res) => {
   const b = req.body || {};

@@ -12,11 +12,20 @@ const CHAT_SKILL_KEY = 'cs.chat.skill';
    居中会话列、助手文档式排版、悬浮输入卡；大脑只做听懂/派活/汇报。 */
 
 let pollTimer = null;
+let cliStreamTimer = null;
 let sending = false;
 let pendingAtts = []; // 已上传待随消息发出的附件 {id, name, bytes}
 let pollSig = ''; // 后台轮询上次看到的状态签名：变了才重绘对话流（任务卡、汇报、确认卡跟着更新）
 let stickBottom = true; // 用户往上翻历史时，后台刷新不把对话流拽回底部
 let drawerOpen = false; // 历史与任务侧栏默认收起，保持 Antigravity 级极简聚焦画布
+
+const ENGINE_LABELS = {
+  agy: '本机 AGY',
+  codex: '本机 Codex',
+  claude: '本机 Claude',
+  qianzhi_harness: '内嵌 Qianzhi-Harness',
+  builtin: '内置大脑'
+};
 
 const CONV_KEY = 'cs.chat.conversation_id';
 function storedConversation() { const n = Number(localStorage.getItem(CONV_KEY) || 0); return n || null; }
@@ -30,7 +39,10 @@ function attChipsHtml() {
       <button class="attach-x" data-attach-x="${a.id}" title="移除">×</button></span>`).join('')}</div>`;
 }
 
-function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+function stopPoll() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  if (cliStreamTimer) { clearInterval(cliStreamTimer); cliStreamTimer = null; }
+}
 
 function shortTime(ts) { return ts ? String(ts).slice(11, 16) : ''; }
 
@@ -61,10 +73,24 @@ function renderTaskPayload(payload, tasksById) {
 }
 
 function fmtBody(text) {
-  // 极简 Markdown：**加粗** 与 `行内代码`；先转义防注入，再替换标记
-  return esc(text)
+  // 支持代码块、标题、加粗、行内代码与链接的轻量安全渲染（先转义防注入）
+  const raw = String(text || '');
+  const blocks = [];
+  const withPlaceholders = raw.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = blocks.length;
+    blocks.push(`<pre class="msg-code-block"><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+    return `@@CODEBLOCK_${idx}@@`;
+  });
+  let html = esc(withPlaceholders)
+    .replace(/^###\s+(.+)$/gm, '<strong style="display:block;margin:8px 0 3px;font-size:13.5px">$1</strong>')
+    .replace(/^##\s+(.+)$/gm, '<strong style="display:block;margin:10px 0 4px;font-size:14.5px">$1</strong>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code style="background:var(--surface-2);padding:1px 5px;border-radius:5px;font-family:var(--mono);font-size:12px">$1</code>');
+    .replace(/`([^`]+)`/g, '<code style="background:var(--surface-2);padding:1px 5px;border-radius:5px;font-family:var(--mono);font-size:12px">$1</code>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  for (let i = 0; i < blocks.length; i += 1) {
+    html = html.replace(`@@CODEBLOCK_${i}@@`, blocks[i]);
+  }
+  return html;
 }
 
 function renderMsg(m, tasksById) {
@@ -99,21 +125,38 @@ function renderMsg(m, tasksById) {
   if (m.role === 'system') {
     return `<div class="msg msg-system"><span class="msg-body">${esc(m.content)}</span></div>`;
   }
-  return `<div class="msg msg-brain">
+  const jobId = payload?.runner_job_id || '';
+  const isCli = m.kind === 'cli_run' || Boolean(jobId);
+  const cliStatus = payload?.status || 'done';
+  const engLabel = ENGINE_LABELS[payload?.provider] || payload?.provider || '本机 CLI';
+  const cliHead = isCli ? `<div class="cli-head" data-cli-head="${esc(jobId)}">
+    <span class="cli-pill">${esc(engLabel)}${payload?.skill ? ` · ${esc(payload.skill)}` : ''}</span>
+    ${cliStatus === 'running'
+      ? `<span class="cli-status running"><i class="cli-running-dot"></i>思考与执行中…</span><button class="cli-stop-btn" data-runner-cancel="${esc(jobId)}">停止</button>`
+      : (cliStatus === 'failed' ? `<span class="cli-status err">执行失败</span>` : (cliStatus === 'cancelled' ? `<span class="cli-status muted">已中止</span>` : ''))}
+  </div>` : '';
+  const bodyHtml = m.content
+    ? fmtBody(m.content)
+    : (isCli && cliStatus === 'running'
+      ? '<span class="muted">正在等待本机 CLI 响应<span class="think-dots"><i></i><i></i><i></i></span></span>'
+      : '');
+  return `<div class="msg msg-brain" ${jobId ? `data-cli-job="${esc(jobId)}" data-cli-status="${esc(cliStatus)}"` : ''}>
     <img class="brain-avatar-img" src="/brand/logo.svg" alt="ContentStudio">
     <div class="brain-body">
-      <div class="msg-body">${fmtBody(m.content)}</div>
+      ${cliHead}
+      <div class="msg-body">${bodyHtml}</div>
       ${extra}
       <div class="msg-actions">
         <span class="msg-time">${esc(shortTime(m.created_at))}</span>
         <button class="msg-copy" title="复制这条回复">复制</button>
+        ${jobId ? `<button class="msg-copy" data-runner-log="${esc(jobId)}" title="查看原始终端 stdout/stderr">终端日志</button>` : ''}
       </div>
     </div>
   </div>`;
 }
 
 const HERO_CHIPS = [
-  '策划并制作一期新视频（横竖版 + 剪映草稿）',
+  '策划并制作一期新视频（16:9 横屏 + 剪映草稿）',
   '录一段产品官网的 25 秒纯正片演示',
   '看看今天全网有什么值得写的选题'
 ];
@@ -363,23 +406,25 @@ export async function render(root, params, ctx) {
     if (pickedEngine !== 'builtin') {
       const pickedSkill = root.querySelector('#chat-skill')?.value || '';
       sending = true;
+      stickBottom = true;
       if (sendBtn) sendBtn.disabled = true;
       try {
-        const job = await api.post('/runner/dispatch', {
+        const r = await api.post('/brain/cli-chat', {
+          text: text || '（看附件）',
+          conversation_id: storedConversation() || undefined,
+          attachment_ids: pendingAtts.map(a => a.id),
           mode: pickedEngine === 'qianzhi_harness' ? 'qianzhi_harness' : 'local_cli',
           provider: pickedEngine,
-          skill: pickedSkill,
-          title: text.slice(0, 36),
-          prompt: text
+          skill: pickedSkill
         });
+        pendingAtts = [];
+        if (r.conversationId) localStorage.setItem(CONV_KEY, String(r.conversationId));
         if (inputEl) { inputEl.value = ''; autoSize(); }
-        toast(`已派发给 ${pickedEngine.toUpperCase()}（${job.id}）`);
-        openRunnerLogModal(job.id, { title: `${pickedEngine.toUpperCase()} 执行中 · ${text.slice(0, 24)}`, onDone: refresh });
       } catch (err) {
         toast(err.message, 'err');
       }
       sending = false;
-      syncSend();
+      refresh();
       return;
     }
     sending = true;
@@ -444,10 +489,15 @@ export async function render(root, params, ctx) {
 
   // 事件委托：右栏每 6 秒被整块换掉，绑在按钮上的监听会随旧元素一起失效，所以统一挂在布局容器上
   root.querySelector('.chat-layout').addEventListener('click', async (e) => {
-    const el = e.target.closest('[data-task-cancel],[data-open-sample],[data-confirm-card],[data-dismiss-card],[data-conv]');
+    const el = e.target.closest('[data-task-cancel],[data-open-sample],[data-confirm-card],[data-dismiss-card],[data-conv],[data-runner-cancel],[data-runner-log]');
     if (!el) return;
     try {
-      if (el.hasAttribute('data-task-cancel')) {
+      if (el.hasAttribute('data-runner-cancel')) {
+        await api.post(`/runner/jobs/${el.dataset.runnerCancel}/cancel`, {});
+        toast('已中止本机 CLI 执行'); refresh();
+      } else if (el.hasAttribute('data-runner-log')) {
+        openRunnerLogModal(el.dataset.runnerLog, { title: `终端日志 · ${el.dataset.runnerLog}`, onDone: refresh });
+      } else if (el.hasAttribute('data-task-cancel')) {
         await api.post(`/tasks/${el.dataset.taskCancel}/cancel`, {});
         toast('任务已取消'); refresh();
       } else if (el.hasAttribute('data-open-sample')) {
@@ -469,8 +519,40 @@ export async function render(root, params, ctx) {
     } catch (err) { toast(err.message, 'err'); }
   });
 
+  // 行内流式更新正在执行的本机 CLI / Harness 对话气泡（零弹窗、零整页闪烁、不抢输入框焦点）
+  const activeCliNodes = [...root.querySelectorAll('[data-cli-job][data-cli-status="running"]')];
+  if (activeCliNodes.length) {
+    cliStreamTimer = setInterval(async () => {
+      if (!feedEl.isConnected) { stopPoll(); return; }
+      let finishedAny = false;
+      for (const node of activeCliNodes) {
+        const jid = node.dataset.cliJob;
+        if (!jid || node.dataset.cliStatus !== 'running') continue;
+        try {
+          const j = await api.get(`/runner/jobs/${encodeURIComponent(jid)}`);
+          const bodyEl = node.querySelector('.msg-body');
+          const clean = (j.clean_reply || '').trim();
+          if (bodyEl && clean) {
+            bodyEl.innerHTML = fmtBody(clean);
+            if (stickBottom) feedEl.scrollTop = feedEl.scrollHeight;
+          }
+          if (j.status !== 'running') {
+            node.dataset.cliStatus = j.status;
+            finishedAny = true;
+          }
+        } catch { /* ignore transient poll */ }
+      }
+      if (finishedAny) {
+        clearInterval(cliStreamTimer);
+        cliStreamTimer = null;
+        refresh();
+      }
+    }, 900);
+  }
+
   pollTimer = setInterval(async () => {
     try {
+      if (root.querySelector('[data-cli-job][data-cli-status="running"]')) return;
       const cid = storedConversation();
       const s = await api.get('/brain/state' + (cid ? `?conversation_id=${cid}` : ''));
       const anchor = root.querySelector('#rail-tasks');

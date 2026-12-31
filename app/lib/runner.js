@@ -27,6 +27,50 @@ function resolveDefaultStudioRoot() {
 const DEFAULT_STUDIO_ROOT = resolveDefaultStudioRoot();
 const MAX_LOG_CHARS = 120000;
 const activeProcs = new Map(); // jobId -> ChildProcess | AbortController
+const jobChatBindings = new Map(); // jobId -> { messageId, conversationId, mode, provider, skill }
+
+export function extractCleanCliReply(logText = '') {
+  const lines = String(logText || '').replace(/\r\n/g, '\n').split('\n');
+  const kept = [];
+  for (const line of lines) {
+    if (/^\[(runner|cli|qianzhi-harness|harness-remote|exit)\]\s/.test(line)) continue;
+    kept.push(line);
+  }
+  return kept.join('\n').trim();
+}
+
+export function bindJobToChatMessage(jobId, binding) {
+  jobChatBindings.set(jobId, binding);
+  const job = getRunnerJob(jobId);
+  if (job && job.status !== 'running') {
+    syncBoundChatMessage(jobId, { status: job.status, exitCode: job.exit_code, error: job.error || '' });
+  }
+}
+
+function syncBoundChatMessage(jobId, finalMeta = null) {
+  const b = jobChatBindings.get(jobId);
+  if (!b) return;
+  const row = db.prepare('SELECT status, exit_code, error, log_text FROM runner_jobs WHERE id = ?').get(jobId);
+  if (!row) return;
+  const clean = extractCleanCliReply(row.log_text || '');
+  const status = finalMeta?.status || row.status || 'running';
+  const err = finalMeta?.error ?? row.error ?? '';
+  const content = clean || (status === 'failed' ? `执行失败：${err || '未知错误'}` : (status === 'cancelled' ? '已手动中止。' : ''));
+  const payload = {
+    runner_job_id: jobId,
+    mode: b.mode,
+    provider: b.provider,
+    skill: b.skill || '',
+    status,
+    exit_code: finalMeta?.exitCode ?? row.exit_code ?? null,
+    error: err
+  };
+  db.prepare('UPDATE messages SET content = ?, payload_json = ? WHERE id = ?')
+    .run(content, JSON.stringify(payload), b.messageId);
+  if (status !== 'running') {
+    jobChatBindings.delete(jobId);
+  }
+}
 
 let cliCache = null;
 let cliCacheAt = 0;
@@ -193,6 +237,7 @@ function appendJobLog(id, chunk) {
   let next = (row.log_text || '') + chunk;
   if (next.length > MAX_LOG_CHARS) next = '…(前文已截断)…\n' + next.slice(-MAX_LOG_CHARS);
   db.prepare('UPDATE runner_jobs SET log_text = ? WHERE id = ?').run(next, id);
+  syncBoundChatMessage(id);
 }
 
 function finishJob(id, { status, exitCode = null, error = '' }) {
@@ -202,6 +247,7 @@ function finishJob(id, { status, exitCode = null, error = '' }) {
     SET status = ?, exit_code = ?, error = ?, finished_at = datetime('now','localtime')
     WHERE id = ? AND status = 'running'
   `).run(status, exitCode, error, id);
+  syncBoundChatMessage(id, { status, exitCode, error });
 }
 
 function buildCliCommand(provider, cliBin, { prompt, workspace, model }) {
@@ -406,7 +452,9 @@ export function cancelRunnerJob(id) {
 }
 
 export function getRunnerJob(id) {
-  return db.prepare('SELECT * FROM runner_jobs WHERE id = ?').get(id) || null;
+  const row = db.prepare('SELECT * FROM runner_jobs WHERE id = ?').get(id) || null;
+  if (!row) return null;
+  return { ...row, clean_reply: extractCleanCliReply(row.log_text || '') };
 }
 
 export function listRunnerJobs(limit = 30) {
