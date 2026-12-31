@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 function isFile(p) { try { return fs.statSync(p).isFile(); } catch { return false; } }
 export function resolveDriveCli({ platform=process.platform, env=process.env, home=os.homedir() }={}) {
@@ -72,33 +73,92 @@ export async function checkDriveCli({resolve=resolveDriveCli,run=runCmdCapture,c
   return {ok:false,code:'auth_check_failed',message:'无法确认本机 Google Drive 授权状态，请检查 CLI 版本和登录状态。'};
 }
 
+// Only the official OAuth authorization URL with a local callback is eligible.
+export function googleDriveAuthorizationUrl(line) {
+  for(const match of String(line).matchAll(/https:\/\/accounts\.google\.com\/o\/oauth2\/(?:v2\/)?auth\?[^\s"'<>]+/g)){
+    try{
+      const u=new URL(match[0]);
+      if(u.origin!=='https://accounts.google.com'||u.username||u.password||u.hash||
+         !['/o/oauth2/auth','/o/oauth2/v2/auth'].includes(u.pathname))continue;
+      const q=u.searchParams;
+      if(!['redirect_uri','state','client_id'].every(k=>q.getAll(k).length===1&&q.get(k)))continue;
+      const callback=new URL(q.get('redirect_uri'));
+      if(callback.protocol!=='http:'||!['localhost','127.0.0.1','[::1]'].includes(callback.hostname)||
+         !callback.port||callback.username||callback.password||callback.hash)continue;
+      return u.href;
+    }catch{}
+  }
+  return '';
+}
+// Keep independent stdout/stderr line buffers. Never persist CLI text or expose OAuth state.
+export function driveOAuthOutputHandler(onUrl) {
+  let dispatched=false;
+  const streams=new Map();
+  return (stream,chunk)=>{
+    if(dispatched)return;
+    const entry=streams.get(stream)||{decoder:new StringDecoder('utf8'),pending:''};
+    streams.set(stream,entry);
+    entry.pending+=entry.decoder.write(chunk);
+    if(entry.pending.length>65536){entry.pending='';return;}
+    const lines=entry.pending.split(/\r?\n/);
+    entry.pending=lines.pop();
+    for(const line of lines){
+      const url=googleDriveAuthorizationUrl(line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,''));
+      if(url){dispatched=true;streams.clear();onUrl(url);return;}
+    }
+  };
+}
+export function resolveChrome({platform=process.platform,env=process.env}={}) {
+  const candidates=platform==='win32'
+    ? [env.ProgramFiles,env['ProgramFiles(x86)'],env.LOCALAPPDATA].filter(Boolean).map(d=>path.join(d,'Google','Chrome','Application','chrome.exe'))
+    : platform==='darwin'?['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+    : ['/usr/bin/google-chrome','/usr/bin/google-chrome-stable'];
+  return candidates.find(isFile)||'';
+}
+function openDriveChrome(url,onResult) {
+  const chrome=resolveChrome();
+  if(!chrome){onResult('未检测到 Chrome，请在本机安装 Chrome 后重新连接，或检查 CLI 是否已打开系统浏览器。');return;}
+  try{
+    const child=spawn(chrome,[url],{shell:false,stdio:'ignore',detached:true,windowsHide:false});
+    child.once('spawn',()=>onResult('已打开 Chrome，请在 Google 官方页面完成授权。'));
+    child.once('error',()=>onResult('未能打开 Chrome，请确认 Chrome 可以启动后重试。'));
+    child.unref();
+  }catch{onResult('未能打开 Chrome，请确认 Chrome 可以启动后重试。');}
+}
+
 /** OAuth stays in the native CLI and Google browser. Never return its output, URLs, or tokens. */
 let loginInFlight = false;
 let loginNotice = '';
+let loginProgress = '';
 export async function publicDriveConnection({cwd}={}) {
-  if (loginInFlight) return {ok:false,code:'authorizing',message:'请在 Google 官方浏览器页面完成授权，授权后会自动检测。'};
+  if (loginInFlight) return {ok:false,code:'authorizing',message:loginProgress||'正在等待 Google CLI 生成授权链接。'};
   const {bin,...status}=await checkDriveCli({cwd});
   if(loginInFlight)return {ok:false,code:'authorizing',message:'正在等待 Google 授权。'};
   return !status.ok && loginNotice ? {...status,message:loginNotice+' '+status.message} : status;
 }
 export async function startDriveConnection({cwd}={}) {
   if (loginInFlight) return {ok:false,code:'authorizing',message:'正在等待 Google 授权。'};
-  loginInFlight=true; loginNotice='';
+  loginInFlight=true; loginNotice=''; loginProgress='正在启动 Google Drive 授权…';
   try {
     const status=await checkDriveCli({cwd});
     if(status.ok){loginInFlight=false;return {ok:true,code:'authorized',message:status.message};}
     if(status.code!=='auth_required'){loginInFlight=false;return {ok:false,code:status.code,message:status.message};}
     const bin=resolveDriveCli();
     if(!bin){loginInFlight=false;return {ok:false,code:'missing_cli',message:'未检测到 Google Drive CLI。'};}
-    // No shell, fixed args; the CLI owns the random loopback callback. No credentials in the app.
+    // No shell, fixed args; explicitly open Chrome from the CLI's validated Google URL.
     const child=spawn(bin,['auth','login','--port','0','--timeout','5m'],{
-      cwd,windowsHide:true,shell:false,stdio:'ignore',signal:AbortSignal.timeout(310000)
+      cwd,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe'],signal:AbortSignal.timeout(310000)
     });
     let settled=false;
-    const finish=(failed)=>{if(settled)return;settled=true;loginInFlight=false;
+    const handleOutput=driveOAuthOutputHandler(url=>openDriveChrome(url,message=>{
+      if(!settled)loginProgress=message;
+    }));
+    child.stdout?.on('data',d=>handleOutput('stdout',d));
+    child.stderr?.on('data',d=>handleOutput('stderr',d));
+    const finish=(failed)=>{if(settled)return;settled=true;loginInFlight=false;loginProgress='';
       loginNotice=failed?'Google 授权未完成或已取消，请重新连接。':'';};
     child.once('error',()=>finish(true));
     child.once('close',code=>finish(code!==0));
-    return {ok:false,code:'authorizing',message:'请在弹出的 Google 官方页面选择你的账号并确认授权。'};
+    return {ok:false,code:'authorizing',message:'正在启动 Chrome 授权流程…'};
   } catch {loginInFlight=false;return {ok:false,code:'auth_check_failed',message:'无法启动 Google 授权，请检查本机 Drive CLI。'};}
 }

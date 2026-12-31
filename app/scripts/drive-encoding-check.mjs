@@ -1,6 +1,6 @@
 /** Real browser regression: native Drive CLI resolution, readable GBK/UTF-8 errors and unauthorized sync without remote writes. */
 import assert from 'node:assert/strict';
-import {decodeCommandOutput,driveFailureReason,checkDriveCli,resolveDriveCli,runCmdCapture} from '../lib/drive-cli.js';
+import {decodeCommandOutput,driveFailureReason,checkDriveCli,resolveDriveCli,runCmdCapture,googleDriveAuthorizationUrl,driveOAuthOutputHandler} from '../lib/drive-cli.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +53,22 @@ assert.equal(auth.code,'auth_required');assert.match(auth.message,/尚未授权/
 const streamed=await runCmdCapture(process.execPath,['-e',"process.stdout.write(Buffer.from([0xe4]));setTimeout(()=>process.stdout.write(Buffer.from([0xb8,0xad])),20)"]);
 assert.equal(streamed.out,'中');
 console.log('PASS GBK, UTF-8 split chunks, native executable detection and actual local auth subprocess');
+const oauth='https://accounts.google.com/o/oauth2/v2/auth?client_id=qa-only&state=fixture&redirect_uri='+encodeURIComponent('http://127.0.0.1:62849/callback')+'&response_type=code';
+assert.equal(googleDriveAuthorizationUrl('Open: '+oauth),oauth);
+assert.equal(googleDriveAuthorizationUrl(oauth.replace('accounts.google.com','accounts.google.com.example.invalid')),'');
+assert.equal(googleDriveAuthorizationUrl(oauth.replace(encodeURIComponent('http://127.0.0.1:62849/callback'),encodeURIComponent('https://example.invalid/callback'))),'');
+assert.equal(googleDriveAuthorizationUrl(oauth+'&state=second'),'');
+assert.equal(googleDriveAuthorizationUrl(oauth.replace('&state=fixture','')),'');
+const opened=[];
+const handle=driveOAuthOutputHandler(url=>opened.push(url));
+handle('stdout',Buffer.from('Open in Chrome: '+oauth.slice(0,75)));
+handle('stderr',Buffer.from('unrelated log\n'));
+assert.equal(opened.length,0);
+handle('stdout',Buffer.from(oauth.slice(75)+'\n'));
+handle('stdout',Buffer.from(oauth+'\n'));
+assert.deepEqual(opened,[oauth]);
+console.log('PASS strict OAuth URL filter, split CLI output, explicit single browser dispatch (no network)');
+
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const freePort=()=>new Promise((resolve,reject)=>{const s=net.createServer().once('error',reject).listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>resolve(port));});});
