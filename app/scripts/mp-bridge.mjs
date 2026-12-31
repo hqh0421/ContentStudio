@@ -1536,6 +1536,45 @@ async function multiStagePublish(body = {}) {
         uploadedCover = true;
       }
     } catch {}
+  } else if (platform === 'bilibili' && uploadedVideo && coverPath && fs.existsSync(coverPath)) {
+    try {
+      await evalJs(sess, `document.querySelector('.cover-img .edit-text, .edit-text')?.click()`, 15000, '', profile);
+      await sleep(1500);
+      await evalJs(sess, `(() => {
+        const t = Array.from(document.querySelectorAll('div, span')).find(e => e.children.length === 0 && /^(上传封面|本地上传)$/.test((e.innerText||'').trim()));
+        if (t) t.click();
+      })()`, 15000, '', profile);
+      await sleep(800);
+      await oc(['--profile', profile, 'browser', '--session', sess, 'upload', '--nth', '-1', 'input[type="file"][accept*="image"], input[type="file"][accept*="png"], input[type="file"][accept*="jpeg"]', coverPath], 30000);
+      await sleep(2200);
+      await evalJs(sess, `(() => {
+        const btns = Array.from(document.querySelectorAll('.bcc-dialog__wrapper button, .bcc-dialog__wrapper .bcc-button, .cover-editor button, .cover-editor div, .cover-editor span')).filter(e => {
+          const t = (e.innerText || '').trim();
+          const r = e.getBoundingClientRect();
+          return r.width > 40 && r.height > 20 && /^(完成|确定|确认)$/.test(t);
+        });
+        if (btns.length) btns[btns.length - 1].click();
+      })()`, 15000, '', profile);
+      await sleep(1200);
+      uploadedCover = true;
+    } catch {}
+  } else if (platform === 'xiaohongshu' && uploadedVideo && coverPath && fs.existsSync(coverPath)) {
+    try {
+      await oc(['--profile', profile, 'browser', '--session', sess, 'click', '.cover-edit-entry'], 15000);
+      await sleep(1500);
+      await oc(['--profile', profile, 'browser', '--session', sess, 'upload', '--nth', '-1', 'input[type="file"][accept*="image"], input[type="file"][accept*="png"], input[type="file"][accept*="jpg"]', coverPath], 30000);
+      await sleep(2200);
+      await evalJs(sess, `(() => {
+        const btns = Array.from(document.querySelectorAll('button, .d-button')).filter(b => {
+          const t = (b.innerText || '').trim();
+          const r = b.getBoundingClientRect();
+          return r.width > 36 && r.height > 20 && /^(确定|完成|确认|保存)$/.test(t) && !b.disabled;
+        });
+        if (btns.length) btns[btns.length - 1].click();
+      })()`, 15000, '', profile);
+      await sleep(1200);
+      uploadedCover = true;
+    } catch {}
   }
 
   // 交还前台标签页给用户，绝不关闭也不点发布
