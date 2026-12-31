@@ -200,9 +200,16 @@ fn main() {
     let node_bin = locate_node(&install_root);
     let shared_envs = build_runtime_envs(&install_root, &data_dir, port);
 
-    // 1) Quietly start host opencli bridge if not already listening on 19826 (stays alive detached)
-    if !is_port_open(19826) && app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
-        let _ = spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &shared_envs);
+    // 1) Quietly start opencli daemon + host opencli bridge if not already listening on 19826
+    if !is_port_open(19826) {
+        let opencli_main = install_root.join("runtime").join("opencli").join("dist").join("src").join("main.js");
+        if opencli_main.is_file() {
+            let om_str = opencli_main.to_string_lossy().to_string();
+            let _ = spawn_hidden(&node_bin, &[&om_str, "daemon", "restart"], &install_root, &shared_envs);
+        }
+        if app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
+            let _ = spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &shared_envs);
+        }
     }
 
     // 2) Quietly start ContentStudio server if not already listening on target port (stays alive detached)

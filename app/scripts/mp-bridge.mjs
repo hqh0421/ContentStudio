@@ -31,7 +31,7 @@
  * 配置全部走环境变量，便于换电脑：见 docs/ops/deploy.md §13。
  */
 import http from 'node:http';
-import { exec } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { discoverSources, parseCsv } from '../lib/csv-sources.js';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 取数脚本与 CSV 双写目录都在项目内（2026-12-10 用户指示：不再引用百度网盘地址）；
 // WECHAT_CSV_DIR 仍可指向任意同步目录，env 覆盖优先级不变。
@@ -64,12 +65,43 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const quote = a => `"${String(a).replace(/"/g, '\\"')}"`;
 const line = args => args.map(quote).join(' ');
 
-/** opencli 是 Windows .cmd shim：必须走 shell，并给每个参数加引号。 */
+const BUNDLED_OPENCLI_ENTRY = path.resolve(APP_DIR, '..', 'runtime', 'opencli', 'dist', 'src', 'main.js');
+const HAS_BUNDLED_OPENCLI = fs.existsSync(BUNDLED_OPENCLI_ENTRY);
+
+/** 调用 opencli：安装版直调内置 runtime/opencli JS 入口（绕过 Windows cmd.exe 引号下 %~dp0 展开 bug）；开发版走全局 opencli。 */
 async function oc(args, timeout = 120000) {
-  const { stdout } = await execAsync(line(['opencli', ...args]), {
+  if (HAS_BUNDLED_OPENCLI) {
+    const { stdout } = await execFileAsync(process.execPath, [BUNDLED_OPENCLI_ENTRY, ...args], {
+      timeout, maxBuffer: 24 * 1024 * 1024, windowsHide: true, env: PY_ENV
+    });
+    return stdout;
+  }
+  const cmdStr = `opencli ${line(args)}`;
+  const { stdout } = await execAsync(cmdStr, {
     timeout, maxBuffer: 24 * 1024 * 1024, windowsHide: true, env: PY_ENV
   });
   return stdout;
+}
+
+let daemonWarming = null;
+async function ensureOpenCliDaemon() {
+  if (daemonWarming) return daemonWarming;
+  daemonWarming = (async () => {
+    try {
+      const st = parseOut(await oc(['daemon', 'status'], 15000));
+      if (st?.data?.running) return true;
+    } catch { /* ignore */ }
+    try {
+      await oc(['daemon', 'restart'], 25000);
+      await sleep(1800);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      daemonWarming = null;
+    }
+  })();
+  return daemonWarming;
 }
 
 /** opencli 的 JSON 输出偶尔夹带升级提示，从第一个 { 或 [ 开始解析。 */
@@ -80,27 +112,37 @@ function parseOut(text) {
   return JSON.parse(s.slice(Math.min(...starts)));
 }
 
-/** 从 doctor / profile list 输出里找出全部已连接的 Chrome profiles（兼容 opencli v2.x 多 Profile 场景）。 */
+/** 从 doctor / profile list 输出里找出全部已连接的 Chrome profiles（兼容 opencli v2.x 多 Profile 场景，未启动时自动拉起 daemon）。 */
 async function findProfiles() {
   if (CFG.session) return [CFG.session];
-  let out = '';
-  try {
-    out = await oc(['doctor']);
-  } catch (err) {
-    // opencli v2.2.0 在连接了多个 Chrome Profile 时，doctor 会打印完整 JSON 但以 exitCode=1 退出
-    out = String(err?.stdout || '');
-  }
-  try {
-    const parsed = parseOut(out);
-    const profs = parsed?.data?.profiles || parsed?.profiles || [];
-    if (Array.isArray(profs) && profs.length) {
-      const ids = profs.filter(p => p.extensionConnected !== false && p.contextId).map(p => p.contextId);
-      if (ids.length) return ids;
+  const probe = async () => {
+    let out = '';
+    try {
+      out = await oc(['doctor'], 35000);
+    } catch (err) {
+      // opencli v2.2.0 在连接了多个 Chrome Profile 时，doctor 会打印完整 JSON 但以 exitCode=1 退出
+      out = String(err?.stdout || '');
     }
-  } catch { /* fallback to v1.x regex */ }
-  const matches = [...String(out).matchAll(/([\w-]+):\s*connected\s+v[\d.]+/g)].map(m => m[1]);
-  if (!matches.length) throw new Error('没有已连接的浏览器会话，请先启动 Chrome 并确认浏览器桥扩展在线');
-  return [...new Set(matches)];
+    try {
+      const parsed = parseOut(out);
+      const profs = parsed?.data?.profiles || parsed?.profiles || [];
+      if (Array.isArray(profs) && profs.length) {
+        const ids = profs.filter(p => p.extensionConnected !== false && p.contextId).map(p => p.contextId);
+        if (ids.length) return ids;
+      }
+    } catch { /* fallback to v1.x regex */ }
+    const matches = [...String(out).matchAll(/([\w-]+):\s*connected\s+v[\d.]+/g)].map(m => m[1]);
+    return [...new Set(matches)];
+  };
+
+  let ids = await probe();
+  if (!ids.length) {
+    // 若 opencli daemon 未起或刚起扩展尚未重连，自动拉起并重试一次
+    await ensureOpenCliDaemon();
+    ids = await probe();
+  }
+  if (!ids.length) throw new Error('没有已连接的浏览器会话，请先启动 Chrome 并确认 OpenCLI 浏览器桥扩展在线');
+  return ids;
 }
 
 async function findSession() {
@@ -1315,8 +1357,11 @@ server.on('error', err => {
 server.listen(CFG.port, '0.0.0.0', () => {
   console.log('ContentStudio · 宿主机 opencli 桥已启动');
   console.log(`  监听      http://0.0.0.0:${CFG.port}  (容器用 host.docker.internal:${CFG.port})`);
+  console.log(`  opencli   ${HAS_BUNDLED_OPENCLI ? BUNDLED_OPENCLI_ENTRY : 'PATH (global)'}`);
   console.log(`  CSV 双写  ${CFG.csvDir}`);
   console.log(`  平台卷    ${CFG.importDir}`);
   console.log(`  取数脚本  ${CFG.skillDir}`);
   console.log('  路由      GET /status · GET /progress · POST /login · POST /refresh');
+  // 启动时自动拉起 opencli daemon，避免首次点击刷新时提示未连接
+  ensureOpenCliDaemon().catch(() => {});
 });
