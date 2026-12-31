@@ -330,7 +330,7 @@ export function deleteNativeCliSession(provider, id) {
 export function buildCliCommand(provider, cliBin, { prompt, workspace, model, resumeSessionId = '' }) {
   if(provider==='codebuddy')return codebuddyCommand(cliBin,prompt);
   if (provider === 'agy') {
-    const args = ['--print', prompt, '--mode', 'auto', '--output-format', 'stream-json'];
+    const args = ['--print', prompt, '--mode', 'auto', '--dangerously-skip-permissions', '--output-format', 'stream-json'];
     if (resumeSessionId) args.push('--resume', resumeSessionId);
     if (workspace) args.push('--add-dir', workspace);
     if (model) args.push('--model', model);
