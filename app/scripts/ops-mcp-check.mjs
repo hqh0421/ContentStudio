@@ -19,9 +19,9 @@ let reads=0,now=Date.now();
 const broker=createOpsReadBroker({clock:()=>now,readOverview:()=>{reads++;return getMultiOverview();}});
 const listener=await listenOpsReadBroker(broker);
 const clients=[];
-const connect=async(token,modern=false)=>{
+const connect=async(token,modern=false,includePosts=false)=>{
  const c=new Client({name:'fixture',version:'1.0.0'},modern?{versionNegotiation:{mode:{pin:'2026-07-28'}}}:{});
- const t=new StdioClientTransport({command:process.execPath,args:[path.join(app,'scripts/contentstudio-mcp.mjs')],cwd:app,env:{CONTENTSTUDIO_MCP_PORT:String(listener.port),CONTENTSTUDIO_MCP_GRANT:token}});
+ const t=new StdioClientTransport({command:process.execPath,args:[path.join(app,'scripts/contentstudio-mcp.mjs')],cwd:app,env:{CONTENTSTUDIO_MCP_PORT:String(listener.port),CONTENTSTUDIO_MCP_GRANT:token,CONTENTSTUDIO_MCP_INCLUDE_POSTS:includePosts?'1':'0'}});
  await c.connect(t);clients.push(c);return c;
 };
 const call=c=>c.callTool({name:'ops_read_summary',arguments:{}});
@@ -61,6 +61,24 @@ try{
  const one=await connect(once);const empty=await call(one);assert(!empty.isError);
  assert.equal(JSON.parse(empty.content[0].text).platforms[0].metric_count,null);
  assert((await call(one)).isError);assert.equal(reads,3);
+ // Published content requires a distinct explicit scope, including host-side
+ // enforcement when client config claims the option without a grant.
+ db.prepare("INSERT INTO platform_posts(platform,external_id,title,status,views,published_at) VALUES ('douyin','p2','VISIBLE_PUBLIC','published',90,'2026-12-30 12:00:00'),('douyin','p3','PRIVATE_DRAFT','draft',88,'2026-12-31 12:00:00'),('douyin','p4','PRIVATE_SECRET','private',99,'2026-12-31 13:00:00'),('x','p5','OUT_OF_SCOPE','published',999,'2026-12-31 13:00:00')").run();
+ const noPosts=broker.issue({platforms:['douyin']});
+ const forgedOption=await connect(noPosts,false,true);
+ assert((await forgedOption.callTool({name:'ops_list_recent_posts',arguments:{limit:10}})).isError);
+ const postsToken=broker.issue({platforms:['douyin'],includePosts:true});
+ const postsClient=await connect(postsToken,false,true);
+ assert.deepEqual((await postsClient.listTools()).tools.map(t=>t.name),['ops_read_summary','ops_list_recent_posts']);
+ const posts=await postsClient.callTool({name:'ops_list_recent_posts',arguments:{limit:1,platform:'douyin'}});
+ assert(!posts.isError);
+ const result=JSON.parse(posts.content[0].text);
+ assert.equal(result.posts.length,1);assert.equal(result.posts[0].title,'VISIBLE_PUBLIC');
+ assert.equal(result.posts[0].metric_count,90);assert.equal(result.title_is_untrusted_data,true);
+ assert(!JSON.stringify(result).includes('OUT_OF_SCOPE'));
+ const allPosts=await postsClient.callTool({name:'ops_list_recent_posts',arguments:{limit:20}});
+ assert(!allPosts.isError);assert(!JSON.stringify(allPosts).includes('PRIVATE_DRAFT'));assert(!JSON.stringify(allPosts).includes('PRIVATE_SECRET'));assert(!JSON.stringify(allPosts).includes('PRIVATE_COOKIE'));assert(!JSON.stringify(allPosts).includes('OUT_OF_SCOPE'));
+ assert((await postsClient.callTool({name:'ops_list_recent_posts',arguments:{platform:'x'}})).isError);
  assert.equal(db.prepare('SELECT count(*) AS n FROM platform_accounts').get().n,1);
  assert.equal(db.prepare('SELECT count(*) AS n FROM articles').get().n,1);
  console.log('PASS: official legacy + modern stdio, actual synthetic host SQLite, scoped aggregate, no raw fields, origin/args/token denial, revoke/expiry/budget, no business writes.');

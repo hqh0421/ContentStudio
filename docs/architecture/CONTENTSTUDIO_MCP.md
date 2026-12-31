@@ -113,3 +113,14 @@ cache, partial failure, read-grant denial, revoked/expired approval, one
 physical dispatch despite repeat requests, cross-platform response rejection,
 durable unknown no-replay and blocking subsequent requests. No real browser,
 model, account credentials or production database is used.
+
+### Published-only content metadata
+
+The optional `ops_list_recent_posts` tool uses an explicit additional
+`includePosts` read grant (default false) and adapter option. Only published
+records within the grant's platforms and 1–20 result limit can be returned;
+titles are marked as untrusted data. No private/draft content, full text,
+URL, account identifier, raw metadata or credentials are returned. A client
+claiming the option cannot bypass the broker grant. Synthetic host DB tests
+check unauthorized option, cross-platform query, draft/private filtering,
+and no raw data leakage. The sync and original read suites still pass.
