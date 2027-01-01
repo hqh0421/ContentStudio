@@ -11,20 +11,21 @@ const port=Number(process.env.PORT);
 const data=process.env.DATA_DIR||'';
 const expected=path.join(path.dirname(app),'ContentStudio.exe');
 const helper=process.env.CS_CLI_OPERATION_HELPER||'';
+const selectedImport=process.env.CS_CLI_OPERATION_SELECTED_IMPORT==='1';
 if(process.platform!=='win32'||process.env.CS_CLI_OPERATION_PREVIEW!=='1'||process.env.CS_DESKTOP_LOCAL_ONLY!=='1'||
  !Number.isSafeInteger(port)||port<1024||port>65535||port===8787||
- !path.isAbsolute(data)||!path.basename(data).startsWith('cs-operation-preview-')||
+ !path.isAbsolute(data)||!path.basename(data).startsWith('cs-operation-preview-')||path.basename(data).startsWith('cs-operation-preview-import-')!==selectedImport||
  !same(fs.realpathSync.native(data),path.normalize(data))||fs.readdirSync(data).length!==0||
  !same(path.normalize(helper),expected)||!same(fs.realpathSync.native(helper),expected)||
  !same(fs.realpathSync.native(process.execPath),path.join(path.dirname(app),'runtime','node.exe')))process.exit(2);
 const helperPin=fingerprintNativeBinary(helper);
-delete process.env.CS_CLI_OPERATION_HELPER;delete process.env.CS_CLI_OPERATION_PREVIEW;
+delete process.env.CS_CLI_OPERATION_SELECTED_IMPORT;delete process.env.CS_CLI_OPERATION_HELPER;delete process.env.CS_CLI_OPERATION_PREVIEW;
 // Never respect an inherited database path. Startup is exclusive to the empty
 // candidate directory; native launcher passes only a small explicit environment.
 process.env.DB_PATH=path.join(data,'contentstudio.db');
 const workspace=path.join(data,'workspace');fs.mkdirSync(workspace);
 const {db}=await import('../lib/db.js');
-const preview=createSyntheticOperationHttp({db,workspace,sandboxHelper:helper,confirmExportNative:(spec,{signal})=>{
+const preview=createSyntheticOperationHttp({db,workspace,sandboxHelper:helper,selectedImport,confirmExportNative:(spec,{signal})=>{
   const fresh=fingerprintNativeBinary(helper);
   if(fresh.sha256!==helperPin.sha256||fresh.size!==helperPin.size)return false;
   return nativeExportPreviewPrompt(helper,spec,{signal});

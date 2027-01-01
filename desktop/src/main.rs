@@ -200,6 +200,7 @@ fn open_desktop_window(url: &str, data_dir: &Path) -> Option<Child> {
 fn run_cli_operation_preview(args: &[String]) -> i32 {
     let mut port:Option<u16>=None;
     let mut background=false;
+    let mut selected_import=false;
     let mut i=0;
     while i<args.len() {
         match args[i].as_str() {
@@ -208,12 +209,13 @@ fn run_cli_operation_preview(args: &[String]) -> i32 {
                 if port.is_none(){return 2;}
             },
             "--background" if !background => background=true,
+            "--selected-import" if !selected_import => selected_import=true,
             _=>return 2,
         }
         i+=1;
     }
     let port=match port {Some(v) if v>=1024&&v!=8787&&!is_port_open(v)=>v,_=>return 2};
-    #[cfg(not(windows))] {let _=(port,background);return 2;}
+    #[cfg(not(windows))] {let _=(port,background,selected_import);return 2;}
     #[cfg(windows)] {
         let exe=match env::current_exe(){Ok(p)=>p,Err(_)=>return 2};
         let root=match exe.parent(){Some(p)=>p,None=>return 2};
@@ -229,6 +231,7 @@ fn run_cli_operation_preview(args: &[String]) -> i32 {
         if !direct(&app)||!direct(&node)||!direct(&entry)||!direct(&exe){return 2;}
         let data=match env::var("DATA_DIR").ok().map(PathBuf::from) {
             Some(p) if p.is_absolute()&&p.file_name().and_then(|x|x.to_str()).map(|x|x.starts_with("cs-operation-preview-")).unwrap_or(false)
+                && p.file_name().and_then(|x|x.to_str()).map(|x|x.starts_with("cs-operation-preview-import-")==selected_import).unwrap_or(false)
                 && direct(&p)&&std::fs::read_dir(&p).map(|mut x|x.next().is_none()).unwrap_or(false)=>p,
             _=>return 2,
         };
@@ -238,7 +241,7 @@ fn run_cli_operation_preview(args: &[String]) -> i32 {
             .env("WINDIR",env::var("WINDIR").unwrap_or_else(|_|r"C:\Windows".into()))
             .env("DATA_DIR",&data).env("PORT",port.to_string())
             .env("CS_DESKTOP_LOCAL_ONLY","1").env("CS_CLI_OPERATION_PREVIEW","1")
-            .env("CS_CLI_OPERATION_HELPER",&exe)
+            .env("CS_CLI_OPERATION_HELPER",&exe).env("CS_CLI_OPERATION_SELECTED_IMPORT",if selected_import{"1"}else{"0"})
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW|DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP);
         let mut child=match cmd.spawn(){Ok(p)=>p,Err(_)=>return 2};

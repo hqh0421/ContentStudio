@@ -13,6 +13,7 @@ import {createCliChatBindingCandidate} from './cli-chat-durable-binding-candidat
 import {createPublicCliJobRegistry} from './cli-public-job-registry-candidate.js';
 import {isDesktopHttpRequest,resolveLocalRunnerWorkspace} from './native-http-boundary.js';
 import {createSyntheticFileExchange} from './cli-file-exchange-preview-candidate.js';
+import {createSyntheticSelectedImport,nativeSelectedImportPrompt} from './cli-selected-import-preview-candidate.js';
 
 const FIXTURE_PROMPT='演示公开回答、模拟工具事件及本地任务回执；不调用真实 CLI、模型或网络。';
 const ANSWER='这是固定合成回答。没有调用真实模型。';
@@ -58,7 +59,7 @@ async function jsonBody(req){
   return body;
 }
 
-export function createSyntheticOperationHttp({db,workspace,confirmNative,confirmExportNative=null,fixtureBinary=process.execPath,sandboxHelper=null}={}){
+export function createSyntheticOperationHttp({db,workspace,confirmNative,confirmExportNative=null,fixtureBinary=process.execPath,sandboxHelper=null,selectedImport=false,confirmImportNative=null,now=()=>performance.now()}={}){
   if(!db||typeof confirmNative!=='function')throw Error('Trusted synthetic host required');
   const root=resolveLocalRunnerWorkspace(workspace);
   const osMode=sandboxHelper!==null;
@@ -84,6 +85,8 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
     try{fs.writeFileSync(path.join(root,name),bytes,{flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
     exactFixture(name,bytes);
   }
+  const selected=selectedImport&&osMode?createSyntheticSelectedImport({root,helper:binary}):null;
+  if(selectedImport&&!selected)throw Error('Selected native fixture required');
   const initial=fingerprintNativeBinary(binary);
   // Recheck the exact fixture binary, not a user supplied CLI. No PATH scan.
   function lookupIdentity(provider){
@@ -96,16 +99,18 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
   const store=createCliChatBindingCandidate({db});
   const cid=Number(db.prepare("INSERT INTO conversations(account_id,title) VALUES('main','isolated synthetic operation')").run().lastInsertRowid);
   const scope=store.enroll({accountId:'main',conversationId:cid});
-  const request=Object.freeze({jobId:'fixture-'+randomUUID(),provider:'agy',prompt:osMode?FIXTURE_PROMPT+'\n合成只读输入 fixture-input.txt SHA-256: '+approvedDigest:FIXTURE_PROMPT,
+  let request=Object.freeze({jobId:'fixture-'+randomUUID(),provider:'agy',prompt:osMode?FIXTURE_PROMPT+'\n合成只读输入 fixture-input.txt SHA-256: '+approvedDigest:FIXTURE_PROMPT,
     title:'Synthetic operation',workspace:root,model:'fixture-model',effort:'medium'});
+  const baseRequest=request;
   const record=lookupIdentity(request.provider);
-  const summary=Object.freeze({synthetic:true,provider:'agy',model:request.model,effort:request.effort,
+  let summary=Object.freeze({synthetic:true,provider:'agy',model:request.model,effort:request.effort,
     prompt:request.prompt,workspace:root,fixturePath:record.path,sha256:record.sha256,
     scriptSha256:osMode?null:createHash('sha256').update(fixtureScript).digest('hex'),
     executionBoundary:osMode?'windows-appcontainer':'synthetic-node-only',inputSha256:osMode?approvedDigest:null});
-  let phase='idle',challenge=null,ref=null,handle=null,disposed=false;
+  const baseSummary=summary;
+  let phase='idle',challenge=null,ref=null,handle=null,disposed=false,selection=null,expires=0;
   const children=new Set();
-  const exchange=osMode&&typeof confirmExportNative==='function'?createSyntheticFileExchange({root,helper:binary,confirmNative:confirmExportNative}):null;
+  const exchange=osMode&&!selected&&typeof confirmExportNative==='function'?createSyntheticFileExchange({root,helper:binary,confirmNative:confirmExportNative}):null;
   let closing=null;
   function stopChild(child){
     if(!children.has(child))return;
@@ -113,26 +118,37 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
     else{try{child.kill('SIGTERM')}catch{}}
   }
   const flow=createCliOperationPreview({store,registry:createPublicCliJobRegistry(),
-    lookupIdentity,configuredWorkspace:()=>root,confirmNative,
+    lookupIdentity,configuredWorkspace:()=>root,clock:now,confirmNative:async(spec,{signal})=>{
+      if(!selected)return confirmNative(spec,{signal});
+      const bound=selection;if(!bound||!spec.request.prompt.endsWith(bound.digest))return false;
+      selected.verify(bound);
+      if(await confirmNative(spec,{signal})!==true||signal.aborted||now()>=expires)return false;
+      selected.verify(bound);
+      const confirm=confirmImportNative??((s,o)=>nativeSelectedImportPrompt(binary,s,o));
+      if(await confirm(bound,{signal})!==true||signal.aborted||now()>=expires)return false;
+      return selected.verify(bound);
+    },
     spawnChild:(spec,binding,env)=>{
       if(spec.request!==undefined && spec.request.provider==='agy'&&spec.request.prompt===request.prompt&&
           spec.request.workspace===root&&spec.request.model==='fixture-model'&&spec.request.effort==='medium'&&
           spec.request.jobId===request.jobId&&store.status(binding).status==='claimed'){
         lookupIdentity('agy');
-        const child=spawn(binary,osMode?['--run-cli-os-operation-fixture',root,...(exchange?[exchange.nonce]:[])]:['-e',fixtureScript],
+        if(selected){if(!selection||!spec.request.prompt.endsWith(selection.digest))throw Error('Selection binding missing');selected.verify(selection);}
+        const child=spawn(binary,selected?['--run-cli-os-import-fixture',root,...selection.proofs]:osMode?['--run-cli-os-operation-fixture',root,...(exchange?[exchange.nonce]:[])]:['-e',fixtureScript],
           {cwd:root,env,shell:false,windowsHide:true,stdio:[osMode?'pipe':'ignore','pipe','pipe']});
         child.stdin?.on('error',()=>{});
         children.add(child);child.once('close',()=>children.delete(child));return child;
       }
       throw Error('Synthetic fixture scope mismatch');
     },requestStop:stopChild});
+  function expire(){if(selected&&phase==='prepared'&&now()>=expires){flow.revoke();ref=null;challenge=null;selection=null;request=baseRequest;summary=baseSummary;phase='idle';}}
   function state(){
-    let snapshot=null;
+    expire();let snapshot=null;
     if(handle){
       try{snapshot=handle.read();if(snapshot.status!=='running')phase=snapshot.status;}
       catch{handle=null;phase='revoked';}
     }
-    return {phase,summary,snapshot,export:exchange?.state(phase==='done'&&children.size===0)??null};
+    return {phase,summary,snapshot,selection:selected?{available:selected.available,approved:selection?.manifest??null}:null,export:exchange?.state(phase==='done'&&children.size===0)??null};
   }
   function done(){return state().phase==='done'&&children.size===0;}
   function revoke(){challenge=null;ref=null;exchange?.revoke();flow.revoke();handle=null;phase='revoked';}
@@ -163,12 +179,22 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
         await exchange.confirm(body.challenge,done);return send(res,200,state());
       }
       if(req.url==='/api/operation/prepare'){
-        if(phase!=='idle'||Object.keys(body).length)return denied(res);
-        ref=flow.prepare(scope,request);challenge=token();phase='prepared';
-        return send(res,200,{challenge,summary});
+        expire();if(phase!=='idle')return denied(res);
+        if(selected){
+          if(Object.keys(body).join(',')!=='selected')return denied(res);
+          const chosen=selected.choose(body.selected);
+          const next=Object.freeze({...baseRequest,prompt:FIXTURE_PROMPT+'\nSelected synthetic manifest SHA-256: '+chosen.digest});
+          const nextRef=flow.prepare(scope,next);
+          selection=chosen;request=next;ref=nextRef;summary=Object.freeze({...baseSummary,prompt:request.prompt});
+        }else{
+          if(Object.keys(body).length)return denied(res);
+          ref=flow.prepare(scope,request);
+        }
+        challenge=token();expires=now()+120000;phase='prepared';
+        return send(res,200,{challenge,summary,selection:selection?.manifest??null});
       }
       if(req.url==='/api/operation/confirm'){
-        if(phase!=='prepared'||Object.keys(body).join(',')!=='challenge'||body.challenge!==challenge)return denied(res);
+        expire();if(phase!=='prepared'||Object.keys(body).join(',')!=='challenge'||body.challenge!==challenge)return denied(res);
         const once=ref;challenge=null;ref=null;phase='confirming';
         try{
           const run=await flow.confirmAndStart(once);
