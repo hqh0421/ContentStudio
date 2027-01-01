@@ -261,12 +261,14 @@ fn run_cli_operation_preview(args: &[String]) -> i32 {
 }
 
 mod enrollment_confirmation;
+mod external_mcp_confirmation;
 mod operation_confirmation;
 #[cfg(windows)]
 mod operation_os_fixture;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.get(1).map(String::as_str)==Some("--confirm-external-mcp-preview"){std::process::exit(external_mcp_confirmation::run(&args[2..]));}
     // Fixed synthetic OS helper modes, before any workbench runtime resolution.
     if matches!(args.get(1).map(String::as_str),Some("--run-cli-os-operation-fixture")|Some("--cli-os-operation-fixture-child")){
         #[cfg(windows)] {std::process::exit(operation_os_fixture::run(&args[2..],args[1]=="--cli-os-operation-fixture-child"));}

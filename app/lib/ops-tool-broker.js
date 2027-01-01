@@ -78,19 +78,30 @@ export function createOpsReadBroker({readOverview,clock=Date.now}={}){
 /** The host alone starts/stops this private listener. Never expose on 0.0.0.0,
  * accept browser Origin, proxy auth, redirects, or arbitrary tool arguments.
  */
-export async function listenOpsReadBroker(broker,{sync=null}={}){
+export async function listenOpsReadBroker(broker,{sync=null,pairing=null}={}){
   const server=http.createServer((req,res)=>{
     const send=(status,body)=>{if(res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
     if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==('127.0.0.1:'+server.address()?.port)||req.headers.origin||
        req.headers['x-forwarded-for']||req.headers.forwarded||req.headers['x-forwarded-host'])return send(403,{error:'Forbidden'});
     const route=req.url;
-    if(req.method!=='POST'||!(['/ops/read-summary','/ops/recent-posts'].includes(route)||(sync&&['/ops/sync-start','/ops/sync-status'].includes(route)))||req.headers['content-type']!=='application/json')return send(404,{error:'Not found'});
+    if(req.method!=='POST'||!(['/ops/read-summary','/ops/recent-posts'].includes(route)||(sync&&['/ops/sync-start','/ops/sync-status'].includes(route))||(pairing&&route==='/ops/external-pair'))||req.headers['content-type']!=='application/json')return send(404,{error:'Not found'});
     const auth=String(req.headers.authorization||'').match(/^Bearer ([a-f0-9]{64})$/);
     if(!auth)return send(403,{error:'Tool not authorized'});
     let body='',bytes=0;req.on('data',chunk=>{bytes+=chunk.length;if(bytes>128){send(413,{error:'Invalid request'});req.resume();}else body+=chunk.toString('utf8');});
-    req.on('end',()=>{if(res.writableEnded)return;try{
+    req.on('end',async()=>{if(res.writableEnded)return;try{
       const input=JSON.parse(body);
       if(!input||Array.isArray(input)||typeof input!=='object'||(route!=='/ops/recent-posts'&&Object.keys(input).length!==0))return send(400,{error:'Invalid request'});
+      if(route==='/ops/external-pair'){
+        // The ticket only permits asking for a native one-shot scope. No data
+        // or grant before consent; a lost caller cannot complete pairing.
+        let lost=false;const disconnected=()=>{if(!res.writableFinished)lost=true;};
+        res.once('close',disconnected);
+        const live=()=>!lost&&!res.destroyed&&!res.writableEnded;
+        const grant=await pairing.pair(auth[1],live);
+        if(!grant||!live()){if(grant)pairing.revoke();return send(403,{error:'Pairing denied'});}
+        res.once('close',()=>{if(!res.writableFinished)pairing.revoke();});
+        return send(200,{ok:true,grant});
+      }
       const data=route==='/ops/read-summary'?broker.call(auth[1],TOOL):route==='/ops/recent-posts'?broker.call(auth[1],POSTS_TOOL,input):route==='/ops/sync-start'?sync.start(auth[1]):sync.status(auth[1]);
       return send(200,{ok:true,data});
     }catch{return send(403,{error:'Tool unavailable or not authorized'});}});
@@ -98,5 +109,5 @@ export async function listenOpsReadBroker(broker,{sync=null}={}){
   });
   server.requestTimeout=5000;server.headersTimeout=5000;server.maxHeadersCount=20;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
-  return {port:server.address().port,async close(){broker.revokeAll();sync?.revokeAll();await new Promise(resolve=>server.close(resolve));}};
+  return {port:server.address().port,async close(){pairing?.revoke();broker.revokeAll();sync?.revokeAll();await new Promise(resolve=>server.close(resolve));}};
 }
