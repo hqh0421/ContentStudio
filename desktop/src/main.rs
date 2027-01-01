@@ -58,6 +58,26 @@ fn locate_python(install_root: &Path) -> Option<PathBuf> {
     None
 }
 
+#[cfg(target_os = "windows")]
+fn bridge_token() -> std::io::Result<String> {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(algorithm: *mut std::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
+    }
+    let mut bytes = [0u8; 32];
+    let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, 2) };
+    if status != 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::Other, "secure random generation failed"));
+    }
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+#[cfg(not(target_os = "windows"))]
+fn bridge_token() -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
 fn build_runtime_envs(install_root: &Path, data_dir: &Path, port: u16) -> Vec<(&'static str, String)> {
     let mut envs = vec![
         ("PORT", port.to_string()),
@@ -123,6 +143,7 @@ fn spawn_hidden(bin: &Path, args: &[&str], cwd: &Path, envs: &[(&str, String)]) 
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    cmd.env_remove("MP_BRIDGE_TOKEN");
     for (k, v) in envs {
         cmd.env(k, v);
     }
@@ -199,29 +220,32 @@ fn main() {
     let install_root = app_dir.parent().unwrap_or(&app_dir).to_path_buf();
     let data_dir = resolve_data_dir(&install_root, &app_dir);
     let node_bin = locate_node(&install_root);
-    let shared_envs = build_runtime_envs(&install_root, &data_dir, port);
-
-    // 1) Quietly start opencli daemon + host opencli bridge if not already listening on 19826
-    if !is_port_open(19826) {
-        let opencli_main = install_root.join("runtime").join("opencli").join("dist").join("src").join("main.js");
-        if opencli_main.is_file() {
-            let om_str = opencli_main.to_string_lossy().to_string();
-            let _ = spawn_hidden(&node_bin, &[&om_str, "daemon", "restart"], &install_root, &shared_envs);
-        }
-        if app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
-            let _ = spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &shared_envs);
-        }
-    }
-
-    // 2) Quietly start ContentStudio server if not already listening on target port (stays alive detached)
+    let mut shared_envs = build_runtime_envs(&install_root, &data_dir, port);
+    let bridge_port = env::var("MP_BRIDGE_PORT").ok().and_then(|v| v.parse::<u16>().ok()).filter(|p| *p != 0).unwrap_or(19826);
+    shared_envs.push(("MP_BRIDGE_PORT", bridge_port.to_string()));
+    shared_envs.push(("MP_BRIDGE_URL", format!("http://127.0.0.1:{bridge_port}")));
+    // Only pair a new server with a newly spawned bridge. Never contact or stop
+    // an unrelated process occupying the bridge port, nor restart a live daemon.
     if !is_port_open(port) {
+        if bridge_port != port && !is_port_open(bridge_port) && app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
+            let daemon_entry = install_root.join("runtime").join("opencli").join("dist").join("src").join("daemon.js");
+            if !is_port_open(19825) && daemon_entry.is_file() {
+                let daemon_path = daemon_entry.to_string_lossy().to_string();
+                let _ = spawn_hidden(&node_bin, &[&daemon_path], &install_root, &shared_envs);
+            }
+            if let Ok(token) = bridge_token() {
+                shared_envs.push(("MP_BRIDGE_TOKEN", token));
+                if spawn_hidden(&node_bin, &["scripts/mp-bridge.mjs"], &app_dir, &shared_envs).is_none() {
+                    shared_envs.pop();
+                }
+            }
+        }
         let _ = spawn_hidden(&node_bin, &["server.js"], &app_dir, &shared_envs);
         let deadline = Instant::now() + Duration::from_secs(12);
         while Instant::now() < deadline && !is_port_open(port) {
             thread::sleep(Duration::from_millis(150));
         }
     }
-
     // 3) Launch clean native desktop app window unless --background was requested.
     // Note: Chromium/Edge single-instance handoff may exit the launcher PID immediately while the
     // window remains open, so we intentionally keep server.js & mp-bridge.mjs alive in background

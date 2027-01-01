@@ -16,7 +16,7 @@ process.env.DATA_DIR=temp;process.env.DB_PATH=path.join(temp,'fixture.db');
 const requests=[];
 let mode='partial';
 const bridge=http.createServer((req,res)=>{
- if(req.method!=='POST'||req.url!=='/multi/pull'||req.headers['x-bridge-token']!=='fixture-bridge'){
+ if(req.method!=='POST'||req.url!=='/multi/pull'||req.headers['x-bridge-token']!=='a'.repeat(64)){
    res.writeHead(403);res.end('{}');return;
  }
  let body='';req.on('data',d=>body+=d);
@@ -32,7 +32,7 @@ const bridge=http.createServer((req,res)=>{
  });
 });
 await new Promise(resolve=>bridge.listen(0,'127.0.0.1',resolve));
-process.env.MP_BRIDGE_URL='http://127.0.0.1:'+bridge.address().port;process.env.MP_BRIDGE_TOKEN='fixture-bridge';
+process.env.MP_BRIDGE_URL='http://127.0.0.1:'+bridge.address().port;process.env.MP_BRIDGE_TOKEN='a'.repeat(64);
 const {db,setSetting}=await import('../lib/db.js');
 const {getMultiOverview,startScopedMultiSync,getMultiSyncJob}=await import('../lib/multi-platform.js');
 const {createOpsReadBroker,listenOpsReadBroker}=await import('../lib/ops-tool-broker.js');

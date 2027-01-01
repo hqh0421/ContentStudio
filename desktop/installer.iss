@@ -4,7 +4,7 @@
 ; - User data lives safely in {localappdata}\ContentStudio\data -> seamless in-place upgrades!
 
 #ifndef AppVersion
-  #define AppVersion "0.4.46"
+  #define AppVersion "0.4.47"
 #endif
 #ifndef StageDir
   #define StageDir "stage\ContentStudio"

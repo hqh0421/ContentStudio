@@ -363,7 +363,7 @@ curl -X POST http://127.0.0.1:8787/api/metrics/import -H 'Content-Type: applicat
 opencli doctor                    # Daemon / Extension / profile 全绿
 
 # 2) 桥状态（守护挂了时手动拉起：双击仓库根 scripts/start-mp-bridge.cmd）
-curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/health
+curl -H "X-Bridge-Token: <random-32-byte-hex-token>" http://127.0.0.1:19826/health
 
 # 3) 平台：运营页「一键更新数据」（0.4.23 起主路径）
 #    未登录 → 自动弹二维码 → 扫码 → 后台取数九类 + 单篇详情 + 评论 → 双写 → 入库
@@ -373,7 +373,7 @@ curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/heal
 #    web 脚本窗口约 30 天，窗口外的历史缺口用「导入本地导出数据」补 CSV
 ```
 
-接口（均需 `X-Bridge-Token`，默认 `contentstudio-bridge-local`）：
+接口（均需 `X-Bridge-Token`，默认 `<random-32-byte-hex-token>`）：
 
 | 路由 | 用途 |
 |:--|:--|
@@ -398,7 +398,7 @@ curl -H "X-Bridge-Token: contentstudio-bridge-local" http://127.0.0.1:19826/heal
 | `MP_IMPORT_DIR` | `<app>/data/import` | 平台数据卷 import 目录 |
 | `MP_SESSION` | 自动从 `opencli doctor` 取第一个 connected profile | opencli 会话名 |
 | `MP_PYTHON` | `python` | Python 解释器（需标准库即可，无需 requests） |
-| `MP_BRIDGE_PORT` / `MP_BRIDGE_TOKEN` | `19826` / `contentstudio-bridge-local` | 宿主机桥；平台侧 `MP_BRIDGE_URL` / `MP_BRIDGE_TOKEN` 必须一致 |
+- For standalone bridge use an explicit random 64-hex token shared with the client; see Host bridge configuration below.
 | `MP_QR_DIR` | 系统临时目录 | 二维码截图缓存 |
 
 另一台电脑的最小步骤：① 同步网盘（含 `skills/wx-data-daily` 与 `数据/每日数据`）→ ② 装 opencli 并连 Chrome 扩展 → ③ 设 `WECHAT_CSV_DIR`（盘符不同时）→ ④ 启动桥 → ⑤ `docker compose -f docker/docker-compose.yml up -d` → ⑥ 运营页点「一键更新数据」，首次扫码。结构化数据始终在 SQLite 数据卷里，网盘 CSV 是可读可搬的镜像副本。
@@ -424,3 +424,8 @@ GLM 纠错+繁转简 → 拆解卡（draft）→ 确认。
 - 守护：`scripts/start-media-bridge.cmd`（崩溃 5 秒重启 + 端口防重入，日志 `%APPDATA%\ContentStudio\media-bridge.log`）；
   自启 = 把它的快捷方式放进 `shell:startup`，与 mp-bridge 同套路。
 - 红线：仅 B 站链接、低频单任务、默认只取音频；其余平台收用户上传文件（上传接口属 C1 后续块）。
+
+
+### Host bridge configuration (desktop / Docker)
+
+Desktop launcher generates an independent random token at startup and binds the bridge to loopback. For a standalone Docker-connected host bridge, set the same random 32-byte hexadecimal MP_BRIDGE_TOKEN on the host and in the container environment. Set MP_BRIDGE_BIND_HOST explicitly to a Docker-reachable host IP, and MP_BRIDGE_ALLOWED_HOST to the exact hostname used by the Docker client (normally host.docker.internal). Restrict the host firewall to the Docker network; do not publish the bridge port on an untrusted network. The bridge will not start with an absent or invalid token. Do not put tokens in committed files, logs, shell history, or shared command lines. Restart the desktop services as a pair if one stops. Existing OpenCLI daemons are not restarted by the launcher.

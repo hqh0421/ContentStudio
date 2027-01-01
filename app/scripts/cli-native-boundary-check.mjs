@@ -68,7 +68,12 @@ try {
  for(const key of ['runner.cli_provider','runner.studio_root','runner.harness_url','runner.harness_token','runner.cli_model_profiles']){
    assert.equal((await req('POST','/api/settings',{origin:'https://evil.invalid',body:{[key]:'blocked'}})).status,403);
  }
- const remote=await req('GET','/api/connections',{host:'evil.invalid'});assert.equal(remote.status,200);assert.equal(remote.json.runner.ready,false);assert.equal(remote.json.runner.mode,'unavailable');assert.deepEqual(remote.json.runner.clis,{});
+ const remote=await req('GET','/api/connections',{host:'evil.invalid'});assert.equal(remote.status,403);
+ for(const route of ['/api/metrics/mp-login','/api/metrics/mp-refresh','/api/multi/sync','/api/multi/login','/api/multi/login-check']){
+   assert.equal((await req('POST',route,{origin:'https://evil.invalid',body:{}})).status,403,route);
+   assert.equal((await req('POST',route,{body:{}})).status,403,route);
+ }
+ assert.equal((await req('GET','/api/metrics/mp-status',{origin:'https://evil.invalid'})).status,403);
  const localJobs=await req('GET','/api/runner/jobs',{site:'same-origin'});assert.equal(localJobs.status,200);assert.deepEqual(localJobs.json.items,[]);
  const empty=await req('POST','/api/brain/cli-chat',{origin:base,site:'same-origin',body:{text:''}});assert.equal(empty.status,400);
  for(const route of ['/api/brain/cli-chat','/api/runner/dispatch']){

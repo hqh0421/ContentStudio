@@ -297,7 +297,7 @@ const missingTools = () => Object.entries(toolFiles).filter(([, f]) => !fs.exist
 const lightweight = !inDocker && !container && missingTools().length === Object.keys(toolFiles).length;
 
 {
-  const r = await http(`http://127.0.0.1:${MP_PORT}/health`, { token: env('MP_BRIDGE_TOKEN') || 'contentstudio-bridge-local' });
+  const r = await http(`http://127.0.0.1:${MP_PORT}/health`, { token: env('MP_BRIDGE_TOKEN') || '' });
   if (r.ok && r.data?.ok) ok('公众号桥', `127.0.0.1:${MP_PORT} 在线 · 版本 ${r.data.version || '?'}`);
   else if (lightweight && r.status === 0) warn('这台机器没配公众号桥', `127.0.0.1:${MP_PORT} 没响应。取数、推草稿箱要在配了桥的那台机器上做`, '要本机也能做：scripts\\start-mp-bridge.cmd（依赖 opencli 与浏览器插件登录）');
   else fail('公众号桥没在跑', r.status === 401 ? '端口在监听，但 token 对不上（MP_BRIDGE_TOKEN 与平台那边不一致）' : `127.0.0.1:${MP_PORT} 没响应`, 'scripts\\start-mp-bridge.cmd；登录态过期就在运营页扫码');

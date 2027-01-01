@@ -20,7 +20,7 @@ rem ================================================================
 cd /d "%~dp0.."
 set "COMPOSE=docker\docker-compose.yml"
 set "BRIDGE_HEALTH=http://127.0.0.1:19826/health"
-set "BRIDGE_TOKEN=contentstudio-bridge-local"
+if not defined MP_BRIDGE_ALLOWED_HOST set "MP_BRIDGE_ALLOWED_HOST=host.docker.internal"
 set "MEDIA_HEALTH=http://127.0.0.1:19827/health"
 set "MEDIA_TOKEN=local-media-bridge-token"
 set "MEDIA_TOOLS=%MEDIA_TOOLS_DIR%"
@@ -101,7 +101,15 @@ goto :wait_app
 
 rem ---------- 4) Host bridges ----------
 echo [4/4] Host bridges ...
-curl -s -m 3 -H "X-Bridge-Token: %BRIDGE_TOKEN%" "%BRIDGE_HEALTH%" 2>nul | findstr /C:"ok" >nul
+if not defined MP_BRIDGE_TOKEN (
+  echo       mp bridge disabled: configure a random token to enable.
+  goto :mp_ok
+)
+if not defined MP_BRIDGE_BIND_HOST (
+  echo       mp bridge disabled: configure an explicit Docker-reachable bind host.
+  goto :mp_ok
+)
+powershell -NoProfile -Command "try { if ((Invoke-RestMethod -Uri $env:BRIDGE_HEALTH -Headers @{'X-Bridge-Token'=$env:MP_BRIDGE_TOKEN} -TimeoutSec 3).ok) { exit 0 } } catch {}; exit 1" >nul 2>&1
 if %errorlevel%==0 (
   echo       mp bridge already running
   goto :mp_ok
@@ -111,7 +119,7 @@ start "ContentStudio-MPBridge" /min cmd /c ""%~dp0start-mp-bridge.cmd""
 set /a N=0
 :wait_bridge
 timeout /t 2 /nobreak >nul
-curl -s -m 3 -H "X-Bridge-Token: %BRIDGE_TOKEN%" "%BRIDGE_HEALTH%" 2>nul | findstr /C:"ok" >nul
+powershell -NoProfile -Command "try { if ((Invoke-RestMethod -Uri $env:BRIDGE_HEALTH -Headers @{'X-Bridge-Token'=$env:MP_BRIDGE_TOKEN} -TimeoutSec 3).ok) { exit 0 } } catch {}; exit 1" >nul 2>&1
 if %errorlevel%==0 (
   echo       mp bridge ready: %BRIDGE_HEALTH%
   goto :mp_ok

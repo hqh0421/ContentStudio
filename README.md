@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md"><strong>📖 简体中文文档（推荐国内/Gitee 用户阅读）</strong></a> · <a href="https://github.com/hqh0421/ContentStudio/releases">Windows Installer (v0.4.46)</a> · <a href="https://gitee.com/xiaohuanghexiaofu/ContentStudio">Gitee</a>
+  <strong>English</strong> · <a href="README.zh-CN.md"><strong>📖 简体中文文档（推荐国内/Gitee 用户阅读）</strong></a> · <a href="https://github.com/hqh0421/ContentStudio/releases">Windows Installer (v0.4.47)</a> · <a href="https://gitee.com/xiaohuanghexiaofu/ContentStudio">Gitee</a>
 </p>
 
 ---

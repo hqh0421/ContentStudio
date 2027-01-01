@@ -9,6 +9,11 @@ rem NOTE: keep this file ASCII-only. cmd.exe mis-parses UTF-8 Chinese
 rem comments after "chcp 65001" and may execute comment fragments as
 rem commands (e.g. the "encli is not recognized" noise in the console).
 rem ================================================================
+powershell -NoProfile -Command "if ($env:MP_BRIDGE_TOKEN -notmatch '^[a-fA-F0-9]{64}$') { exit 1 }" >nul 2>&1
+if errorlevel 1 (
+  echo [ERROR] Configure a random 32-byte hex MP_BRIDGE_TOKEN before starting this bridge.
+  exit /b 1
+)
 cd /d "%~dp0..\app"
 echo ContentStudio - host opencli bridge (daemon mode)
 echo Log: %APPDATA%\ContentStudio\mp-bridge.log

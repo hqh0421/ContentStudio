@@ -13,16 +13,16 @@
 - 安装目录：`%LOCALAPPDATA%\Programs\ContentStudio\`（免管理员 UAC 弹窗）；
 - 用户数据目录：`%LOCALAPPDATA%\ContentStudio\data\`（SQLite、设置、API Key、CSV 全部独立存放）；
 - 用户视频资产库：用户首次引导自选的专属文件夹（如 `C:\Users\<你>\ContentStudioVault`）。
-- 官网发布新版 `ContentStudio-Setup-0.4.46.exe` 后，用户直接下载覆盖安装，会自动关闭旧进程、仅更新程序文件，**原有数据库与素材 100% 保留**。
+- 官网发布新版 `ContentStudio-Setup-0.4.47.exe` 后，用户直接下载覆盖安装，会自动关闭旧进程、仅更新程序文件，**原有数据库与素材 100% 保留**。
 
 ## 每次发版只需一条命令
 
 ```powershell
-pwsh -NoProfile -File desktop/build-installer.ps1 -Version 0.4.46
+pwsh -NoProfile -File desktop/build-installer.ps1 -Version 0.4.47
 ```
 
 产物输出至 `desktop/dist/`（不提交 Git，直接上传官网下载页/对象存储）：
-- `desktop/dist/ContentStudio-Setup-0.4.46.exe`
+- `desktop/dist/ContentStudio-Setup-0.4.47.exe`
 - `desktop/dist/latest.json`（含版本号、文件大小、SHA256 校验值）
 
 > 商用授权提示：官网商业分发建议使用 **Inno Setup 6.x**（免费商用授权，避免 Inno Setup 7.x 的非商用限制）。

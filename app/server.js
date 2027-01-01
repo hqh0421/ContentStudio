@@ -1,5 +1,5 @@
 import express from 'express';
-import { isLocalNativeRequest, nativeBindHost } from './lib/native-http-boundary.js';
+import { isLocalNativeRequest, isDesktopHttpRequest, nativeBindHost } from './lib/native-http-boundary.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { backup } from 'node:sqlite';
@@ -19,7 +19,7 @@ import {
 import {
   IMPORT_DIR, discoverSources, importMetrics
 } from './lib/metrics-csv.js';
-import { mpStatus, mpLogin, mpRefresh, mpProgress, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
+import { mpHealth, mpStatus, mpLogin, mpRefresh, mpProgress, benchmarkSearch, benchmarkList, ownArticles } from './lib/mp-bridge.js';
 import { mediaStatus, startLocalMediaBridge } from './lib/media.js';
 import {
   listSamples, getSample, sampleDetail, startSampleImport, startSampleUpload, pollSampleStatus, sweepExpiredMedia,
@@ -56,7 +56,7 @@ import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getM
 import { multiLogin, multiLoginCheck, multiStagePublish } from './lib/mp-bridge.js';
 
 const PORT = Number(process.env.PORT || 8787);
-const APP_VERSION = process.env.APP_VERSION || '0.4.46';
+const APP_VERSION = process.env.APP_VERSION || '0.4.47';
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const AUTH_USER = process.env.AUTH_USER || '';
@@ -87,6 +87,10 @@ app.use((req, res, next) => {
     };
     log[res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info']('http', ctx);
   });
+  next();
+});
+app.use('/api', (req, res, next) => {
+  if (process.env.CS_DESKTOP_LOCAL_ONLY === '1' && !isDesktopHttpRequest(req)) return res.status(403).json({ error: 'Desktop request rejected' });
   next();
 });
 app.use(express.json({ limit: '8mb' }));
@@ -870,6 +874,7 @@ app.post('/api/metrics/import/upload', wrap(async (req, res) => {
 
 /* ---- 公众号后台会话通道：点拉取 → 扫码 → opencli 取数 → 网盘/平台双写 → 入库 ----
    宿主机桥不可用时 mp-status 返回 available:false，前端据此提示启动脚本，不误报为接口故障。 */
+app.get('/api/metrics/mp-health', wrap(async (req, res) => res.json(await mpHealth())));
 app.get('/api/metrics/mp-status', wrap(async (req, res) => {
   res.json(await mpStatus());
 }));

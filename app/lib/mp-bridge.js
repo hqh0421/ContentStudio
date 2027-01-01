@@ -6,14 +6,16 @@
  * 不走境外代理：host.docker.internal 是容器到宿主机的内网地址。
  */
 import fs from 'node:fs';
+import { validBridgeToken } from './mp-bridge-boundary.js';
 
 const IN_DOCKER = fs.existsSync('/.dockerenv');
 const DEFAULT_BRIDGE = IN_DOCKER ? 'http://host.docker.internal:19826' : 'http://127.0.0.1:19826';
 const BASE = (process.env.MP_BRIDGE_URL || DEFAULT_BRIDGE).replace(/\/$/, '');
-const TOKEN = process.env.MP_BRIDGE_TOKEN || 'contentstudio-bridge-local';
+const TOKEN = process.env.MP_BRIDGE_TOKEN;
+delete process.env.MP_BRIDGE_TOKEN;
 
 export function bridgeInfo() {
-  return { url: BASE, tokenConfigured: TOKEN !== 'contentstudio-bridge-local' };
+  return { url: BASE, tokenConfigured: validBridgeToken(TOKEN) };
 }
 
 function friendly(err) {
@@ -24,7 +26,8 @@ function friendly(err) {
   return m;
 }
 
-async function call(path, { method = 'GET', body = null, timeout = 30000, redirect = 'follow' } = {}) {
+async function call(path, { method = 'GET', body = null, timeout = 30000 } = {}) {
+  if (!validBridgeToken(TOKEN)) throw new Error('MP_BRIDGE_TOKEN is not configured; start ContentStudio through the desktop launcher or configure the host bridge');
   let res;
   try {
     res = await fetch(BASE + path, {
@@ -34,7 +37,7 @@ async function call(path, { method = 'GET', body = null, timeout = 30000, redire
         ...(body ? { 'Content-Type': 'application/json' } : {})
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeout), redirect
+      signal: AbortSignal.timeout(timeout), redirect: 'error'
     });
   } catch (err) { throw new Error(friendly(err)); }
   const text = await res.text();
@@ -46,6 +49,12 @@ async function call(path, { method = 'GET', body = null, timeout = 30000, redire
 }
 
 /** 登录态探测：桥不可用时返回 available:false，不算接口错误。 */
+export async function mpHealth() {
+  try {
+    const data = await call('/health', { timeout: 3000 });
+    return { available: data.ok === true };
+  } catch { return { available: false }; }
+}
 export async function mpStatus() {
   try { return { available: true, ...(await call('/status', { timeout: 20000 })) }; }
   catch (err) {

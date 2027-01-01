@@ -31,6 +31,7 @@
  * 配置全部走环境变量，便于换电脑：见 docs/ops/deploy.md §13。
  */
 import http from 'node:http';
+import { bridgeConfig, bridgeRequestStatus } from '../lib/mp-bridge-boundary.js';
 import { exec, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -47,9 +48,10 @@ const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DATA_ROOT = process.env.WECHAT_CSV_DIR ||
   path.join(APP_DIR, 'data', 'csv');
 
+const boundary = bridgeConfig();
+delete process.env.MP_BRIDGE_TOKEN;
 const CFG = {
-  port: Number(process.env.MP_BRIDGE_PORT || 19826),
-  token: process.env.MP_BRIDGE_TOKEN || 'contentstudio-bridge-local',
+  ...boundary,
   session: process.env.MP_SESSION || '',
   dataRoot: DATA_ROOT,
   csvDir: process.env.MP_CSV_DIR || DATA_ROOT,
@@ -83,27 +85,12 @@ async function oc(args, timeout = 120000) {
   return stdout;
 }
 
-let daemonWarming = null;
 async function ensureOpenCliDaemon() {
-  if (daemonWarming) return daemonWarming;
-  daemonWarming = (async () => {
-    try {
-      const st = parseOut(await oc(['daemon', 'status'], 15000));
-      if (st?.data?.running) return true;
-    } catch { /* ignore */ }
-    try {
-      await oc(['daemon', 'restart'], 25000);
-      await sleep(1800);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      daemonWarming = null;
-    }
-  })();
-  return daemonWarming;
+  try {
+    const st = parseOut(await oc(['daemon', 'status'], 15000));
+    return Boolean(st?.data?.running || st?.running);
+  } catch { return false; }
 }
-
 /** opencli 的 JSON 输出偶尔夹带升级提示，从第一个 { 或 [ 开始解析。 */
 function parseOut(text) {
   const s = String(text).trim();
@@ -1641,14 +1628,20 @@ const ROUTES = {
 const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   const reply = (code, body) => { res.writeHead(code); res.end(JSON.stringify(body)); };
-  if (req.headers['x-bridge-token'] !== CFG.token) return reply(401, { error: 'bridge token 不匹配' });
+  const boundaryStatus = bridgeRequestStatus(req, boundary);
+  if (boundaryStatus !== 200) return reply(boundaryStatus, { error: 'Bridge request rejected' });
   const route = `${req.method} ${new URL(req.url, 'http://localhost').pathname}`;
   const fn = ROUTES[route];
   if (!fn) return reply(404, { error: `未知路由 ${route}` });
   let body = {};
   if (req.method === 'POST') {
     const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+    let total = 0;
+    for await (const chunk of req) {
+      total += chunk.length;
+      if (total > 1024 * 1024) return reply(413, { error: 'Bridge body too large' });
+      chunks.push(chunk);
+    }
     const raw = Buffer.concat(chunks).toString('utf8');
     if (raw) {
       try { body = JSON.parse(raw); }
@@ -1671,14 +1664,14 @@ server.on('error', err => {
   throw err;
 });
 
-server.listen(CFG.port, '0.0.0.0', () => {
+server.listen(CFG.port, boundary.bindHost, () => {
   console.log('ContentStudio · 宿主机 opencli 桥已启动');
-  console.log(`  监听      http://0.0.0.0:${CFG.port}  (容器用 host.docker.internal:${CFG.port})`);
+  console.log('Bridge listening on ' + boundary.bindHost + ':' + CFG.port);
   console.log(`  opencli   ${HAS_BUNDLED_OPENCLI ? BUNDLED_OPENCLI_ENTRY : 'PATH (global)'}`);
   console.log(`  CSV 双写  ${CFG.csvDir}`);
   console.log(`  平台卷    ${CFG.importDir}`);
   console.log(`  取数脚本  ${CFG.skillDir}`);
   console.log('  路由      GET /status · GET /progress · POST /login · POST /refresh');
   // 启动时自动拉起 opencli daemon，避免首次点击刷新时提示未连接
-  ensureOpenCliDaemon().catch(() => {});
+  // No account or daemon probe during bridge startup.
 });

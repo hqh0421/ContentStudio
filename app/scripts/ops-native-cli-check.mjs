@@ -22,7 +22,7 @@ const syncFixture=process.env.CONTENTSTUDIO_NATIVE_SYNC_FIXTURE==='SYNTHETIC-OPE
 let fixtureRequests=0,fixtureBridge=null;
 if(syncFixture){
  fixtureBridge=http.createServer((req,res)=>{
-   if(req.method!=='POST'||req.url!=='/multi/pull'||req.headers['x-bridge-token']!=='fixture-only-bridge'){res.writeHead(403);res.end('{}');return;}
+   if(req.method!=='POST'||req.url!=='/multi/pull'||req.headers['x-bridge-token']!=='b'.repeat(64)){res.writeHead(403);res.end('{}');return;}
    let body='';req.on('data',d=>body+=d);req.on('end',()=>{
      try{assert.deepEqual(JSON.parse(body).platforms,['douyin']);fixtureRequests++;
        res.writeHead(200,{'Content-Type':'application/json'});
@@ -31,7 +31,7 @@ if(syncFixture){
    });
  });
  await new Promise(resolve=>fixtureBridge.listen(0,'127.0.0.1',resolve));
- process.env.MP_BRIDGE_URL='http://127.0.0.1:'+fixtureBridge.address().port;process.env.MP_BRIDGE_TOKEN='fixture-only-bridge';
+ process.env.MP_BRIDGE_URL='http://127.0.0.1:'+fixtureBridge.address().port;process.env.MP_BRIDGE_TOKEN='b'.repeat(64);
 }
 const {db,setSetting}=await import('../lib/db.js');
 const {getMultiOverview,startScopedMultiSync,getMultiSyncJob}=await import('../lib/multi-platform.js');
