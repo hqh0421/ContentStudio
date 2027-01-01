@@ -35,13 +35,13 @@ export function nativeExportPreviewPrompt(helper,spec,{signal}={}){
   });
  }catch{return Promise.resolve(false)}
 }
-export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>performance.now(),currentBinding=null}){
+export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>performance.now(),currentBinding=null,canCleanup=()=>true}){
  const nonce=randomBytes(16).toString('hex'), source=path.join(root,'cs-output-'+nonce+'.txt'),target=path.join(root,'cs-export-'+nonce+'.txt');
  const pin=fingerprintNativeBinary(helper),rootPin=fs.lstatSync(root,{bigint:true});
  const verifyScope=()=>{if(!same(fs.realpathSync.native(root),root)||!same(fs.realpathSync.native(helper),helper))throw Error('Scope changed');
   const fresh=fingerprintNativeBinary(helper);if(fresh.sha256!==pin.sha256||fresh.size!==pin.size)throw Error('Helper changed'); const r=fs.lstatSync(root,{bigint:true});if(!r.isDirectory()||r.isSymbolicLink()||r.dev!==rootPin.dev||r.ino!==rootPin.ino)throw Error('Scope identity changed');};
- const verify=()=>{verifyScope();verifyBinding();exactFile(source);if(!absent(target))throw Error('Destination conflict');};
- let phase='idle',challenge=null,expires=0,abort=null,bound=null;
+ const verify=()=>{verifyScope();verifyBinding();exactFile(source);if(!absent(target))throw Error('Destination conflict');const r=spawnSync(helper,['--inspect-cli-os-output-fixture',root,nonce],{cwd:root,env:env(root),shell:false,windowsHide:true,stdio:'ignore',timeout:5000});if(r.status!==0||r.error)throw Error('Output custody unconfirmed');};
+ let phase='idle',challenge=null,expires=0,abort=null,bound=null,launchRecorded=false;
  function verifyBinding(){
   if(!currentBinding)return;
   const x=currentBinding();
@@ -52,7 +52,7 @@ export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>p
  const spec=Object.freeze({root,nonce,filename:path.basename(target),sha256:resultSha,size:resultBytes.length});
  const publicInfo=()=>({phase,filename:spec.filename,sha256:spec.sha256,size:spec.size,...(bound?{binding:bound}:{})});
  function drop(){try{
-   verifyScope();
+   verifyScope(); if(!canCleanup())return false; if(launchRecorded&&absent(path.join(root,'cs-run-receipt-'+nonce+'.txt')))return false;
    const r=spawnSync(helper,['--cleanup-cli-os-quarantine-fixture',root,nonce],{cwd:root,env:env(root),shell:false,windowsHide:true,stdio:'ignore',timeout:5000});
    return r.status===0&&!r.error&&absent(source);
   }catch{return false}}
@@ -76,7 +76,7 @@ export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>p
   const receipt=JSON.stringify({schema:1,jobId:job.jobId,manifestSha256:job.manifestSha256,nonce,
    rootDevice:String(info.dev),rootInode:String(info.ino),helperSha256:pin.sha256,helperSize:pin.size})+'\n';
   const fd=fs.openSync(path.join(root,'cs-host-receipt-'+nonce+'.json'),'wx');
-  try{fs.writeFileSync(fd,receipt,'utf8');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+  launchRecorded=true;try{fs.writeFileSync(fd,receipt,'utf8');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
  }
  return Object.freeze({nonce,recordLaunch,
   state(done){

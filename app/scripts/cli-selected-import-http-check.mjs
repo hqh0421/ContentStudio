@@ -90,7 +90,7 @@ try{
  assert(!fs.existsSync(outPath));assert(fs.existsSync(qPath));
  const nonce=output.filename.slice(10,-4),receipt=JSON.parse(fs.readFileSync(path.join(app.root,'cs-host-receipt-'+nonce+'.json'),'utf8'));
  assert.equal(receipt.jobId,output.binding.jobId);assert.equal(receipt.manifestSha256,approvedDigest);assert.equal(receipt.nonce,nonce);
- const nativeReceipt=fs.readFileSync(path.join(app.root,'cs-run-receipt-'+nonce+'.txt'),'utf8');assert(nativeReceipt.includes('|'+nonce+'|'));assert(nativeReceipt.includes('\nstage|'));assert(nativeReceipt.includes('\nprofile|'));assert(nativeReceipt.includes('\nretired\noutput|'));
+ const nativeReceipt=fs.readFileSync(path.join(app.root,'cs-run-receipt-'+nonce+'.txt'),'utf8');assert(nativeReceipt.includes('|'+nonce+'|'));assert(nativeReceipt.includes('\nstage|'));assert(nativeReceipt.includes('\nprofile|'));assert(nativeReceipt.includes('\nretired\noutput|'));assert.equal(nativeReceipt.split('\n').filter(x=>x.startsWith('stage-file|')).length,4);assert(nativeReceipt.split('\n').some(x=>/^child\|[1-9]\d*\|[a-f0-9]{16}$/.test(x)));
  assert.equal((await app.call('export-confirm',{challenge:'bad'})).status,409);
  await until(()=>js('!document.querySelector("#export-prepare").disabled'));
  assert(await js('document.querySelector("#export-spec").textContent.includes("'+approvedDigest+'")'));

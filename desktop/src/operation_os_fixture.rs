@@ -50,6 +50,9 @@ extern "system" {
     fn CreateProcessW(app:*const u16,line:*mut u16,pa:H,ta:H,inherit:i32,flags:D,
         env:H,cwd:*const u16,startup:*mut Startup,pi:*mut ProcessInfo)->i32;
     fn IsProcessInJob(process:H,job:H,result:*mut i32)->i32;
+    fn GetProcessTimes(process:H,creation:*mut u64,exit:*mut u64,kernel:*mut u64,user:*mut u64)->i32;
+    fn OpenProcess(access:D,inherit:i32,pid:D)->H;
+    fn ResumeThread(thread:H)->D;
     fn WaitForSingleObject(h:H,ms:D)->D;
     fn GetExitCodeProcess(h:H,code:*mut D)->i32;
 }
@@ -251,7 +254,7 @@ fn child_environment(profile:&Path)->io::Result<Vec<u16>>{
     vars.sort_by_key(|v|v.to_ascii_uppercase());
     Ok(vars.iter().flat_map(|s|wide(s)).chain(Some(0)).collect())
 }
-fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&AtomicBool,selected:&[Selected])->io::Result<Vec<u8>>{
+fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&AtomicBool,selected:&[Selected],receipt:Option<&fs::File>)->io::Result<Vec<u8>>{
     let child_ws=profile.join("cs-operation-workspace");
     require(!child_ws.exists(),"private output already exists")?;
     let job=handle(unsafe{CreateJobObjectW(null_mut(),null())},"job")?;
@@ -275,13 +278,24 @@ fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&Atomic
     let cwd=wide(stage);let app=wide(exe);let mut env=child_environment(profile)?;
     require(!cancel.load(Ordering::SeqCst),"cancelled before launch")?;
     unsafe{check(CreateProcessW(app.as_ptr(),line.as_mut_ptr(),null_mut(),null_mut(),1,
-        0x00080000|0x00000400|0x08000000,env.as_mut_ptr().cast(),cwd.as_ptr(),&mut si.startup,&mut pi),"AppContainer fixture creation")?;}
+        0x00080000|0x00000400|0x08000000|0x00000004,env.as_mut_ptr().cast(),cwd.as_ptr(),&mut si.startup,&mut pi),"AppContainer fixture creation")?;}
     let child=handle(pi.process,"child process")?;let _thread=handle(pi.thread,"thread")?;
     let mut in_job=0;
     if unsafe{IsProcessInJob(child.0,job.0,&mut in_job)}==0||in_job==0 {
         unsafe{TerminateProcess(child.0,2);WaitForSingleObject(child.0,5000);}
         return Err(io::Error::other("job membership failed"))
     }
+    let ready=(||->io::Result<()>{
+        if let Some(r)=receipt{
+            let(mut c,mut e,mut k,mut u)=(0u64,0u64,0u64,0u64);
+            unsafe{check(GetProcessTimes(child.0,&mut c,&mut e,&mut k,&mut u),"child creation identity")?;}
+            require(c!=0&&pi.pid!=0,"invalid child identity")?;
+            receipt_append(r,&format!("child|{}|{c:016x}\n",pi.pid))?;
+        }
+        require(!cancel.load(Ordering::SeqCst),"cancelled before resume")?;
+        require(unsafe{ResumeThread(_thread.0)}==1,"child resume failed")
+    })();
+    if let Err(e)=ready{drop(job);require(unsafe{WaitForSingleObject(child.0,5000)}==WAIT_OBJECT_0,"suspended child close unconfirmed")?;return Err(e)}
     drop(attr);drop(input);drop(out);drop(err);
     let deadline=Instant::now()+Duration::from_secs(20);
     loop {
@@ -304,17 +318,43 @@ fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&Atomic
     require(exact_file(private,4096)?==PRIVATE,"private canary modified")?;
     Ok(raw)
 }
-fn remove_stage(stage:&Path,count:usize)->io::Result<()>{
-    for i in 0..count {let p=stage.join(format!("selected-{i}.input"));if p.exists(){plain_components(&p)?;fs::remove_file(p)?;}}
-    // No recursive removal; only these two files in the new owned stage.
-    plain_components(stage)?;
-    for f in ["ContentStudio.exe","approved.txt"] {
-        let p=stage.join(f);
-        if p.exists(){plain_components(&p)?;fs::remove_file(p)?;}
-    }
-    fs::remove_dir(stage)
+struct StageObject { name:String,pin:String,sha:String,size:u64 }
+fn stage_copy(stage:&Path,name:&str,bytes:&[u8],objects:&mut Vec<StageObject>,receipt:Option<&fs::File>)->io::Result<()>{
+    let mut pin=String::new();
+    create_new_with(&stage.join(name),|file|{file.write_all(bytes)?;pin=file_pin(file)?;Ok(())})?;
+    let sha=sha256(bytes)?;
+    objects.push(StageObject{name:name.to_string(),pin,sha,size:bytes.len() as u64});
+    let obj=objects.last().unwrap();
+    if let Some(r)=receipt{receipt_append(r,&format!("stage-file|{}|{}|{}|{}\n",obj.name,obj.pin,obj.sha,obj.size))?;}
+    Ok(())
 }
-
+fn remove_stage(stage:&Path,stage_pin:&str,objects:&[StageObject])->io::Result<()>{
+    let locks=lock_directory_chain(stage)?;
+    require(file_pin(locks.last().ok_or_else(||io::Error::other("missing stage identity"))?)?==stage_pin,"stage object changed")?;
+    let actual:std::collections::HashSet<String>=fs::read_dir(stage)?.map(|e|e.map(|e|e.file_name().to_string_lossy().into_owned())).collect::<Result<_,_>>()?;
+    require(actual.len()==objects.len()&&objects.iter().all(|o|actual.contains(&o.name)),"unknown or missing stage object")?;
+    let mut handles=Vec::new();
+    for obj in objects {
+        let p=stage.join(&obj.name);
+        let f=fs::OpenOptions::new().read(true).access_mode(0x80010000).share_mode(0).custom_flags(0x00200000).open(&p)?;
+        let mut info:FileInfo=unsafe{zeroed()};
+        unsafe{check(GetFileInformationByHandle(f.as_raw_handle().cast(),&mut info),"stage file identity")?;}
+        let size=(u64::from(info.size_hi)<<32)|u64::from(info.size_lo);
+        require(info.attrs&(BAD_ATTR|0x10|0x40)==0&&info.links==1&&size==obj.size&&file_pin(&f)?==obj.pin,"stage file object changed")?;
+        let mut raw=Vec::new();(&f).take(obj.size+1).read_to_end(&mut raw)?;
+        require(raw.len() as u64==obj.size&&sha256(&raw)?==obj.sha,"stage file bytes changed")?;
+        handles.push(f);
+    }
+    for f in &handles{mark_delete(f)?;}
+    drop(handles);drop(locks);
+    // No recursive deletion; only the original empty directory may be retired.
+    let dir=fs::OpenOptions::new().access_mode(0x00010080).share_mode(0).custom_flags(0x02200000).open(stage)?;
+    let mut info:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(dir.as_raw_handle().cast(),&mut info),"stage directory identity")?;}
+    require(info.attrs&0x10!=0&&info.attrs&BAD_ATTR==0&&file_pin(&dir)?==stage_pin,"stage directory changed")?;
+    mark_delete(&dir)?;drop(dir);
+    require(matches!(fs::symlink_metadata(stage),Err(e) if e.kind()==io::ErrorKind::NotFound),"stage cleanup unconfirmed")
+}
 // Synthetic-only durable custody receipt. Exclusive while native helper is live.
 // A torn record cannot approve another run or authorize cleanup.
 fn file_pin(f:&fs::File)->io::Result<String>{
@@ -340,53 +380,131 @@ fn receipt_start(root:&Path,n:&str,run:&str,selected:&[Selected])->io::Result<fs
 }
 // Never enumerate or delete unconfirmed profile/stage objects. Only a retired
 // run may remove the exact single-link output object recorded by its helper.
-fn recover_receipt(root:&Path,n:&str)->io::Result<&'static str>{
+struct RunReceipt { _lock:fs::File, retired:bool, output:Option<String>,run:String,stage:Option<String>,objects:Vec<StageObject>,child:Option<(D,u64)>,profile_retired:bool,stage_recovered:bool }
+fn open_run_receipt(root:&Path,n:&str)->io::Result<RunReceipt>{
     root_shape(root)?;let _locks=lock_directory_chain(root)?;validate_root(root)?;
     require(token_flag(20)?==0&&token_flag(29)?==0&&valid_nonce(n),"invalid receipt scope")?;
-    let f=fs::OpenOptions::new().read(true).share_mode(0).custom_flags(0x00200000).open(receipt_path(root,n))?;
+    let f=fs::OpenOptions::new().read(true).write(true).share_mode(0).custom_flags(0x00200000).open(receipt_path(root,n))?;
     let mut i:FileInfo=unsafe{zeroed()};
     unsafe{check(GetFileInformationByHandle(f.as_raw_handle().cast(),&mut i),"receipt file identity")?;}
-    require(i.attrs&(BAD_ATTR|0x10|0x40)==0&&i.links==1&&i.size_hi==0&&i.size_lo<=1024,"receipt file rejected")?;
-    let mut body=String::new();(&f).take(1025).read_to_string(&mut body)?;
+    require(i.attrs&(BAD_ATTR|0x10|0x40)==0&&i.links==1&&i.size_hi==0&&i.size_lo<=4096,"receipt file rejected")?;
+    let mut body=String::new();(&f).take(4097).read_to_string(&mut body)?;
     require(body.ends_with('\n')&&body.len()==i.size_lo as usize,"receipt torn")?;
     let lines:Vec<_>=body.lines().collect();
     let fields:Vec<_>=lines.first().ok_or_else(||io::Error::other("receipt absent"))?.split('|').collect();
     require(fields.len()==6&&fields[0]=="CSQA_RECEIPT_V1"&&fields[3]==n&&valid_nonce(fields[4])&&
         fields[5].len()==64&&fields[5].bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()),"receipt header rejected")?;
     require(format!("{}\n",lines[0])==run_receipt_head(root,n,fields[4],fields[5])?,"receipt scope changed")?;
-    if lines.len()==1{return Ok("cleanup_pending_unknown")}
+    let mut r=RunReceipt{_lock:f,retired:false,output:None,run:fields[4].to_string(),stage:None,objects:Vec::new(),child:None,profile_retired:false,stage_recovered:false};
+    if lines.len()==1{return Ok(r)}
     fn hex(x:&str,n:usize)->bool{x.len()==n&&x.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())}
     let mut pos=1;
     if let Some(stage)=lines.get(pos).and_then(|l|l.strip_prefix("stage|")){
-        require(hex(stage,40),"stage receipt rejected")?;pos+=1;
+        require(hex(stage,40),"stage receipt rejected")?;r.stage=Some(stage.to_string());pos+=1;
+        let mut seen=std::collections::HashSet::new();
+        while let Some(obj)=lines.get(pos).and_then(|l|l.strip_prefix("stage-file|")){
+            let v:Vec<_>=obj.split('|').collect();
+            require(v.len()==4,"stage file receipt fields rejected")?;
+            let size=v[3].parse::<u64>().map_err(|_|io::Error::other("stage size rejected"))?;
+            let (valid_name,limit)=match v[0]{
+                "ContentStudio.exe"=>(true,64*1024*1024),
+                "approved.txt"=>(true,4096),
+                "selected-0.input"|"selected-1.input"|"selected-2.input"|"selected-3.input"=>(true,65536),
+                _=>(false,0)
+            };
+            require(valid_name&&size>0&&size<=limit&&seen.insert(v[0])&&hex(v[1],40)&&hex(v[2],64),"stage file receipt rejected")?;
+            r.objects.push(StageObject{name:v[0].to_string(),pin:v[1].to_string(),sha:v[2].to_string(),size});pos+=1;
+        }
         if let Some(profile)=lines.get(pos).and_then(|l|l.strip_prefix("profile|")){
             let v:Vec<_>=profile.split('|').collect();
             require(v.len()==2&&v[0].starts_with("S-1-15-2-")&&v[0].len()<=256&&v[0][2..].bytes().all(|b|b.is_ascii_digit()||b==b'-')&&hex(v[1],64),"profile receipt rejected")?;
             pos+=1;
+            if let Some(child)=lines.get(pos).and_then(|l|l.strip_prefix("child|")){
+                let v:Vec<_>=child.split('|').collect();
+                require(v.len()==2&&v[0].parse::<u32>().is_ok_and(|p|p>0)&&hex(v[1],16),"child receipt rejected")?;
+                let c=u64::from_str_radix(v[1],16).map_err(|_|io::Error::other("child creation identity rejected"))?;
+                require(c!=0,"child creation identity zero")?;
+                r.child=Some((v[0].parse::<D>().unwrap(),c));pos+=1;
+            }
+            if lines.get(pos)==Some(&"profile-retired"){r.profile_retired=true;pos+=1;}
         }
     }
-    if lines.len()==pos{return Ok("cleanup_pending_unknown")}
+    if lines.len()==pos{return Ok(r)}
+    if lines[pos]=="stage-recovered"{
+        require(r.profile_retired&&r.child.is_some()&&r.stage.is_some()&&lines.len()==pos+1,"invalid stage recovery receipt")?;
+        r.stage_recovered=true;return Ok(r)
+    }
     require(lines[pos]=="retired"&&(lines.len()==pos+1||lines.len()==pos+2),"receipt phase rejected")?;
-    let target=quarantine(root,n);
-    if lines.len()==pos+1 {
-        return match fs::symlink_metadata(&target){
-            Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok("retired_no_output"),
-            _=>Ok("cleanup_pending_unknown"),
-        }
+    r.retired=true;
+    if lines.len()==pos+2{
+        let pin=lines[pos+1].strip_prefix("output|").ok_or_else(||io::Error::other("receipt output rejected"))?;
+        require(hex(pin,40),"receipt output identity rejected")?;r.output=Some(pin.to_string());
     }
-    let pin=lines[pos+1].strip_prefix("output|").ok_or_else(||io::Error::other("receipt output rejected"))?;
-    require(pin.len()==40&&pin.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()),"receipt output identity rejected")?;
-    let output=match fs::OpenOptions::new().read(true).access_mode(0x80010000).share_mode(0).custom_flags(0x00200000).open(&target){
+    Ok(r)
+}
+// An exact recorded child identity, not PID alone. No termination and no
+// enumeration: an inaccessible process is unconfirmed, and an active original
+// process prevents recovery. A reused PID differs in creation time.
+fn child_dead(pid:D,creation:u64)->io::Result<bool>{
+    let raw=unsafe{OpenProcess(0x00100000|0x1000,0,pid)};
+    if raw.is_null(){
+        let e=io::Error::last_os_error();
+        return if e.raw_os_error()==Some(87){Ok(true)}else{Err(e)}
+    }
+    let child=handle(raw,"recorded child identity")?;
+    let(mut c,mut e,mut k,mut u)=(0u64,0u64,0u64,0u64);
+    unsafe{check(GetProcessTimes(child.0,&mut c,&mut e,&mut k,&mut u),"recorded child time")?;}
+    require(c!=0,"recorded process identity unavailable")?;
+    Ok(c!=creation||unsafe{WaitForSingleObject(child.0,0)}==WAIT_OBJECT_0)
+}
+// Validate the exact recorded file object and bytes under an already opened
+// native handle. Its sharing mode must prevent replacement or mutation.
+fn pinned_output_bytes(file:&fs::File,pin:&str)->io::Result<Vec<u8>>{
+    let mut o:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(file.as_raw_handle().cast(),&mut o),"quarantine identity")?;}
+    require(o.attrs&(BAD_ATTR|0x10|0x40)==0&&o.links==1&&o.size_hi==0&&o.size_lo as usize==RESULT.len()&&file_pin(file)?==pin,"quarantine object changed")?;
+    let mut raw=Vec::new();file.take(4097).read_to_end(&mut raw)?;
+    require(raw==RESULT,"quarantine bytes changed")?;
+    Ok(raw)
+}
+fn cleanup_pinned_output(root:&Path,n:&str,pin:&str)->io::Result<&'static str>{
+    let target=quarantine(root,n);
+    let file=match fs::OpenOptions::new().read(true).access_mode(0x80010000).share_mode(0).custom_flags(0x00200000).open(&target){
         Ok(f)=>f,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok("retired_output_absent"),Err(e)=>return Err(e)
     };
-    let mut o:FileInfo=unsafe{zeroed()};
-    unsafe{check(GetFileInformationByHandle(output.as_raw_handle().cast(),&mut o),"recovery output identity")?;}
-    require(o.attrs&(BAD_ATTR|0x10|0x40)==0&&o.links==1&&o.size_hi==0&&o.size_lo as usize==RESULT.len()&&file_pin(&output)?==pin,"recovery output object changed")?;
-    let mut raw=Vec::new();(&output).take(4097).read_to_end(&mut raw)?;
-    require(raw==RESULT,"recovery output bytes changed")?;
-    mark_delete(&output)?;drop(output);
-    require(matches!(fs::symlink_metadata(&target),Err(e) if e.kind()==io::ErrorKind::NotFound),"recovery cleanup unconfirmed")?;
+    pinned_output_bytes(&file,pin)?;
+    mark_delete(&file)?;drop(file);
+    require(matches!(fs::symlink_metadata(&target),Err(e) if e.kind()==io::ErrorKind::NotFound),"quarantine cleanup unconfirmed")?;
     Ok("retired_output_cleaned")
+}
+fn recover_receipt(root:&Path,n:&str)->io::Result<&'static str>{
+    root_shape(root)?;let _locks=lock_directory_chain(root)?;
+    let r=open_run_receipt(root,n)?;
+    if !r.retired{
+        if r.stage_recovered{
+            let old_stage=root.join(format!("cs-os-job-{}",r.run));
+            return if matches!(fs::symlink_metadata(quarantine(root,n)),Err(e) if e.kind()==io::ErrorKind::NotFound)&&matches!(fs::symlink_metadata(old_stage),Err(e) if e.kind()==io::ErrorKind::NotFound){Ok("stage_recovered_no_output")}else{Ok("cleanup_pending_unknown")}
+        }
+        // Only recover a stage when this exact helper has already durably
+        // confirmed the private profile removed, and the recorded child is
+        // independently no longer alive. Never delete an OS profile here.
+        if r.profile_retired {
+            if let (Some(pin),Some((pid,creation)))=(r.stage.as_ref(),r.child){
+                let stage=root.join(format!("cs-os-job-{}",r.run));
+                if r.objects.len()>=2&&child_dead(pid,creation)?&&matches!(fs::symlink_metadata(quarantine(root,n)),Err(e) if e.kind()==io::ErrorKind::NotFound){
+                    remove_stage(&stage,pin,&r.objects)?;
+                    receipt_append(&r._lock,"stage-recovered\n")?;
+                    return Ok("stage_recovered_no_output")
+                }
+            }
+        }
+        return Ok("cleanup_pending_unknown")
+    }
+    if let Some(pin)=r.output.as_ref(){return cleanup_pinned_output(root,n,pin)}
+    match fs::symlink_metadata(quarantine(root,n)){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok("retired_no_output"),
+        _=>Ok("cleanup_pending_unknown"),
+    }
 }
 pub fn recover(args:&[String])->i32{
     if args.len()!=2{return 2}
@@ -409,16 +527,18 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
     let cancel=Arc::new(AtomicBool::new(false));let flag=cancel.clone();
     thread::spawn(move||{let mut buf=[0u8;1];let _=io::stdin().read(&mut buf);flag.store(true,Ordering::SeqCst);});
     fs::create_dir(&stage)?;
-    if let Some(r)=receipt.as_ref(){let l=lock_directory_chain(&stage)?;receipt_append(r,&format!("stage|{}\n",file_pin(l.last().ok_or_else(||io::Error::other("missing stage pin"))?)?))?;}
+    let stage_pin={let l=lock_directory_chain(&stage)?;file_pin(l.last().ok_or_else(||io::Error::other("missing stage pin"))?)?};
+    if let Some(r)=receipt.as_ref(){receipt_append(r,&format!("stage|{stage_pin}\n"))?;}
+    let mut objects=Vec::new();
     let result=(||{
         let exe=stage.join("ContentStudio.exe");
         let own=std::env::current_exe()?;
         require(own.file_name().and_then(|x|x.to_str()).map(|x|x.eq_ignore_ascii_case("ContentStudio.exe")).unwrap_or(false),"unexpected trusted helper")?;
-        create_new(&exe,&exact_file(&own,64*1024*1024)?)?;
+        stage_copy(&stage,"ContentStudio.exe",&exact_file(&own,64*1024*1024)?,&mut objects,receipt.as_ref())?;
         // Copy only the exact bound fixture, no directory scan or user file export.
-        create_new(&stage.join("approved.txt"),&exact_file(&root.join("fixture-input.txt"),4096)?)?;
+        stage_copy(&stage,"approved.txt",&exact_file(&root.join("fixture-input.txt"),4096)?,&mut objects,receipt.as_ref())?;
         require(exact_file(&stage.join("approved.txt"),4096)?==APPROVED,"staged bytes drifted")?;
-        for (i,s) in selected.iter().enumerate(){let p=stage.join(format!("selected-{i}.input"));create_new(&p,&s.bytes)?;require(sha256(&exact_file(&p,65536)?)?==s.hash,"selected snapshot drifted")?;}
+        for (i,s) in selected.iter().enumerate(){let name=format!("selected-{i}.input");let p=stage.join(&name);stage_copy(&stage,&name,&s.bytes,&mut objects,receipt.as_ref())?;require(sha256(&exact_file(&p,65536)?)?==s.hash,"selected snapshot drifted")?;}
         require(!cancel.load(Ordering::SeqCst),"cancelled before profile")?;
         let w=wide(&name);let mut sid=null_mut();
         profile_pending=true;
@@ -434,7 +554,7 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
             acl(&exe,&["/grant",&format!("*{text}:RX")])?;
             acl(&stage.join("approved.txt"),&["/grant",&format!("*{text}:R")])?;
             for i in 0..selected.len(){acl(&stage.join(format!("selected-{i}.input")),&["/grant",&format!("*{text}:R")])?;}
-            launch(&stage,&exe,profile,&root.join("fixture-private.txt"),sid,&cancel,selected)
+            launch(&stage,&exe,profile,&root.join("fixture-private.txt"),sid,&cancel,selected,receipt.as_ref())
         }).unwrap_or_else(|_|Err(io::Error::other("fixture failed")));
         unsafe{FreeSid(sid)};
         let mut deleted=false;
@@ -443,12 +563,14 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
             thread::sleep(Duration::from_millis(250));
         }
         require(deleted,"profile cleanup failed")?;
-        if let Some(ref p)=profile {require(!p.exists(),"profile directory remains")?;}
+        if let Some(ref p)=profile {require(matches!(fs::symlink_metadata(p),Err(e) if e.kind()==io::ErrorKind::NotFound),"profile removal unconfirmed")?;}
         profile_pending=profile.is_none();
+        if !profile_pending{if let Some(r)=receipt.as_ref(){receipt_append(r,"profile-retired\n")?;}}
         eprintln!("CS_OS_FIXTURE_PROFILE_REMOVED");
+        if !profile_pending&&nonce.is_some()&&root.parent().and_then(Path::file_name).and_then(OsStr::to_str).is_some_and(|n|n.starts_with("cs-operation-preview-stage-crash-"))&&std::env::var("CS_QA_STAGE_RECOVERY_PAUSE").as_deref()==Ok("synthetic-stage-recovery-probe-v1"){eprintln!("CS_OS_FIXTURE_STAGE_RECOVERY_PAUSE");thread::sleep(Duration::from_secs(8));}
         run
     })();
-    let cleaned=remove_stage(&stage,selected.len());
+    let cleaned=remove_stage(&stage,&stage_pin,&objects);
     cleaned?;
     if let Some(r)=receipt.as_ref(){if !profile_pending{receipt_append(r,"retired\n")?;}}
     let raw=result?;
@@ -459,7 +581,7 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
         create_new_with(&q,|file|{file.write_all(&raw)?;pin=file_pin(file)?;Ok(())})?;
         if let Some(r)=receipt.as_ref(){receipt_append(r,&format!("output|{pin}\n"))?;}
         if cancel.load(Ordering::SeqCst){
-            cleanup_quarantine(root,n)?;
+            cleanup_pinned_output(root,n,&pin)?;
             return Err(io::Error::other("cancelled before receipt"))
         }
     }
@@ -480,45 +602,52 @@ pub fn run(args:&[String],child:bool)->i32{
 fn valid_nonce(n:&str)->bool{n.len()==32&&n.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn quarantine(root:&Path,n:&str)->PathBuf{root.join(format!("cs-output-{n}.txt"))}
 fn destination(root:&Path,n:&str)->PathBuf{root.join(format!("cs-export-{n}.txt"))}
+// Ordinary cleanup uses the same custody boundary as recovery. Before the
+// first launch a missing receipt and absent source is a no-op, never a grant.
 fn cleanup_quarantine(root:&Path,n:&str)->io::Result<()>{
     root_shape(root)?;let _locks=lock_directory_chain(root)?;
     require(token_flag(20)?==0&&token_flag(29)?==0&&valid_nonce(n),"invalid cleanup scope")?;
     validate_root(root)?;
-    let path=quarantine(root,n);
-    let file=match fs::OpenOptions::new().read(true).access_mode(0x80010000).share_mode(0).custom_flags(0x00200000).open(&path){
-        Ok(file)=>file,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)
-    };
-    let mut info:FileInfo=unsafe{zeroed()};unsafe{check(GetFileInformationByHandle(file.as_raw_handle().cast(),&mut info),"quarantine cleanup identity")?;}
-    let size=(u64::from(info.size_hi)<<32)|u64::from(info.size_lo);
-    require(info.attrs&(BAD_ATTR|0x10|0x40)==0&&info.links==1&&size==RESULT.len() as u64,"quarantine cleanup identity rejected")?;
-    let mut raw=Vec::new();(&file).take(4097).read_to_end(&mut raw)?;require(raw==RESULT,"quarantine cleanup bytes changed")?;
-    mark_delete(&file)?;drop(file);
-    require(matches!(fs::symlink_metadata(&path),Err(e) if e.kind()==io::ErrorKind::NotFound),"quarantine cleanup unconfirmed")
+    if matches!(fs::symlink_metadata(receipt_path(root,n)),Err(e) if e.kind()==io::ErrorKind::NotFound){
+        return require(matches!(fs::symlink_metadata(quarantine(root,n)),Err(e) if e.kind()==io::ErrorKind::NotFound),"unowned quarantine");
+    }
+    require(matches!(recover_receipt(root,n)?,"retired_output_cleaned"|"retired_output_absent"|"retired_no_output"|"stage_recovered_no_output"),"cleanup pending unknown")
 }
 pub fn cleanup(args:&[String])->i32{
     if args.len()!=2{return 2}
     match cleanup_quarantine(Path::new(&args[0]),&args[1]){Ok(())=>0,Err(_)=>2}
 }
-fn validate_exchange(root:&Path,n:&str)->io::Result<Vec<u8>>{
-    require(token_flag(20)?==0&&token_flag(29)?==0,"nonordinary host refused")?;
-    require(valid_nonce(n),"invalid output scope")?;
+// Receipt and source stay pinned during inspection, the native consent dialog,
+// and the CREATE_NEW export. A receipt is custody proof, not user approval.
+fn validate_exchange(root:&Path,n:&str)->io::Result<(RunReceipt,fs::File,Vec<u8>)>{
+    require(token_flag(20)?==0&&token_flag(29)?==0&&valid_nonce(n),"invalid exchange scope")?;
     validate_root(root)?;
-    let raw=exact_file(&quarantine(root,n),4096)?;
-    require(raw==RESULT,"quarantine bytes invalid")?;
+    let r=open_run_receipt(root,n)?;
+    require(r.retired,"quarantine not retired")?;
+    let pin=r.output.as_ref().ok_or_else(||io::Error::other("output receipt missing"))?;
+    let file=fs::OpenOptions::new().read(true).share_mode(1).custom_flags(0x00200000).open(quarantine(root,n))?;
+    let raw=pinned_output_bytes(&file,pin)?;
     require(!destination(root,n).exists(),"destination conflict")?;
-    Ok(raw)
+    Ok((r,file,raw))
 }
 fn export_fixture(root:&Path,n:&str)->io::Result<()>{
     root_shape(root)?;
     let _locks=lock_directory_chain(root)?;
-    let raw=validate_exchange(root,n)?;
+    let (_receipt,_source,raw)=validate_exchange(root,n)?;
     create_new(&destination(root,n),&raw)?;
     require(exact_file(&destination(root,n),4096)?==raw,"export verification failed")
+}
+pub fn inspect_output(args:&[String])->i32{
+    if args.len()!=2{return 2}
+    let root=Path::new(&args[0]);
+    match (|| {root_shape(root)?;let _locks=lock_directory_chain(root)?;validate_exchange(root,&args[1])?;Ok::<(),io::Error>(())})(){
+        Ok(())=>0,Err(_)=>2
+    }
 }
 fn confirm_export(root:&Path,n:&str)->io::Result<bool>{
     root_shape(root)?;
     let _locks=lock_directory_chain(root)?;
-    let raw=validate_exchange(root,n)?;
+    let (_receipt,_source,raw)=validate_exchange(root,n)?;
     require(!root.display().to_string().chars().any(|c|c.is_control()),"invalid display path")?;
     #[link(name="user32")]
     extern "system" {fn MessageBoxW(hwnd:H,text:*const u16,caption:*const u16,kind:D)->i32;}
@@ -655,6 +784,20 @@ fn child_selected(stage:&Path,args:&[String])->io::Result<()>{
 #[cfg(test)]
 mod file_cleanup_tests{
     use super::*;
+    #[test]
+    fn stage_cleanup_rejects_equal_bytes_replacement_and_unknown_nested_file(){
+        let root=std::env::temp_dir().join(format!("cs-native-stage-test-{}",crate::bridge_token().unwrap()));
+        let stage=root.join("stage");fs::create_dir(&root).unwrap();fs::create_dir(&stage).unwrap();
+        let pin={let l=lock_directory_chain(&stage).unwrap();file_pin(l.last().unwrap()).unwrap()};
+        let mut objects=Vec::new();stage_copy(&stage,"approved.txt",APPROVED,&mut objects,None).unwrap();
+        let good=stage.join("approved.txt");let backup=root.join("original.txt");
+        fs::rename(&good,&backup).unwrap();create_new(&good,APPROVED).unwrap();
+        assert!(remove_stage(&stage,&pin,&objects).is_err());assert_eq!(fs::read(&good).unwrap(),APPROVED);
+        fs::remove_file(&good).unwrap();fs::rename(&backup,&good).unwrap();
+        let extra=stage.join("unowned.txt");create_new(&extra,b"keep").unwrap();
+        assert!(remove_stage(&stage,&pin,&objects).is_err());assert_eq!(fs::read(&extra).unwrap(),b"keep");
+        fs::remove_file(&extra).unwrap();remove_stage(&stage,&pin,&objects).unwrap();fs::remove_dir(&root).unwrap();
+    }
     #[test]
     fn failed_write_rolls_back_exact_new_handle_without_overwriting(){
         let root=std::env::temp_dir().join(format!("cs-native-write-test-{}",crate::bridge_token().unwrap()));

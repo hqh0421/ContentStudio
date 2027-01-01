@@ -116,7 +116,7 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
        selectedCompletion.manifestSha256!==selection.digest||store.status(handle.binding).status!=='done')throw Error('Selected result not settled');
     selected.verify(selection);return selectedCompletion;
   }
-  const exchange=osMode&&typeof confirmExportNative==='function'?createSyntheticFileExchange({root,helper:binary,confirmNative:confirmExportNative,now,currentBinding:selected?exportBinding:null}):null;
+  const exchange=osMode&&typeof confirmExportNative==='function'?createSyntheticFileExchange({root,helper:binary,confirmNative:confirmExportNative,now,currentBinding:selected?exportBinding:null,canCleanup:()=>children.size===0}):null;
   let closing=null;
   function stopChild(child){
     if(!children.has(child))return;
@@ -148,7 +148,7 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
         children.add(child);child.once('close',(code,signal)=>{
           children.delete(child);
           if(launched&&code===0&&!signal)selectedCompletion=launched;
-          if(launched&&exchange&&(['revoked','cancelled_local','failed','unknown'].includes(phase)||code!==0||signal))exchange.revoke();
+          if(exchange&&(['revoked','cancelled_local','failed','unknown'].includes(phase)||code!==0||signal))exchange.revoke();
         });return child;
       }
       throw Error('Synthetic fixture scope mismatch');
