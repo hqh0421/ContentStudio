@@ -9,6 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { discoverCliCandidates } from './cli-discovery.js';
 import { resolveLocalRunnerWorkspace } from './native-http-boundary.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { db, DATA_DIR, getSetting, setSetting } from './db.js';
@@ -163,19 +164,14 @@ export function detectLocalClis(force = false) {
   if (!force && cliCache && Date.now() - cliCacheAt < 60000) return cliCache;
   const defs = [
     { id: 'agy', label: 'Antigravity (AGY)', sub: 'Google Antigravity 本机 CLI', installPkg: '', loginArgs: ['login'] },
-    { id: 'codex', label: 'OpenAI Codex (GPT)', sub: 'OpenAI 官方 GPT CLI', installPkg: '@openai/codex', loginArgs: ['login'] },
+    { id: 'codex', label: 'OpenAI Codex (GPT)', sub: 'OpenAI 官方 GPT CLI', installPkg: '@openai/codex@0.153.4', loginArgs: ['login'] },
     { id: 'codebuddy', label: '腾讯 WorkBuddy Code', sub: '本地官方 CLI · 登录后使用 · 对话历史由 ContentStudio 管理', installPkg: CODEBUDDY_PACKAGE, loginArgs: [] }
   ];
   cliCache = {};
+  const inventory = discoverCliCandidates({appRoot:path.dirname(APP_DIR),dataDir:DATA_DIR,workspace:studioRoot()});
   for (const d of defs) {
-    let bin = whichBin(d.id);
-    if(d.id==='codebuddy'){
-      const entry=codebuddyEntry(codebuddyPrefix(DATA_DIR));
-      const npmEntry=bin&&/\.(cmd|bat|ps1)$/i.test(bin)?codebuddyEntry(path.dirname(bin)):'';
-      bin=entry||npmEntry||(bin&&(!/\.(cmd|bat|ps1)$/i.test(bin))?bin:'');
-    }
-    const version=bin?(d.id==='codebuddy'?probeCodebuddy(bin):probeVersion(bin)):'';
-    cliCache[d.id] = { ...d,path:bin,available:Boolean(bin)&&(d.id!=='codebuddy'||Boolean(version)),version };
+    const candidate = inventory[d.id]?.[0];
+    cliCache[d.id] = {...d,path:candidate?.path||'',available:Boolean(candidate),version:candidate?.version||'',source:candidate?.source||'',verified:false};
   }
   cliCacheAt = Date.now();
   return cliCache;
@@ -201,47 +197,45 @@ export function resolveRunnerWorkspace(requested = '') {
 }
 
 /** 探测本机可导入 qianzhi_harness SDK 的 Python 解释器（支持内嵌模式，零远端服务） */
-export function detectEmbeddedHarness(force = false) {
-  if (!force && harnessCache && Date.now() - harnessCacheAt < 60000) return harnessCache;
-  const root = studioRoot();
-  const candidates = [
+const SDK_VERSION = '0.4.0.dev8';
+function embeddedCandidates(){
+  return [...new Set([
     process.env.QIANZHI_PYTHON || '',
-    path.join(APP_DIR, '.venv', 'Scripts', 'python.exe'),
-    path.join(APP_DIR, '.venv', 'bin', 'python'),
-    path.join(root, '.venv', 'Scripts', 'python.exe'),
-    path.join(root, '.venv', 'bin', 'python'),
-    whichBin('python'),
-    whichBin('python3')
-  ].filter(Boolean);
-
-  // 本地开发兜底：若 D:\AI\qianzhi-harness\src 存在，附加到 PYTHONPATH
-  const localSdkSrc = [
-    process.env.QIANZHI_HARNESS_SRC || '',
-    'D:\\AI\\qianzhi-harness\\src',
-    path.resolve(APP_DIR, '..', '..', 'qianzhi-harness', 'src')
-  ].find(p => p && fs.existsSync(path.join(p, 'qianzhi_harness', '__init__.py'))) || '';
-
-  let found = { available: false, pythonBin: '', version: '', sdkPath: '', extraPythonPath: localSdkSrc };
-  for (const py of [...new Set(candidates)]) {
-    if (!fs.existsSync(py) && !/^python3?$/i.test(py)) continue;
-    try {
-      const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
-      if (localSdkSrc) env.PYTHONPATH = env.PYTHONPATH ? `${localSdkSrc}${path.delimiter}${env.PYTHONPATH}` : localSdkSrc;
-      const r = spawnSync(py, ['-c', 'import qianzhi_harness; print(qianzhi_harness.__version__ + "|" + qianzhi_harness.__file__)'], {
-        encoding: 'utf8', timeout: 4000, windowsHide: true, env
-      });
-      if (r.status === 0 && r.stdout && r.stdout.includes('|')) {
-        const [ver, file] = r.stdout.trim().split('|');
-        found = { available: true, pythonBin: py, version: ver.trim(), sdkPath: file.trim(), extraPythonPath: localSdkSrc };
-        break;
-      }
-    } catch { /* try next */ }
-  }
-  harnessCache = found;
-  harnessCacheAt = Date.now();
-  return found;
+    path.join(APP_DIR,'..','runtime','python','python.exe'),
+    path.join(APP_DIR,'.venv','Scripts','python.exe'),
+    path.join(APP_DIR,'.venv','bin','python')
+  ].filter(p=>p&&path.isAbsolute(p)&&fs.existsSync(p)))];
 }
-
+function embeddedInventory(){
+  for(const py of embeddedCandidates()){
+    const sites = [path.join(path.dirname(py),'Lib','site-packages'),
+      path.join(path.dirname(py),'..','Lib','site-packages')];
+    for(const site of sites){
+      const metadata=path.join(site,'qianzhi_harness-'+SDK_VERSION+'.dist-info','METADATA');
+      try{
+        if(fs.statSync(metadata).size<=1024*1024 && /^Version: 0\.4\.0\.dev8\s*$/m.test(fs.readFileSync(metadata,'utf8'))){
+          return {available:true,pythonBin:py,version:SDK_VERSION,sdkPath:path.join(site,'qianzhi_harness','__init__.py'),extraPythonPath:'',verified:false};
+        }
+      }catch{}
+    }
+  }
+  return harnessCache || {available:false,pythonBin:'',version:'',sdkPath:'',extraPythonPath:'',verified:false};
+}
+export function detectEmbeddedHarness(force = false) {
+  if (!force && harnessCache && Date.now()-harnessCacheAt<60000) return harnessCache;
+  let found={available:false,pythonBin:'',version:'',sdkPath:'',extraPythonPath:'',verified:false};
+  for(const py of embeddedCandidates()){
+    try{
+      const r=spawnSync(py,['-I','-X','utf8','-c','import qianzhi_harness; print(qianzhi_harness.__version__ + "|" + qianzhi_harness.__file__)'],{encoding:'utf8',timeout:4000,windowsHide:true,cwd:APP_DIR});
+      const [version,file]=String(r.stdout||'').trim().split('|');
+      if(r.status===0&&version===SDK_VERSION&&file){found={available:true,pythonBin:py,version,sdkPath:file,extraPythonPath:'',verified:true};break;}
+    }catch{}
+  }
+  harnessCache=found;harnessCacheAt=Date.now();return found;
+}
+function nativeInvocation(bin,args){
+  return /\.js$/i.test(bin)?{cmd:process.execPath,args:[bin,...args]}:{cmd:bin,args};
+}
 export function publicRunnerConfig(forceDetect = false) {
   const clis = detectLocalClis(forceDetect);
   const hasAnyCli = Object.values(clis).some(c => c.available);
@@ -255,7 +249,7 @@ export function publicRunnerConfig(forceDetect = false) {
   const harnessToken = String(getSetting('runner.harness_token', '') || '').trim();
   const harnessProfile = String(getSetting('runner.harness_profile', 'balanced') || 'balanced');
   const root = studioRoot();
-  const embedded = detectEmbeddedHarness(forceDetect);
+  const embedded = embeddedInventory();
   const llm = resolveLlmConfig();
 
   const harnessReady = Boolean(harnessUrl) || (embedded.available && llm.ready);
@@ -328,11 +322,11 @@ export function deleteNativeCliSession(provider, id) {
   const args = nativeSessionDeleteArgs(provider, id);
   const cli = detectLocalClis()[provider];
   if (!cli?.available || !cli.path) throw new Error('未检测到对应 CLI，请安装或恢复后重试');
-  const run = commandArgs => spawnSync(cli.path, commandArgs, {
+  const run = commandArgs => {const c=nativeInvocation(cli.path,commandArgs);return spawnSync(c.cmd,c.args, {
     encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024,
     shell: process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(cli.path),
     env: { ...process.env, FORCE_COLOR: '0' }
-  });
+  });};
   const isAbsent = result => {
     // Only accept an explicit not-found diagnostic referring to this exact UUID.
     const diagnostic = String(result.stderr || '') + '\n' + String(result.stdout || '');
@@ -368,7 +362,7 @@ export function buildCliCommand(provider, cliBin, { prompt, workspace, model, ef
     if (workspace && !resumeSessionId) args.push('--cd', workspace);
     args.push(...cliModelArgs(provider,model,effort));
     args.push('--json');
-    return { cmd: cliBin, args, stdinText: prompt, streamJson: true };
+    return {...nativeInvocation(cliBin,args), stdinText: prompt, streamJson: true };
   }
   throw new Error(`不支持的本地 CLI: ${provider}`);
 }
@@ -538,7 +532,7 @@ async function runHarnessAsync(id, { url, token, skill, workspace, prompt }) {
       env.PYTHONPATH = env.PYTHONPATH ? `${emb.extraPythonPath}${path.delimiter}${env.PYTHONPATH}` : emb.extraPythonPath;
     }
     appendJobLog(id, `[qianzhi-harness] 内嵌 SDK v${emb.version} · model=${llm.model} · profile=${profile}\n`);
-    const child = spawn(emb.pythonBin, ['-u', HARNESS_WORKER_PY], {
+    const child = spawn(emb.pythonBin, ['-I', '-X', 'utf8', '-u', HARNESS_WORKER_PY], {
       cwd: workspace,
       windowsHide: true,
       env
@@ -655,9 +649,9 @@ export function installLocalCli(provider) {
   `).run(id, provider, `安装 ${info.label}`, process.cwd(),installLabel,`[install] ${installLabel}\n`);
 
   const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(npmBin);
-  const installArgs=provider==='codebuddy'?['install','--prefix',codebuddyPrefix(DATA_DIR),'--ignore-scripts','--registry=https://registry.npmjs.org',info.installPkg,'--no-audit','--no-fund']:['install','-g',info.installPkg,'--no-audit','--no-fund'];
+  const prefix=path.join(path.dirname(DATA_DIR),'cli',provider); fs.mkdirSync(prefix,{recursive:true}); const installArgs=['install','--prefix',prefix,'--ignore-scripts','--registry=https://registry.npmjs.org',info.installPkg,'--no-audit','--no-fund'];
   if(provider==='codebuddy'){fs.mkdirSync(codebuddyPrefix(DATA_DIR),{recursive:true});setSetting('runner.codebuddy_verified','');}
-  const npmEntry=provider==='codebuddy'&&process.platform==='win32'?path.join(path.dirname(npmBin),'node_modules','npm','bin','npm-cli.js'):'';
+  const npmEntry=process.platform==='win32'?path.join(path.dirname(npmBin),'node_modules','npm','bin','npm-cli.js'):'';
   if(npmEntry&&!fs.existsSync(npmEntry)){finishJob(id,{status:'failed',error:'未找到可信的 npm CLI 入口'});return getRunnerJob(id);}
   const child = spawn(npmEntry?process.execPath:npmBin, npmEntry?[npmEntry,...installArgs]:installArgs, {
     shell:npmEntry?false:useShell, windowsHide: true, env: { ...process.env, FORCE_COLOR: '0' }
@@ -702,7 +696,7 @@ export function loginLocalCli(provider) {
   `).run(id, provider, `登录 ${info.label}`, process.cwd(), `${provider} ${info.loginArgs.join(' ')}`, `[login] 正在唤起 ${info.label} 登录流程（请在弹出的浏览器中完成授权）…\n`);
 
   const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(info.path);
-  const child = spawn(info.path, info.loginArgs, {
+  const invocation=nativeInvocation(info.path,info.loginArgs); const child = spawn(invocation.cmd,invocation.args, {
     shell: useShell, windowsHide: true, env: { ...process.env, FORCE_COLOR: '0' }
   });
   activeProcs.set(id, { kind: 'proc', proc: child });
@@ -744,7 +738,7 @@ export async function testRunnerConnection({ mode, provider }) {
       env.PYTHONPATH = env.PYTHONPATH ? `${emb.extraPythonPath}${path.delimiter}${env.PYTHONPATH}` : emb.extraPythonPath;
     }
     return new Promise((resolve) => {
-      const child = spawn(emb.pythonBin, ['-u', HARNESS_WORKER_PY], { cwd: process.cwd(), windowsHide: true, env });
+      const child = spawn(emb.pythonBin, ['-I', '-X', 'utf8', '-u', HARNESS_WORKER_PY], { cwd: process.cwd(), windowsHide: true, env });
       let out = '', err = '';
       const timer = setTimeout(() => {
         try { child.kill('SIGTERM'); } catch { /* ignore */ }
@@ -791,7 +785,7 @@ export async function testRunnerConnection({ mode, provider }) {
 
   const selection=cfg.cli_model_profiles[useProvider]||{};
   args.push(...cliModelArgs(useProvider,selection.model,selection.effort));
-  const c=useProvider==='codebuddy'?codebuddyCommand(info.path,probePrompt,{probe:true,model:selection.model,effort:selection.effort}):{cmd:info.path,args,stdinText};
+  const c=useProvider==='codebuddy'?codebuddyCommand(info.path,probePrompt,{probe:true,model:selection.model,effort:selection.effort}):{...nativeInvocation(info.path,args),stdinText};
   stdinText=c.stdinText;
   const useShell = process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(c.cmd);
   return new Promise((resolve) => {

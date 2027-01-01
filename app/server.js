@@ -56,7 +56,7 @@ import { getMultiOverview, getMultiConfig, saveMultiConfig, startMultiSync, getM
 import { multiLogin, multiLoginCheck, multiStagePublish } from './lib/mp-bridge.js';
 
 const PORT = Number(process.env.PORT || 8787);
-const APP_VERSION = process.env.APP_VERSION || '0.4.0';
+const APP_VERSION = process.env.APP_VERSION || '0.4.46';
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const AUTH_USER = process.env.AUTH_USER || '';

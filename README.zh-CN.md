@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>本地优先的 AI 图文 × 视频全链路创作与全网 7 端运营工作台</strong><br>
-  零外部数据库（单文件 SQLite）· 内嵌 <a href="https://github.com/hqh0421/qianzhi-harness">Qianzhi-Harness</a> SDK（自带大模型 API）· 38 MB 免配置 Windows 安装包
+  零外部数据库（单文件 SQLite）· 内嵌 <a href="https://github.com/hqh0421/qianzhi-harness">Qianzhi-Harness</a> SDK（自带大模型 API）· 43 MB 免配置 Windows 安装包
 </p>
 
 <p align="center">
@@ -51,9 +51,9 @@
 
 ### 方式一：下载 Windows 独立安装包（推荐，空白电脑双击即用）
 
-前往 **[GitHub Releases](https://github.com/hqh0421/ContentStudio/releases)** 下载最新 `ContentStudio-Setup-x.y.z.exe`（约 **38 MB**）：
+前往 **[GitHub Releases](https://github.com/hqh0421/ContentStudio/releases)** 下载最新 `ContentStudio-Setup-x.y.z.exe`（约 **43 MB**）：
 
-- **零依赖开箱即用**：内置便携 **Node.js + 嵌入式 Python 3.12（预装 `qianzhi-harness` SDK）+ `opencli`**，无需手动装环境、无需管理员 UAC 弹窗；
+- **零依赖开箱即用**：内置便携 **Node.js + 嵌入式 Python 3.14.11（预装 `qianzhi-harness` SDK）+ `opencli`**，无需手动装环境、无需管理员 UAC 弹窗；
 - **双击即启主服务 + 多平台桥**：零黑框 CMD，自动打开无地址栏原生桌面窗口，关窗自动回收子进程；
 - **后续版本覆盖升级不丢数据**：程序装在 `%LOCALAPPDATA%\Programs\ContentStudio`，用户数据库与配置独立保存在 `%LOCALAPPDATA%\ContentStudio\data`，新版本覆盖安装 100% 保留原有数据。
 

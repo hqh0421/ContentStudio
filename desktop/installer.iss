@@ -1,10 +1,10 @@
 ; ContentStudio Windows Standalone Installer (Inno Setup 6/7)
 ; - Zero-UAC per-user install into {localappdata}\Programs\ContentStudio
-; - Bundles Node.js + Embedded Python 3.12 (with qianzhi-harness SDK) + opencli + ContentStudio app
+; - Bundles Node.js + Embedded Python 3.14.11 (with qianzhi-harness SDK) + opencli + ContentStudio app
 ; - User data lives safely in {localappdata}\ContentStudio\data -> seamless in-place upgrades!
 
 #ifndef AppVersion
-  #define AppVersion "0.4.45"
+  #define AppVersion "0.4.46"
 #endif
 #ifndef StageDir
   #define StageDir "stage\ContentStudio"

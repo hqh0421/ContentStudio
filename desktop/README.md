@@ -2,10 +2,10 @@
 
 纯原生 Rust 轻量桌面壳 + Inno Setup 单文件安装向导，发到官网给空白 Windows 10/11 电脑**下载 → 双击安装 → 直接开用**（免装 Node、免装 Python、免装 CLI）。
 
-## 安装包里内置了什么（零外部依赖，整包仅 ~38 MB）
+## 安装包里内置了什么（零外部依赖，整包仅 ~43 MB）
 1. **`ContentStudio.exe`**（原生 Rust 壳，零黑框 CMD）：双击自动同时拉起 `mp-bridge.mjs`（19826）+ `server.js`（8787）并打开无地址栏桌面 App 窗口，关窗自动回收子进程；
 2. **`runtime/node.exe`**：内置便携 Node 运行时；
-3. **`runtime/python/`**：内置 Windows 嵌入式 Python 3.12 + 预装好的 `qianzhi-harness` SDK（用户只需填自己的大模型 API Key 即可跑完整 Agent 工具链）；
+3. **`runtime/python/`**：内置 Windows 嵌入式 Python 3.14.11 + 预装好的 `qianzhi-harness` SDK（用户只需填自己的大模型 API Key 即可跑完整 Agent 工具链）；
 4. **`runtime/opencli/`**：内置 `@jackwener/opencli` 多平台采集 CLI；
 5. **`app/`**：纯净生产代码（构建脚本强制剔除个人 `app/data/`）。
 
@@ -18,7 +18,7 @@
 ## 每次发版只需一条命令
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File desktop/build-installer.ps1 -Version 0.4.46
+pwsh -NoProfile -File desktop/build-installer.ps1 -Version 0.4.46
 ```
 
 产物输出至 `desktop/dist/`（不提交 Git，直接上传官网下载页/对象存储）：

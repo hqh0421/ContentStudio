@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md"><strong>📖 简体中文文档（推荐国内/Gitee 用户阅读）</strong></a> · <a href="https://github.com/hqh0421/ContentStudio/releases">Windows Installer (v0.4.45)</a> · <a href="https://gitee.com/xiaohuanghexiaofu/ContentStudio">Gitee</a>
+  <strong>English</strong> · <a href="README.zh-CN.md"><strong>📖 简体中文文档（推荐国内/Gitee 用户阅读）</strong></a> · <a href="https://github.com/hqh0421/ContentStudio/releases">Windows Installer (v0.4.46)</a> · <a href="https://gitee.com/xiaohuanghexiaofu/ContentStudio">Gitee</a>
 </p>
 
 ---
@@ -35,9 +35,9 @@ Creators and founder-led teams juggle **articles, videos, covers, voice profiles
 
 ### Option 1: Standalone Windows Installer (Recommended — Zero Setup)
 
-Download the latest `ContentStudio-Setup-x.y.z.exe` (~38 MB) from **[GitHub Releases](https://github.com/hqh0421/ContentStudio/releases)**:
+Download the latest `ContentStudio-Setup-x.y.z.exe` (~43 MB) from **[GitHub Releases](https://github.com/hqh0421/ContentStudio/releases)**:
 
-- Bundles **Node.js**, **Embeddable Python 3.12 + Qianzhi-Harness SDK**, and **OpenCLI** — no terminal or runtime installation required.
+- Bundles **Node.js**, **Embeddable Python 3.14.11 + Qianzhi-Harness SDK**, and **OpenCLI** — no terminal or runtime installation required.
 - Installs per-user (zero UAC admin prompt) into `%LOCALAPPDATA%\Programs\ContentStudio`.
 - Stores user data separately in `%LOCALAPPDATA%\ContentStudio\data` so future version upgrades preserve 100% of your database and settings.
 - Automatically launches both the main server (`8787`) and host multi-platform bridge (`19826`) in a clean native desktop app window.

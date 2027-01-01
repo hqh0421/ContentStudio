@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from qianzhi_harness import (
+    AIMessage,
     GuardrailMiddleware,
     GuardrailVerdict,
     HostTool,
@@ -48,19 +49,40 @@ def log(line: str) -> None:
 
 
 def _safe_resolve(workspace: Path, rel_path: str) -> Path:
-    clean = str(rel_path or "").lstrip("/\\")
-    full = (workspace / clean).resolve()
-    ws = workspace.resolve()
+    clean = str(rel_path or "").replace("\\", "/")
+    if (clean.startswith("/") or re.match(r"^[A-Za-z]:", clean)
+            or ".." in clean.split("/") or "\0" in clean):
+        raise ValueError("Workspace path denied")
+    ws = workspace.resolve(strict=True)
+    lexical = ws / clean
+    full = lexical.resolve()
     try:
         full.relative_to(ws)
     except ValueError as exc:
-        raise ValueError(f"路径越界被拦截：{rel_path}") from exc
+        raise ValueError("Workspace path denied") from exc
+    # A link inside projects must not grant permission to overwrite gate code,
+    # configuration or another workspace directory. Reject any alias.
+    if os.path.normcase(str(full)) != os.path.normcase(str(lexical)):
+        raise ValueError("Workspace path alias denied")
     return full
+
+
+def _safe_write_path(workspace: Path, rel: str) -> Path:
+    full = _safe_resolve(workspace, rel)
+    for root in (workspace / "projects", workspace / "cloud-studio" / "jobs"):
+        try:
+            if full != root and full.is_relative_to(root):
+                return full
+        except ValueError:
+            pass
+    raise ValueError("Only project/job files can be written")
 
 
 def _load_skill_text(skill_name: str, workspace: Path, data_dir: Path) -> dict[str, str]:
     if not skill_name:
         return {}
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", skill_name) is None:
+        raise ValueError("Invalid skill identifier")
     candidates = [
         Path.home() / ".agents" / "skills" / skill_name / "SKILL.md",
         data_dir / "skills" / skill_name / "SKILL.md",
@@ -69,6 +91,9 @@ def _load_skill_text(skill_name: str, workspace: Path, data_dir: Path) -> dict[s
     for c in candidates:
         if c.is_file():
             try:
+                root = c.parent.parent
+                if _safe_resolve(root, f"{skill_name}/SKILL.md") != c.resolve() or c.stat().st_size > 128 * 1024:
+                    continue
                 txt = c.read_text(encoding="utf-8")
                 log(f"[harness] 已挂载技能规范：{skill_name} ({len(txt)} 字符)")
                 return {skill_name: txt[:6000]}
@@ -89,14 +114,6 @@ class ReadArgs(BaseModel):
 class WriteArgs(BaseModel):
     rel_path: str = Field(..., description="仅允许写入 projects/ 或 cloud-studio/jobs/ 下的文件")
     content: str = Field(..., description="UTF-8 文件全文")
-
-
-class TtsCheckArgs(BaseModel):
-    text: str = Field(..., description="待检查的口播脚本文本")
-
-
-class GateArgs(BaseModel):
-    slug: str = Field(..., description="projects/ 下的视频工程目录名，如 ep001-2026-ai-review")
 
 
 def build_workspace_tools(workspace: Path) -> tuple[list[HostTool], GuardrailMiddleware]:
@@ -133,43 +150,12 @@ def build_workspace_tools(workspace: Path) -> tuple[list[HostTool], GuardrailMid
         rel = str(args.get("rel_path") or "")
         content = str(args.get("content") or "")
         log(f"[tool] write_workspace_file({rel}, {len(content)} chars)")
-        full = _safe_resolve(ws_root, rel)
+        full = _safe_write_path(ws_root, rel)
+        if len(content.encode("utf-8")) > 1024 * 1024:
+            raise ValueError("Workspace text write too large")
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(content, encoding="utf-8")
         return json.dumps({"ok": True, "rel_path": rel, "bytes": full.stat().st_size}, ensure_ascii=False)
-
-    async def check_tts_pronunciation(args: dict[str, Any], scope: Any) -> str:
-        txt = str(args.get("text") or "")
-        log(f"[tool] check_tts_pronunciation({len(txt)} chars)")
-        gate_dir = ws_root / "gate"
-        if not (gate_dir / "tts_pronunciation_guard.py").is_file():
-            return json.dumps({"ok": False, "error": "工作区未包含 gate/tts_pronunciation_guard.py"}, ensure_ascii=False)
-        sys.path.insert(0, str(gate_dir))
-        from tts_pronunciation_guard import normalize_for_tts  # type: ignore
-
-        tts_text, warnings = normalize_for_tts(txt)
-        return json.dumps({"tts_text": tts_text, "warnings": warnings}, ensure_ascii=False)
-
-    async def run_video_gate(args: dict[str, Any], scope: Any) -> str:
-        slug = str(args.get("slug") or "").strip()
-        log(f"[tool] run_video_gate({slug})")
-        proj_dir = _safe_resolve(ws_root, f"projects/{slug}")
-        gate_py = ws_root / "gate" / "video_publish_gate.py"
-        if not gate_py.is_file() or not proj_dir.is_dir():
-            return json.dumps({"ok": False, "error": f"工程或闸门脚本不存在: {slug}"}, ensure_ascii=False)
-        proc = subprocess.run(
-            [sys.executable, str(gate_py), str(proj_dir)],
-            cwd=str(ws_root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=90,
-        )
-        return json.dumps(
-            {"ok": proc.returncode == 0, "exit_code": proc.returncode, "output": (proc.stdout + proc.stderr)[-3000:]},
-            ensure_ascii=False,
-        )
 
     def workspace_guard(tool_name: str, args: dict[str, Any]) -> GuardrailVerdict:
         # 严格路径沙箱：写文件只允许落 projects/ 或 cloud-studio/jobs/
@@ -202,21 +188,21 @@ def build_workspace_tools(workspace: Path) -> tuple[list[HostTool], GuardrailMid
             args_schema=WriteArgs,
             coroutine=write_workspace_file,
         ),
-        HostTool(
-            name="check_tts_pronunciation",
-            description="对口播脚本文本执行中文多音字（得/落/重/调/26年）与读音陷阱预检",
-            args_schema=TtsCheckArgs,
-            coroutine=check_tts_pronunciation,
-        ),
-        HostTool(
-            name="run_video_gate",
-            description="对 projects/<slug> 视频工程运行发布前技术与红线自动闸门",
-            args_schema=GateArgs,
-            coroutine=run_video_gate,
-        ),
     ]
     guardrails = GuardrailMiddleware(tool_guardrails=[workspace_guard], fail_mode="abort_message")
     return tools, guardrails
+
+
+def _confirmed_answer(state: dict[str, Any]) -> str:
+    if state.get("__interrupt__") or state.get("qianzhi_stopped_reason"):
+        raise ValueError("Harness run stopped or awaiting approval; no automatic replay")
+    messages = state.get("messages") or []
+    final = messages[-1] if messages else None
+    if (not isinstance(final, AIMessage) or final.tool_calls
+            or final.response_metadata.get("finish_reason") != "stop"
+            or not isinstance(final.content, str) or not final.content.strip()):
+        raise ValueError("No confirmed terminal answer; no automatic replay")
+    return final.content.strip()
 
 
 async def run_main(payload: dict[str, Any]) -> int:
@@ -244,13 +230,16 @@ async def run_main(payload: dict[str, Any]) -> int:
         model=model_name,
         api_key=api_key,
         timeout=90.0,
-        max_retries=2,
+        max_retries=0,
+        retry_policy="pre_dispatch_only",
+        require_finish_reason=True,
+        trust_env=False,
         temperature=0.2,
     )
 
     if mode == "probe":
         msg = await model.ainvoke([HumanMessage(content="只回复四个字：内嵌连通")])
-        reply = str(msg.content or "").strip()
+        reply = _confirmed_answer({"messages": [msg]})
         log(json.dumps({
             "ok": True,
             "sdk_version": HARNESS_VERSION,
@@ -288,18 +277,18 @@ async def run_main(payload: dict[str, Any]) -> int:
         skills=skills or None,
         profile=profile,  # type: ignore[arg-type]
         extra_middleware=[guardrails],
+        strict_tool_batches=True,
+        soft_tool_errors=False,
     )
 
     state = await loop.ainvoke(
         {"messages": [HumanMessage(content=prompt)]},
         {"configurable": {"thread_id": run_id}},
     )
-    messages = state.get("messages") or []
-    final_msg = messages[-1] if messages else None
-    content = str(getattr(final_msg, "content", "") or "").strip()
+    content = _confirmed_answer(state)
     steps_used = state.get("qianzhi_model_calls", 0)
-    log(f"\n--- Qianzhi-Harness 输出（共 {steps_used} 步 · SQLite Checkpoint 已落盘）---\n")
-    log(content or "(模型未返回正文)")
+    log(f"\n--- Qianzhi-Harness output ({steps_used} logical steps) ---\n")
+    log(content)
     return 0
 
 

@@ -73,6 +73,7 @@ export function discoverCliCandidates({appRoot,dataDir,env=process.env,cwd=proce
   // PATH is considered an inventory source, never proof of the binary publisher.
   for(const dir of pathDirs)addRoot(dir,'path');
   if(process.platform==='win32'){
+    addRoot('D:\\\\cli','common-local','agy');
     if(localAbsolute(env.APPDATA))addRoot(path.join(env.APPDATA,'npm'),'npm-global');
     if(localAbsolute(env.LOCALAPPDATA))addRoot(path.join(env.LOCALAPPDATA,'pnpm'),'pnpm-global');
     // The desktop client may ship internal binaries; label as compatibility

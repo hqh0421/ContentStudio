@@ -1,178 +1,85 @@
 <#
-.SYNOPSIS
-  Build a complete, zero-dependency Windows installer (ContentStudio-Setup-<ver>.exe)
-  ready for direct download from the official website & seamless in-place upgrades.
-
-  Bundles:
-    1. ContentStudio.exe (native Rust desktop shell, zero console window)
-    2. runtime/node.exe (portable Node runtime)
-    3. runtime/python/ (Windows embeddable Python 3.12 + pre-installed qianzhi-harness SDK)
-    4. runtime/opencli/ + runtime/opencli-bin/opencli.cmd (bundled multi-platform bridge CLI)
-    5. app/ (clean ContentStudio code + production node_modules, STRICTLY excluding app/data)
-    6. dist/latest.json (version, filename, size, SHA256 for website download page & update checks)
+Build a Windows installer from tracked application sources and pinned runtimes.
+Use a clean release checkout; the stage is never reused.
 #>
-param(
-  [string]$Version = "",
-  [string]$QianzhiHarnessDir = "D:\AI\qianzhi-harness"
-)
-
-$ErrorActionPreference = 'Stop'
-$desktopDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$repoRoot = Split-Path -Parent $desktopDir
-$appSrc = Join-Path $repoRoot "app"
-$toolsDir = Join-Path $desktopDir ".build-tools"
-$stageDir = Join-Path $desktopDir "stage\ContentStudio"
-$distDir = Join-Path $desktopDir "dist"
-$assetsDir = Join-Path $desktopDir "assets"
-
-if (-not $Version) {
-  $pkg = Get-Content (Join-Path $appSrc "package.json") -Raw | ConvertFrom-Json
-  $Version = if ($pkg.version) { $pkg.version } else { "0.4.45" }
-  # Read version from Cargo.toml if newer
-  $cargoTxt = Get-Content (Join-Path $desktopDir "Cargo.toml") -Raw
-  if ($cargoTxt -match 'version\s*=\s*"([^"]+)"') { $Version = $Matches[1] }
-}
-
-Write-Host "=== ContentStudio Windows Standalone Installer Builder (v$Version) ===" -ForegroundColor Cyan
-
-# 1. Verify Inno Setup compiler (prioritize commercial-free Inno Setup 6!)
-$isccCandidates = @(
-  "$env:LOCALAPPDATA\Programs\InnoSetup6\ISCC.exe",
-  "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
-  "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-  "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-  "$env:LOCALAPPDATA\Programs\InnoSetup\ISCC.exe"
-)
-$iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $iscc) {
-  throw "ISCC.exe (Inno Setup) not found. Install Inno Setup first."
-}
-Write-Host "[1/6] Inno Setup ready: $iscc"
-
-# 2. Verify icon.ico exists
-$iconIco = Join-Path $assetsDir "icon.ico"
-if (-not (Test-Path $iconIco)) {
-  throw "Missing $iconIco. Generate desktop/assets/icon.ico first."
-}
-
-# 3. Compile native Rust ContentStudio.exe
-Write-Host "[2/6] Compiling ContentStudio.exe (Rust release)..."
+param([string]$Version="",[string]$ISCCPath="",[string]$ToolsDir="")
+$ErrorActionPreference='Stop'
+$desktopDir=$PSScriptRoot
+$repoRoot=Split-Path -Parent $desktopDir
+$appSrc=Join-Path $repoRoot 'app'
+if(!$ToolsDir){$ToolsDir=Join-Path $desktopDir '.build-tools'}
+if(!$Version){$Version=(Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim()}
+$pkg=Get-Content -LiteralPath (Join-Path $appSrc 'package.json') -Raw|ConvertFrom-Json
+if($Version -ne $pkg.version -or $Version -notmatch '^\d+\.\d+\.\d+$'){throw 'Version mismatch'}
+if(!$ISCCPath){$ISCCPath=@("$env:LOCALAPPDATA\Programs\InnoSetup6\ISCC.exe","${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe","$env:ProgramFiles\Inno Setup 6\ISCC.exe")|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1}
+if(!$ISCCPath -or !(Test-Path -LiteralPath $ISCCPath)){throw 'Inno compiler missing'}
+$stageDir=Join-Path $desktopDir "stage\ContentStudio-$Version"
+$distDir=Join-Path $desktopDir 'dist'
+if(Test-Path -LiteralPath $stageDir){throw 'Stage exists; use a fresh checkout/build stage'}
+$iconIco=Join-Path $desktopDir 'assets\icon.ico'
+New-Item -ItemType Directory -Force -Path $stageDir,"$stageDir\assets","$stageDir\runtime\opencli-bin","$stageDir\app\data",$ToolsDir,$distDir|Out-Null
 Push-Location $desktopDir
-try {
-  cargo build --release
-  if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-} finally {
-  Pop-Location
-}
-
-# 4. Assemble clean stage directory (STRICTLY zero personal data!)
-Write-Host "[3/6] Assembling portable stage directory..."
-if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $stageDir, "$stageDir\assets", "$stageDir\runtime", "$stageDir\runtime\opencli-bin", "$stageDir\app" | Out-Null
-
-Copy-Item (Join-Path $desktopDir "target\release\ContentStudio.exe") "$stageDir\ContentStudio.exe" -Force
-Copy-Item $iconIco "$stageDir\assets\icon.ico" -Force
-
-# 4a. Bundle portable node.exe
-$nodeExe = (Get-Command node -ErrorAction Stop).Source
-Copy-Item $nodeExe "$stageDir\runtime\node.exe" -Force
-Write-Host "  + Bundled node.exe ($([math]::Round((Get-Item $nodeExe).Length / 1MB, 1)) MB)"
-
-# 4b. Bundle clean app/ (STRICTLY exclude app/data, __pycache__, temp files)
-foreach ($f in @("server.js", "package.json", "package-lock.json")) {
-  $srcF = Join-Path $appSrc $f
-  if (Test-Path $srcF) { Copy-Item $srcF "$stageDir\app\$f" -Force }
-}
-foreach ($d in @("config", "lib", "public", "scripts", "node_modules")) {
-  $srcD = Join-Path $appSrc $d
-  if (Test-Path $srcD) {
-    Copy-Item $srcD "$stageDir\app\$d" -Recurse -Force
+try{cargo build --release --locked;if($LASTEXITCODE){throw 'Rust build failed'}}finally{Pop-Location}
+Copy-Item -LiteralPath "$desktopDir\target\release\ContentStudio.exe" -Destination "$stageDir\ContentStudio.exe"
+Copy-Item -LiteralPath $iconIco -Destination "$stageDir\assets\icon.ico"
+$nodeExe=(Get-Command node -ErrorAction Stop).Source
+if((Get-AuthenticodeSignature -LiteralPath $nodeExe).Status -ne 'Valid'){throw 'Node signature is not valid'}
+Copy-Item -LiteralPath $nodeExe -Destination "$stageDir\runtime\node.exe"
+# Only tracked files, never cached personal data or user/global dependencies.
+Push-Location $repoRoot
+try{
+  $files=git -c core.quotepath=false ls-files -- app/server.js app/package.json app/package-lock.json app/config app/lib app/public app/scripts
+  if($LASTEXITCODE){throw 'Cannot enumerate tracked sources'}
+  foreach($rel in $files){
+    if($rel -eq 'app/scripts/harness-worker-check.py'){continue}
+    if($rel -match '(^|/)(__pycache__|\.env|node_modules)(/|$)' -or $rel -match '\.pyc$'){throw "Unexpected tracked runtime file: $rel"}
+    $src=Join-Path $repoRoot $rel;$dst=Join-Path $stageDir $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)|Out-Null
+    Copy-Item -LiteralPath $src -Destination $dst
   }
-}
-# Strip any __pycache__ / *.pyc inside staged app/scripts
-Get-ChildItem "$stageDir\app" -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-Get-ChildItem "$stageDir\app" -Recurse -File -Include "*.pyc" -ErrorAction SilentlyContinue | Remove-Item -Force
-# Ensure clean empty data/.gitkeep marker (real installed user data goes to %LOCALAPPDATA%\ContentStudio\data)
-New-Item -ItemType Directory -Force -Path "$stageDir\app\data" | Out-Null
-Set-Content -Path "$stageDir\app\data\.gitkeep" -Value "" -NoNewline
-
-# 4c. Bundle Windows Embeddable Python 3.12 + qianzhi-harness SDK
-Write-Host "[4/6] Bundling embeddable Python 3.12 + Qianzhi-Harness SDK..."
-$pyZip = Join-Path $toolsDir "python-3.12.8-embed-amd64.zip"
-if (-not (Test-Path $pyZip)) {
-  New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
-  curl.exe -fSL --connect-timeout 20 -o $pyZip "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
-  if ($LASTEXITCODE -ne 0) { throw "Failed to download Python 3.12 embeddable zip" }
-}
-$pyDir = "$stageDir\runtime\python"
-Expand-Archive -Path $pyZip -DestinationPath $pyDir -Force
-# Enable site-packages in embeddable python312._pth
-$pthFile = Join-Path $pyDir "python312._pth"
-$pthContent = @(
-  "python312.zip",
-  ".",
-  "Lib\site-packages",
-  "import site"
-) -join "`r`n"
-Set-Content -Path $pthFile -Value $pthContent -Encoding Ascii
-
-$sitePkgs = Join-Path $pyDir "Lib\site-packages"
-New-Item -ItemType Directory -Force -Path $sitePkgs | Out-Null
-
-# Install qianzhi-harness + its 3 core deps (pydantic, httpx, aiosqlite) into embedded site-packages
-if (Get-Command uv -ErrorAction SilentlyContinue) {
-  uv pip install --target $sitePkgs --python-version 3.12 --python-platform x86_64-pc-windows-msvc "$QianzhiHarnessDir"
-  if ($LASTEXITCODE -ne 0) { throw "uv pip install qianzhi-harness into embedded python failed" }
-} else {
-  throw "uv is required to build portable Python site-packages cleanly"
-}
-# Verify embedded python imports qianzhi_harness cleanly with isolated env!
-$verifyOut = & "$pyDir\python.exe" -I -c "import qianzhi_harness, pydantic, httpx, aiosqlite; print('EMBED_PY_OK:' + qianzhi_harness.__version__)" 2>&1
-if ($LASTEXITCODE -ne 0 -or ($verifyOut -notmatch 'EMBED_PY_OK')) {
-  throw "Embedded Python verification failed: $verifyOut"
-}
-Write-Host "  + $verifyOut" -ForegroundColor Green
-
-# 4d. Bundle @jackwener/opencli (zero global npm needed!)
-$globalOpencli = Join-Path $env:APPDATA "npm\node_modules\@jackwener\opencli"
-if (Test-Path $globalOpencli) {
-  $ocTarget = "$stageDir\runtime\opencli"
-  Copy-Item $globalOpencli $ocTarget -Recurse -Force
-  $ocPkg = Get-Content "$ocTarget\package.json" -Raw | ConvertFrom-Json
-  $binRel = if ($ocPkg.bin -is [string]) { $ocPkg.bin } elseif ($ocPkg.bin.opencli) { $ocPkg.bin.opencli } else { "dist/cli.js" }
-  $ocCmd = "@echo off`r`n`"%~dp0..\node.exe`" `"%~dp0..\opencli\$($binRel -replace '/','\')`" %*`r`n"
-  Set-Content -Path "$stageDir\runtime\opencli-bin\opencli.cmd" -Value $ocCmd -Encoding Ascii
-  Write-Host "  + Bundled @jackwener/opencli v$($ocPkg.version)"
-} else {
-  Write-Warning "Global @jackwener/opencli not found; skipping bundled opencli"
-}
-
-# 5. Compile Inno Setup single-file Setup.exe
-Write-Host "[5/6] Compiling single-file Windows Installer (LZMA2 solid compression)..."
-New-Item -ItemType Directory -Force -Path $distDir | Out-Null
-& $iscc "/DAppVersion=$Version" "/DStageDir=$stageDir" "/DOutputDir=$distDir" "/DAppIcon=$iconIco" (Join-Path $desktopDir "installer.iss")
-if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed" }
-
-# 6. Emit latest.json + SHA256 for website release page & auto-update channel
-$setupExe = Join-Path $distDir "ContentStudio-Setup-$Version.exe"
-if (-not (Test-Path $setupExe)) { throw "Expected installer not found: $setupExe" }
-$hash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLower()
-$sizeBytes = (Get-Item $setupExe).Length
-$sizeMB = [math]::Round($sizeBytes / 1MB, 2)
-
-$manifest = @{
-  version = $Version
-  releasedAt = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
-  platform = "win-x64"
-  file = (Split-Path -Leaf $setupExe)
-  sizeBytes = $sizeBytes
-  sizeMB = $sizeMB
-  sha256 = $hash
-  notes = "Standalone installer with bundled Node.js, Python 3.12 + Qianzhi-Harness SDK, and OpenCLI. Preserves user data across upgrades."
-} | ConvertTo-Json -Depth 4
-Set-Content -Path (Join-Path $distDir "latest.json") -Value $manifest -Encoding UTF8
-
-Write-Host "`n[6/6] BUILD COMPLETE!" -ForegroundColor Green
-Write-Host "  Installer : $setupExe ($sizeMB MB)" -ForegroundColor Green
-Write-Host "  SHA256    : $hash"
-Write-Host "  Manifest  : $(Join-Path $distDir 'latest.json')"
+}finally{Pop-Location}
+Set-Content -LiteralPath "$stageDir\app\data\.gitkeep" -Value '' -NoNewline
+Push-Location "$stageDir\app"
+try{npm.cmd ci --omit=dev --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund;if($LASTEXITCODE){throw 'App install failed'}}finally{Pop-Location}
+$pyVersion='3.14.11'
+$pyZip=Join-Path $ToolsDir "python-$pyVersion-embed-amd64.zip"
+$pySha='52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
+if(!(Test-Path -LiteralPath $pyZip)){curl.exe -fSL --connect-timeout 20 -o $pyZip "https://www.python.org/ftp/python/$pyVersion/python-$pyVersion-embed-amd64.zip";if($LASTEXITCODE){throw 'Python download failed'}}
+if((Get-FileHash -LiteralPath $pyZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pySha){throw 'Python archive digest mismatch'}
+$pyDir="$stageDir\runtime\python"
+Expand-Archive -LiteralPath $pyZip -DestinationPath $pyDir
+if((Get-AuthenticodeSignature -LiteralPath "$pyDir\python.exe").Status -ne 'Valid'){throw 'Python signature is not valid'}
+Set-Content -LiteralPath "$pyDir\python314._pth" -Encoding Ascii -Value @('python314.zip','.','Lib\site-packages','import site')
+$sitePkgs="$pyDir\Lib\site-packages"
+New-Item -ItemType Directory -Force -Path $sitePkgs|Out-Null
+uv pip install --target $sitePkgs --python-version 3.14 --python-platform x86_64-pc-windows-msvc --no-deps --require-hashes --only-binary ':all:' --default-index https://pypi.org/simple -r "$desktopDir\harness-runtime-win.lock"
+if($LASTEXITCODE){throw 'SDK installation failed'}
+& "$pyDir\python.exe" -I -X utf8 -c "import qianzhi_harness,pydantic,httpx,aiosqlite; assert qianzhi_harness.__version__=='0.4.0.dev8'; print(qianzhi_harness.__version__)"
+if($LASTEXITCODE){throw 'SDK validation failed'}
+$ocSource="$desktopDir\opencli-runtime"
+$ocLock=Get-Content -LiteralPath "$ocSource\package-lock.json" -Raw|ConvertFrom-Json -AsHashTable
+$ocExpected='sha512-2M+oPc70R1jNGzKzNrsm3fN4/gdvxCKlla7s9eaaTjkDjlzHpoZFN1YdV01A185kwCTN/ChOg+rbO4epO73c3w=='
+if($ocLock.packages['node_modules/@jackwener/opencli'].integrity -ne $ocExpected){throw 'OpenCLI digest mismatch'}
+$ocInstall=Join-Path $stageDir 'runtime\opencli-dependencies'
+New-Item -ItemType Directory -Path $ocInstall|Out-Null
+Copy-Item -LiteralPath "$ocSource\package.json","$ocSource\package-lock.json" -Destination $ocInstall
+Push-Location $ocInstall
+try{npm.cmd ci --omit=dev --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund;if($LASTEXITCODE){throw 'OpenCLI installation failed'}}finally{Pop-Location}
+$ocTarget="$stageDir\runtime\opencli"
+Copy-Item -LiteralPath "$ocInstall\node_modules\@jackwener\opencli" -Destination $ocTarget -Recurse
+# Move only the newly created, known node_modules into the actual runtime.
+$resolved=(Resolve-Path -LiteralPath "$ocInstall\node_modules").Path
+if($resolved -ne (Join-Path $stageDir 'runtime\opencli-dependencies\node_modules')){throw 'Unexpected dependency path'}
+Move-Item -LiteralPath $resolved -Destination "$ocTarget\node_modules"
+Set-Content -LiteralPath "$stageDir\runtime\opencli-bin\opencli.cmd" -Encoding Ascii -Value '@echo off','"%~dp0..\node.exe" "%~dp0..\opencli\dist\src\main.js" %*'
+& "$stageDir\runtime\node.exe" "$ocTarget\dist\src\main.js" --version
+if($LASTEXITCODE){throw 'OpenCLI verification failed'}
+& $ISCCPath "/DAppVersion=$Version" "/DStageDir=$stageDir" "/DOutputDir=$distDir" "/DAppIcon=$iconIco" "$desktopDir\installer.iss"
+if($LASTEXITCODE){throw 'ISCC failed'}
+$setupExe=Join-Path $distDir "ContentStudio-Setup-$Version.exe"
+$hash=(Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$sizeBytes=(Get-Item -LiteralPath $setupExe).Length
+$manifest=@{version=$Version;releasedAt=(Get-Date).ToUniversalTime().ToString('o');platform='win-x64';file=(Split-Path -Leaf $setupExe);sizeBytes=$sizeBytes;sizeMB=[math]::Round($sizeBytes/1MB,2);sha256=$hash;notes='Standalone Windows installer; Python 3.14.11, Qianzhi Harness 0.4.0.dev8, OpenCLI 1.8.7.'}|ConvertTo-Json
+[IO.File]::WriteAllText((Join-Path $distDir 'latest.json'),$manifest,[Text.UTF8Encoding]::new($false))
+Set-Content -LiteralPath (Join-Path $distDir 'SHA256SUMS.txt') -Encoding Ascii -Value "$hash  $(Split-Path -Leaf $setupExe)"
+Write-Host "BUILD COMPLETE: $setupExe; SHA256: $hash"
