@@ -23,13 +23,13 @@ delete process.env.CS_CLI_OPERATION_HELPER;delete process.env.CS_CLI_OPERATION_P
 process.env.DB_PATH=path.join(data,'contentstudio.db');
 const workspace=path.join(data,'workspace');fs.mkdirSync(workspace);
 const {db}=await import('../lib/db.js');
-const preview=createSyntheticOperationHttp({db,workspace,confirmNative:(spec,{signal})=>{
+const preview=createSyntheticOperationHttp({db,workspace,sandboxHelper:helper,confirmNative:(spec,{signal})=>{
   const fresh=fingerprintNativeBinary(helper);
   if(fresh.sha256!==helperPin.sha256||fresh.size!==helperPin.size)return false;
   return nativeOperationPreviewPrompt(helper,spec,{signal});
 }});
 let stopped=false;
-function shutdown(){if(stopped)return;stopped=true;preview.close();setTimeout(()=>{try{db.close()}catch{};process.exit(0)},500).unref();}
+function shutdown(){if(stopped)return;stopped=true;void preview.close().then(()=>{try{db.close()}catch{};process.exit(0)});setTimeout(()=>process.exit(2),26000).unref();}
 preview.server.on('error',()=>{preview.close();try{db.close()}catch{};process.exit(2)});
 preview.server.listen(port,'127.0.0.1');
 setTimeout(shutdown,5*60*1000).unref();

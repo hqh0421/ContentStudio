@@ -32,6 +32,9 @@ setTimeout(()=>emit({event:'step_update',step_update:{step_type:'tool',state:'DO
 setTimeout(()=>emit({event:'step_update',step_update:{step_type:'agent_response',state:'ACTIVE',text_delta:'没有调用真实模型。'}}),1050);
 setTimeout(()=>{process.stderr.write('SYNTHETIC_PRIVATE_STDERR_CANARY');emit({event:'result',result:{status:'SUCCESS',response:${JSON.stringify(ANSWER)},usage:{input_tokens:7,output_tokens:3}}})},1800);
 `;
+const approvedInput=Buffer.from('CONTENTSTUDIO_SYNTHETIC_APPROVED_INPUT_V1\n','utf8');
+const privateInput=Buffer.from('CONTENTSTUDIO_SYNTHETIC_PRIVATE_CANARY_V1\n','utf8');
+const approvedDigest=createHash('sha256').update(approvedInput).digest('hex');
 const publicDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public');
 const publicFiles=new Map([
   ['/','cli-operation-preview.html'],['/cli-operation-preview.html','cli-operation-preview.html'],
@@ -54,42 +57,73 @@ async function jsonBody(req){
   return body;
 }
 
-export function createSyntheticOperationHttp({db,workspace,confirmNative,fixtureBinary=process.execPath}={}){
+export function createSyntheticOperationHttp({db,workspace,confirmNative,fixtureBinary=process.execPath,sandboxHelper=null}={}){
   if(!db||typeof confirmNative!=='function')throw Error('Trusted synthetic host required');
   const root=resolveLocalRunnerWorkspace(workspace);
-  const binary=fs.realpathSync.native(fixtureBinary);
-  if(binary!==fs.realpathSync.native(process.execPath))throw Error('Only this Node fixture runtime allowed');
+  const osMode=sandboxHelper!==null;
+  const binary=fs.realpathSync.native(osMode?sandboxHelper:fixtureBinary);
+  if(osMode){
+    if(process.platform!=='win32'||typeof sandboxHelper!=='string'||path.normalize(sandboxHelper).toLowerCase()!==binary.toLowerCase()||
+      path.basename(binary).toLowerCase()!=='contentstudio.exe'||path.basename(root)!=='workspace'||
+      !/^cs-operation-(preview|http)-/.test(path.basename(path.dirname(root))))throw Error('Only trusted isolated native fixture allowed');
+  }else if(binary!==fs.realpathSync.native(process.execPath))throw Error('Only this Node fixture runtime allowed');
+  function exactFixture(name,expected){
+    const target=path.join(root,name);
+    // The native fixture additionally checks Win32 file handles, link count,
+    // reparse flags, share mode and fixed bytes before staging.
+    const before=fs.lstatSync(target);
+    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size!==expected.length||
+       fs.realpathSync.native(target).toLowerCase()!==target.toLowerCase())throw Error('Fixture input identity changed');
+    const fd=fs.openSync(target,'r');
+    try{const opened=fs.fstatSync(fd);if(opened.dev!==before.dev||opened.ino!==before.ino||opened.nlink!==1||
+       !fs.readFileSync(fd).equals(expected))throw Error('Fixture input bytes changed');}
+    finally{fs.closeSync(fd);}
+  }
+  if(osMode)for(const [name,bytes] of [['fixture-input.txt',approvedInput],['fixture-private.txt',privateInput]]){
+    try{fs.writeFileSync(path.join(root,name),bytes,{flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
+    exactFixture(name,bytes);
+  }
   const initial=fingerprintNativeBinary(binary);
   // Recheck the exact fixture binary, not a user supplied CLI. No PATH scan.
   function lookupIdentity(provider){
     if(provider!=='agy')throw Error('Only synthetic AGY protocol fixture');
+    if(osMode){exactFixture('fixture-input.txt',approvedInput);exactFixture('fixture-private.txt',privateInput);}
     const now=fingerprintNativeBinary(binary);
     if(now.sha256!==initial.sha256||now.size!==initial.size)throw Error('Fixture runtime changed');
-    return {provider:'agy',kind:'native-executable',source:'synthetic-node-fixture',path:binary,...now};
+    return {provider:'agy',kind:'native-executable',source:osMode?'synthetic-appcontainer-fixture':'synthetic-node-fixture',path:binary,...now};
   }
   const store=createCliChatBindingCandidate({db});
   const cid=Number(db.prepare("INSERT INTO conversations(account_id,title) VALUES('main','isolated synthetic operation')").run().lastInsertRowid);
   const scope=store.enroll({accountId:'main',conversationId:cid});
-  const request=Object.freeze({jobId:'fixture-'+randomUUID(),provider:'agy',prompt:FIXTURE_PROMPT,
+  const request=Object.freeze({jobId:'fixture-'+randomUUID(),provider:'agy',prompt:osMode?FIXTURE_PROMPT+'\n合成只读输入 fixture-input.txt SHA-256: '+approvedDigest:FIXTURE_PROMPT,
     title:'Synthetic operation',workspace:root,model:'fixture-model',effort:'medium'});
   const record=lookupIdentity(request.provider);
   const summary=Object.freeze({synthetic:true,provider:'agy',model:request.model,effort:request.effort,
     prompt:request.prompt,workspace:root,fixturePath:record.path,sha256:record.sha256,
-    scriptSha256:createHash('sha256').update(fixtureScript).digest('hex')});
+    scriptSha256:osMode?null:createHash('sha256').update(fixtureScript).digest('hex'),
+    executionBoundary:osMode?'windows-appcontainer':'synthetic-node-only',inputSha256:osMode?approvedDigest:null});
   let phase='idle',challenge=null,ref=null,handle=null,disposed=false;
   const children=new Set();
+  let closing=null;
+  function stopChild(child){
+    if(!children.has(child))return;
+    if(osMode){try{if(!child.stdin.destroyed&&!child.stdin.writableEnded)child.stdin.end('cancel\n');}catch{}}
+    else{try{child.kill('SIGTERM')}catch{}}
+  }
   const flow=createCliOperationPreview({store,registry:createPublicCliJobRegistry(),
     lookupIdentity,configuredWorkspace:()=>root,confirmNative,
     spawnChild:(spec,binding,env)=>{
-      if(spec.request!==undefined && spec.request.provider==='agy'&&spec.request.prompt===FIXTURE_PROMPT&&
+      if(spec.request!==undefined && spec.request.provider==='agy'&&spec.request.prompt===request.prompt&&
           spec.request.workspace===root&&spec.request.model==='fixture-model'&&spec.request.effort==='medium'&&
           spec.request.jobId===request.jobId&&store.status(binding).status==='claimed'){
         lookupIdentity('agy');
-        const child=spawn(binary,['-e',fixtureScript],{cwd:root,env,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
+        const child=spawn(binary,osMode?['--run-cli-os-operation-fixture',root]:['-e',fixtureScript],
+          {cwd:root,env,shell:false,windowsHide:true,stdio:[osMode?'pipe':'ignore','pipe','pipe']});
+        child.stdin?.on('error',()=>{});
         children.add(child);child.once('close',()=>children.delete(child));return child;
       }
       throw Error('Synthetic fixture scope mismatch');
-    },requestStop:child=>{if(children.has(child))child.kill('SIGTERM');}});
+    },requestStop:stopChild});
   function state(){
     let snapshot=null;
     if(handle){
@@ -139,6 +173,15 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,fixture
   });
   server.requestTimeout=5000;server.headersTimeout=5000;server.maxRequestsPerSocket=32;
   return Object.freeze({server,
-    close(){disposed=true;revoke();for(const child of children)try{child.kill('SIGTERM')}catch{};server.close();},
+    close(){
+      if(closing)return closing;
+      disposed=true;revoke();
+      const waits=[...children].map(child=>new Promise(resolve=>{
+        if(!children.has(child))return resolve();
+        child.once('close',resolve);stopChild(child);
+      }));
+      server.close();server.closeIdleConnections();
+      closing=Promise.all(waits);return closing;
+    },
   });
 }

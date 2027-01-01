@@ -11,7 +11,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f,ms=12000){const end=Date.now()+ms;let result;while(Date.now()<end){try{result=await f();if(result)return result;}catch{}await delay(80);}throw Error('Timed out waiting for fixture');}
 let chrome,ws;const servers=[];
 async function host(confirmNative){
- const preview=createSyntheticOperationHttp({db,workspace,confirmNative});
+ const helper=process.env.CS_PREVIEW_OS_HELPER||null;
+ const preview=createSyntheticOperationHttp({db,workspace,confirmNative,sandboxHelper:helper});
  servers.push(preview);await new Promise((r,j)=>preview.server.once('error',j).listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+preview.server.address().port;
  async function call(route,body,origin=base){const r=await fetch(base+route,body===undefined?{}:{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:r.status,json:await r.json()}}
@@ -36,6 +37,14 @@ try{
  await until(async()=> (await rev.call(endpoint+'state')).json.phase==='confirming');
  assert.equal((await rev.call(endpoint+'revoke',{})).json.phase,'revoked');
  assert.equal((await waiting).status,409);assert(released);assert.equal(count(),0);
+
+ if(process.env.CS_PREVIEW_OS_HELPER){
+  const input=path.join(workspace,'fixture-input.txt');const original=fs.readFileSync(input);
+  const drift=await host(async()=>{fs.writeFileSync(input,'synthetic changed input');return true});
+  const dp=await drift.call(endpoint+'prepare',{});
+  assert.equal((await drift.call(endpoint+'confirm',{challenge:dp.json.challenge})).status,409);
+  assert.equal(count(),0);fs.writeFileSync(input,original);
+ }
 
  // Synthetic host-injected approval, not the Windows native approval dialog.
  const app=await host(async spec=>{assert.equal(spec.request.model,'fixture-model');return true});
@@ -73,13 +82,15 @@ try{
  await Promise.race([send('Browser.close').catch(()=>{}),delay(300)]);ws.close();ws=null;
  const stop=await host(async()=>true);
  const sp=await stop.call(endpoint+'prepare',{});assert.equal((await stop.call(endpoint+'confirm',{challenge:sp.json.challenge})).status,200);
+ if(process.env.CS_PREVIEW_OS_HELPER)await until(async()=>{const s=(await stop.call(endpoint+'state')).json;return s.snapshot?.status==='running'&&s.snapshot.events.some(x=>x.kind==='tool'&&x.state==='start')});
  const cancelled=await stop.call(endpoint+'cancel',{});assert.equal(cancelled.json.snapshot.status,'cancelled_local');
  assert.equal(count(),2);
  console.log('PASS actual narrow Chrome page, synthetic approved/rejected/revoked/cancelled, real public events + SQLite, zero real human/model/CLI');
 }finally{
  if(ws)ws.close();
  if(chrome&&chrome.exitCode===null&&chrome.signalCode===null){const done=new Promise(r=>chrome.once('close',r));try{chrome.kill()}catch{};await Promise.race([done,delay(2000)])}
- for(const item of servers)item.close();
+ for(const item of servers)await item.close();
+ if(process.env.CS_PREVIEW_OS_HELPER)assert(!fs.readdirSync(workspace).some(x=>x.startsWith('cs-os-job-')));
  await delay(500);db.close();
  const actual=fs.realpathSync.native(box);
  if(path.dirname(actual)!==temp||!path.basename(actual).startsWith('cs-operation-http-'))throw Error('Unsafe fixture path');

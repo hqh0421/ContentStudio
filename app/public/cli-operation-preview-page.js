@@ -8,7 +8,9 @@ async function call(action,body){
 }
 function draw(state){
  const x=state.summary;if(!x?.synthetic)throw Error('Not a synthetic preview');
- const fields=[['协议样本','AGY 合成事件'],['模型',x.model],['推理档位',x.effort],['隔离目录',x.workspace],['合成运行时',x.fixturePath],['文件 SHA-256',x.sha256],['脚本 SHA-256',x.scriptSha256]];
+ const fields=[['协议示例','AGY 合成事件'],['模型',x.model],['推理档位',x.effort],['工作目录',x.workspace],
+    ['合成运行时',x.fixturePath],['文件 SHA-256',x.sha256],['执行边界',x.executionBoundary==='windows-appcontainer'?'Windows AppContainer':'合成 Node（非 OS 隔离）'],
+    x.inputSha256?['输入 SHA-256',x.inputSha256]:['脚本 SHA-256',x.scriptSha256]];
  $('spec').replaceChildren(...fields.flatMap(([k,v])=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=k;b.textContent=String(v);return[a,b]}));
  $('prompt').textContent=x.prompt;
  $('status').textContent=labels[state.phase]||'预览不可用。';

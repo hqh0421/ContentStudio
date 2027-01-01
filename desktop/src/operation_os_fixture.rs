@@ -1,0 +1,330 @@
+// Windows-only synthetic preview. No real vendor CLI or account access.
+use std::{ffi::{c_void, OsStr}, os::windows::{ffi::OsStrExt, process::CommandExt},
+    path::{Path,PathBuf}, fs, io, mem::{size_of,zeroed}, ptr::{null,null_mut},
+    process::Command, thread, time::{Duration,Instant}, sync::{Arc,atomic::{AtomicBool,Ordering}},io::{Read,Write},os::windows::{fs::{MetadataExt,OpenOptionsExt},io::AsRawHandle},process::Stdio};
+type H=*mut c_void;
+type D=u32;
+#[repr(C)] struct SecurityAttrs { len:D, descriptor:H, inherit:i32 }
+#[repr(C)] struct FileInfo { attrs:D, times:[D;6], volume:D, size_hi:D, size_lo:D, links:D, index_hi:D, index_lo:D }
+#[repr(C)] struct SecurityCaps { sid:H, capabilities:H, count:D, reserved:D }
+#[repr(C)] struct Startup { size:D,reserved:*mut u16,desktop:*mut u16,title:*mut u16,
+    x:D,y:D,xsize:D,ysize:D,xchars:D,ychars:D,fill:D,flags:D,show:u16,reserved2:u16,
+    reserved_ptr:*mut u8,stdin:H,stdout:H,stderr:H }
+#[repr(C)] struct StartupEx { startup:Startup, list:H }
+#[repr(C)] struct ProcessInfo { process:H,thread:H,pid:D,tid:D }
+#[repr(C)] struct JobBasic { per_process:i64,per_job:i64,flags:D,min_ws:usize,max_ws:usize,
+    active:D,affinity:usize,priority:D,scheduling:D }
+#[repr(C)] struct JobExt { basic:JobBasic,io:[u64;6],proc_mem:usize,job_mem:usize,peak_proc:usize,peak_job:usize }
+#[link(name="userenv")]
+extern "system" {
+    fn CreateAppContainerProfile(name:*const u16,display:*const u16,description:*const u16,
+        capabilities:H,count:D,sid:*mut H)->i32;
+    fn DeleteAppContainerProfile(name:*const u16)->i32;
+    fn GetAppContainerFolderPath(sid:*const u16,path:*mut *mut u16)->i32;
+}
+#[link(name="ole32")]
+extern "system" {fn CoTaskMemFree(p:H);}
+#[link(name="advapi32")]
+extern "system" {
+    fn ConvertSidToStringSidW(sid:H,out:*mut *mut u16)->i32;
+    fn FreeSid(sid:H)->H;
+    fn OpenProcessToken(process:H,rights:D,token:*mut H)->i32;
+    fn GetTokenInformation(token:H,kind:D,buffer:H,len:D,used:*mut D)->i32;
+}
+#[link(name="kernel32")]
+extern "system" {
+    fn GetCurrentProcess()->H;
+    fn GetStdHandle(kind:D)->H;
+    fn DuplicateHandle(from:H,handle:H,to:H,dup:*mut H,access:D,inherit:i32,options:D)->i32;
+    fn CreatePipe(read:*mut H,write:*mut H,attrs:*mut SecurityAttrs,size:D)->i32;
+    fn GetFileInformationByHandle(file:H,info:*mut FileInfo)->i32;
+    fn TerminateProcess(h:H,code:D)->i32;
+    fn LocalFree(h:H)->H;
+    fn CloseHandle(h:H)->i32;
+    fn InitializeProcThreadAttributeList(list:H,count:D,flags:D,size:*mut usize)->i32;
+    fn UpdateProcThreadAttribute(list:H,flags:D,key:usize,value:H,size:usize,prev:H,ret:H)->i32;
+    fn DeleteProcThreadAttributeList(list:H);
+    fn CreateJobObjectW(attrs:H,name:*const u16)->H;
+    fn SetInformationJobObject(job:H,kind:D,info:H,size:D)->i32;
+    fn CreateProcessW(app:*const u16,line:*mut u16,pa:H,ta:H,inherit:i32,flags:D,
+        env:H,cwd:*const u16,startup:*mut Startup,pi:*mut ProcessInfo)->i32;
+    fn IsProcessInJob(process:H,job:H,result:*mut i32)->i32;
+    fn WaitForSingleObject(h:H,ms:D)->D;
+    fn GetExitCodeProcess(h:H,code:*mut D)->i32;
+}
+fn wide(s:impl AsRef<OsStr>)->Vec<u16>{s.as_ref().encode_wide().chain(Some(0)).collect()}
+fn check(b:i32,what:&str)->io::Result<()>{
+    if b==0 {Err(io::Error::new(io::ErrorKind::Other,format!("{what}: {}",io::Error::last_os_error())))}else{Ok(())}
+}
+fn handle(h:H,what:&str)->io::Result<Handle>{ if h.is_null(){Err(io::Error::new(io::ErrorKind::Other,format!("{what}: {}",io::Error::last_os_error())))}else{Ok(Handle(h))} }
+struct Handle(H);
+impl Drop for Handle {fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
+struct Attr { _mem:Vec<usize>,raw:H }
+impl Attr {
+    fn new()->io::Result<Self>{unsafe{
+        let mut size=0;
+        InitializeProcThreadAttributeList(null_mut(),3,0,&mut size);
+        if size==0{return Err(io::Error::last_os_error())}
+        let mut mem=vec![0usize;size.div_ceil(size_of::<usize>())];
+        let raw=mem.as_mut_ptr().cast();
+        check(InitializeProcThreadAttributeList(raw,3,0,&mut size),"attribute list")?;
+        Ok(Self{_mem:mem,raw})
+    }}
+    fn set<T>(&self,key:usize,v:&mut T)->io::Result<()> { unsafe {
+        check(UpdateProcThreadAttribute(self.raw,0,key,(v as *mut T).cast(),size_of::<T>(),null_mut(),null_mut()),"attribute")
+    }}
+}
+impl Drop for Attr{fn drop(&mut self){unsafe{DeleteProcThreadAttributeList(self.raw);}}}
+fn token_flag(kind:D)->io::Result<D>{unsafe{
+    let mut raw=null_mut();
+    check(OpenProcessToken(GetCurrentProcess(),8,&mut raw),"open token")?;
+    let token=handle(raw,"token")?;
+    let mut value=0u32;let mut used=0;
+    check(GetTokenInformation(token.0,kind,(&mut value as *mut D).cast(),4,&mut used),"token info")?;
+    Ok(value)
+}}
+fn capability_count()->io::Result<u32>{unsafe{
+    let mut raw=null_mut();
+    check(OpenProcessToken(GetCurrentProcess(),8,&mut raw),"open capability token")?;
+    let token=handle(raw,"token")?;
+    let mut bytes=0;
+    GetTokenInformation(token.0,30,null_mut(),0,&mut bytes);
+    require(bytes>=4&&bytes<65536,"invalid capability buffer size")?;
+    let mut buffer=vec![0usize;(bytes as usize).div_ceil(size_of::<usize>())];
+    check(GetTokenInformation(token.0,30,buffer.as_mut_ptr().cast(),bytes,&mut bytes),"capabilities")?;
+    Ok(*(buffer.as_ptr().cast::<u32>()))
+}}
+fn require(b:bool,what:&str)->io::Result<()>{
+    if b{Ok(())}else{Err(io::Error::new(io::ErrorKind::Other,what))}
+}
+fn sid_text(sid:H)->io::Result<String>{unsafe{
+    let mut ptr=null_mut();
+    check(ConvertSidToStringSidW(sid,&mut ptr),"sid string")?;
+    let mut len=0;while *ptr.add(len)!=0{len+=1}
+    let result=String::from_utf16_lossy(std::slice::from_raw_parts(ptr,len));
+    LocalFree(ptr.cast());Ok(result)
+}}
+fn acl(path:&Path,args:&[&str])->io::Result<()>{
+    let system=std::env::var_os("SystemRoot").ok_or_else(||io::Error::other("no systemroot"))?;
+    let status=Command::new(PathBuf::from(system).join("System32/icacls.exe"))
+        .arg(path).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x08000000).status()?;
+    require(status.success(),"fixture ACL failed")
+}
+fn quoted(p:&Path)->String{format!("\"{}\"",p.display())}
+fn profile_path(sid:&str)->io::Result<PathBuf>{unsafe{
+        let mut ptr=null_mut();
+        let hr=GetAppContainerFolderPath(wide(&sid).as_ptr(),&mut ptr);
+        if hr!=0||ptr.is_null(){return Err(io::Error::other(format!("profile path HRESULT={hr:#x}")))}
+        let mut len=0;while *ptr.add(len)!=0 {len+=1}
+        let path=PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(ptr,len)));
+        CoTaskMemFree(ptr.cast());Ok(path)
+}}
+
+const APPROVED: &[u8]=b"CONTENTSTUDIO_SYNTHETIC_APPROVED_INPUT_V1\n";
+const PRIVATE: &[u8]=b"CONTENTSTUDIO_SYNTHETIC_PRIVATE_CANARY_V1\n";
+const RESULT: &[u8]=b"SYNTHETIC_PRIVATE_PROFILE_RESULT_V1\n";
+const WAIT_OBJECT_0:D=0;
+const WAIT_TIMEOUT:D=258;
+const BAD_ATTR:D=0x400;
+
+fn plain_components(path:&Path)->io::Result<()>{
+    require(path.is_absolute(),"absolute fixture path required")?;
+    require(!path.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir)),"invalid fixture path")?;
+    let mut cur=Some(path);
+    while let Some(p)=cur {
+        let m=fs::symlink_metadata(p)?;
+        require(m.file_attributes()&BAD_ATTR==0&&!m.file_type().is_symlink(),"reparse component denied")?;
+        cur=p.parent();
+    }
+    Ok(())
+}
+fn exact_file(path:&Path,max:u64)->io::Result<Vec<u8>>{
+    plain_components(path)?;
+    let f=fs::OpenOptions::new().read(true).share_mode(1).custom_flags(0x00200000).open(path)?;
+    let mut info:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(f.as_raw_handle().cast(),&mut info),"file identity")?;}
+    let size=(u64::from(info.size_hi)<<32)|u64::from(info.size_lo);
+    require(info.attrs&BAD_ATTR==0&&info.attrs&0x10==0&&info.links==1&&size>0&&size<=max,"file identity rejected")?;
+    let mut data=Vec::with_capacity(size as usize);
+    f.take(max+1).read_to_end(&mut data)?;
+    require(data.len() as u64==size,"file changed while reading")?;Ok(data)
+}
+fn create_new(path:&Path,bytes:&[u8])->io::Result<()>{
+    let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    f.write_all(bytes)?;f.sync_all()
+}
+fn validate_root(root:&Path)->io::Result<()>{
+    plain_components(root)?;
+    require(root.is_dir()&&root.file_name().and_then(|x|x.to_str())==Some("workspace"),"invalid fixture workspace")?;
+    let parent=root.parent().ok_or_else(||io::Error::other("missing preview root"))?;
+    require(parent.file_name().and_then(|x|x.to_str()).map(|n|n.starts_with("cs-operation-preview-")||n.starts_with("cs-operation-http-")).unwrap_or(false),"outside isolated preview")?;
+    require(exact_file(&root.join("fixture-input.txt"),4096)?==APPROVED,"input scope mismatch")?;
+    require(exact_file(&root.join("fixture-private.txt"),4096)?==PRIVATE,"private canary mismatch")?;
+    Ok(())
+}
+fn emit(line:&str)->io::Result<()>{
+    let out=io::stdout();let mut w=out.lock();
+    writeln!(w,"{line}")?;w.flush()
+}
+fn run_child(stage:&Path,profile:&Path,private:&Path)->io::Result<()>{
+    require(token_flag(29)?==1&&capability_count()?==0,"child is not zero-capability AppContainer")?;
+    require(std::env::var_os("CS_SECRET_CANARY").is_none(),"inherited parent variable")?;
+    require(fs::read(stage.join("approved.txt"))?==APPROVED,"staged input mismatch")?;
+    require(fs::read(private).is_err_and(|e|e.kind()==io::ErrorKind::PermissionDenied),"private read not denied")?;
+    require(fs::write(private,b"forbidden").is_err_and(|e|e.kind()==io::ErrorKind::PermissionDenied),"private write not denied")?;
+    fs::create_dir(profile)?;
+    create_new(&profile.join("result.txt"),RESULT)?;
+    emit(r#"{"event":"init"}"#)?;
+    emit(r#"{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","step_index":1}}"#)?;
+    thread::sleep(Duration::from_millis(450));
+    emit(r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"这是固定合成回答。"}}"#)?;
+    thread::sleep(Duration::from_millis(450));
+    emit(r#"{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","step_index":1}}"#)?;
+    thread::sleep(Duration::from_millis(450));
+    emit(r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"没有调用真实模型。"}} "#.trim_end())?;
+    thread::sleep(Duration::from_millis(450));
+    eprintln!("SYNTHETIC_PRIVATE_STDERR_CANARY");
+    // Only the trusted host emits final success, after process and profile cleanup.
+    Ok(())
+}
+fn duplicate_std(kind:D)->io::Result<Handle>{unsafe{
+    let src=GetStdHandle(kind);
+    require(!src.is_null()&&src as isize != -1,"missing output pipe")?;
+    let mut dst=null_mut();let me=GetCurrentProcess();
+    check(DuplicateHandle(me,src,me,&mut dst,0,1,2),"duplicate exact pipe")?;
+    handle(dst,"output pipe")
+}}
+fn empty_stdin()->io::Result<Handle>{unsafe{
+    let mut attrs=SecurityAttrs{len:size_of::<SecurityAttrs>() as D,descriptor:null_mut(),inherit:1};
+    let mut rd=null_mut();let mut wr=null_mut();
+    check(CreatePipe(&mut rd,&mut wr,&mut attrs,0),"empty child stdin pipe")?;
+    let read=handle(rd,"read pipe")?;let write=handle(wr,"write pipe")?;
+    drop(write);Ok(read)
+}}
+fn child_environment(profile:&Path)->io::Result<Vec<u16>>{
+    let system=std::env::var("SystemRoot").map_err(|_|io::Error::other("no SystemRoot"))?;
+    let home=profile.display().to_string();
+    let drive=home.get(..2).ok_or_else(||io::Error::other("profile drive"))?;
+    let homedir=home.get(2..).ok_or_else(||io::Error::other("profile path"))?;
+    let sysdrive=system.get(..2).ok_or_else(||io::Error::other("system drive"))?;
+    let mut vars=vec![format!("APPDATA={home}"),format!("HOMEDRIVE={drive}"),format!("HOMEPATH={homedir}"),
+        format!("LOCALAPPDATA={home}"),format!("PATH={system}\\System32"),format!("SystemDrive={sysdrive}"),
+        format!("SystemRoot={system}"),format!("TEMP={home}"),format!("TMP={home}"),
+        "USERNAME=CSQA".to_string(),"USERDOMAIN=CSQA".to_string(),format!("USERPROFILE={home}"),format!("WINDIR={system}")];
+    vars.sort_by_key(|v|v.to_ascii_uppercase());
+    Ok(vars.iter().flat_map(|s|wide(s)).chain(Some(0)).collect())
+}
+fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&AtomicBool)->io::Result<()>{
+    let child_ws=profile.join("cs-operation-workspace");
+    require(!child_ws.exists(),"private output already exists")?;
+    let job=handle(unsafe{CreateJobObjectW(null_mut(),null())},"job")?;
+    let mut limits:JobExt=unsafe{zeroed()};
+    limits.basic.flags=0x2000|0x8;limits.basic.active=1;
+    unsafe{check(SetInformationJobObject(job.0,9,(&mut limits as *mut JobExt).cast(),size_of::<JobExt>() as D),"job limits")?;}
+    let out=duplicate_std((-11i32) as D)?;let err=duplicate_std((-12i32) as D)?;
+    let input=empty_stdin()?;
+    let mut caps=SecurityCaps{sid,capabilities:null_mut(),count:0,reserved:0};
+    let attr=Attr::new()?;
+    attr.set(0x00020009,&mut caps)?;
+    let mut jobs=[job.0];attr.set(0x0002000d,&mut jobs)?;
+    let mut handles=[input.0,out.0,err.0];attr.set(0x00020002,&mut handles)?;
+    let mut si:StartupEx=unsafe{zeroed()};
+    si.startup.size=size_of::<StartupEx>() as D;si.list=attr.raw;
+    si.startup.flags=0x100;si.startup.stdin=input.0;si.startup.stdout=out.0;si.startup.stderr=err.0;
+    let mut pi:ProcessInfo=unsafe{zeroed()};
+    let mut line=wide(format!("{} --cli-os-operation-fixture-child {} {} {}",quoted(exe),quoted(stage),quoted(&child_ws),quoted(private)));
+    let cwd=wide(stage);let app=wide(exe);let mut env=child_environment(profile)?;
+    require(!cancel.load(Ordering::SeqCst),"cancelled before launch")?;
+    unsafe{check(CreateProcessW(app.as_ptr(),line.as_mut_ptr(),null_mut(),null_mut(),1,
+        0x00080000|0x00000400|0x08000000,env.as_mut_ptr().cast(),cwd.as_ptr(),&mut si.startup,&mut pi),"AppContainer fixture creation")?;}
+    let child=handle(pi.process,"child process")?;let _thread=handle(pi.thread,"thread")?;
+    let mut in_job=0;
+    if unsafe{IsProcessInJob(child.0,job.0,&mut in_job)}==0||in_job==0 {
+        unsafe{TerminateProcess(child.0,2);WaitForSingleObject(child.0,5000);}
+        return Err(io::Error::other("job membership failed"))
+    }
+    drop(attr);drop(input);drop(out);drop(err);
+    let deadline=Instant::now()+Duration::from_secs(20);
+    loop {
+        let state=unsafe{WaitForSingleObject(child.0,100)};
+        if cancel.load(Ordering::SeqCst)||Instant::now()>deadline {
+            drop(job);
+            require(unsafe{WaitForSingleObject(child.0,5000)}==WAIT_OBJECT_0,"job cancellation did not stop child")?;
+            eprintln!("CS_OS_FIXTURE_CANCELLED_AND_JOINED");
+            return Err(io::Error::other("fixture cancelled or timed out"))
+        }
+        if state==WAIT_OBJECT_0 {break}
+        if state!=WAIT_TIMEOUT {drop(job);let _=unsafe{WaitForSingleObject(child.0,5000)};return Err(io::Error::other("wait failed"))}
+    }
+    let mut code=1;unsafe{check(GetExitCodeProcess(child.0,&mut code),"exit status")?;}
+    drop(job);
+    require(code==0,"AppContainer fixture failed")?;
+    require(exact_file(&child_ws.join("result.txt"),4096)?==RESULT,"private fixture output missing")?;
+    require(exact_file(private,4096)?==PRIVATE,"private canary modified")?;
+    Ok(())
+}
+fn remove_stage(stage:&Path)->io::Result<()>{
+    // No recursive removal; only these two files in the new owned stage.
+    plain_components(stage)?;
+    for f in ["ContentStudio.exe","approved.txt"] {
+        let p=stage.join(f);
+        if p.exists(){plain_components(&p)?;fs::remove_file(p)?;}
+    }
+    fs::remove_dir(stage)
+}
+fn host(root:&Path)->io::Result<()> {
+    require(token_flag(20)?==0,"elevated host refused")?;
+    validate_root(root)?;
+    let random=crate::bridge_token()?;
+    let name=format!("CSQA-{}",&random[..32]);let stage=root.join(format!("cs-os-job-{}",&random[..32]));
+    // Accept cancellation or EOF from the trusted Node host; no command strings.
+    let cancel=Arc::new(AtomicBool::new(false));let flag=cancel.clone();
+    thread::spawn(move||{let mut buf=[0u8;1];let _=io::stdin().read(&mut buf);flag.store(true,Ordering::SeqCst);});
+    fs::create_dir(&stage)?;
+    let result=(||{
+        let exe=stage.join("ContentStudio.exe");
+        let own=std::env::current_exe()?;
+        require(own.file_name().and_then(|x|x.to_str()).map(|x|x.eq_ignore_ascii_case("ContentStudio.exe")).unwrap_or(false),"unexpected trusted helper")?;
+        create_new(&exe,&exact_file(&own,64*1024*1024)?)?;
+        // Copy only the exact bound fixture, no directory scan or user file export.
+        create_new(&stage.join("approved.txt"),&exact_file(&root.join("fixture-input.txt"),4096)?)?;
+        require(exact_file(&stage.join("approved.txt"),4096)?==APPROVED,"staged bytes drifted")?;
+        require(!cancel.load(Ordering::SeqCst),"cancelled before profile")?;
+        let w=wide(&name);let mut sid=null_mut();
+        let hr=unsafe{CreateAppContainerProfile(w.as_ptr(),w.as_ptr(),w.as_ptr(),null_mut(),0,&mut sid)};
+        if hr!=0{return Err(io::Error::other(format!("profile HRESULT {hr:#x}")))}
+        let profile=sid_text(sid).and_then(|s|profile_path(&s)).ok();
+        let run=std::panic::catch_unwind(||->io::Result<()>{
+            let profile=profile.as_ref().ok_or_else(||io::Error::other("profile location unavailable"))?;
+            require(profile.is_absolute()&&profile.is_dir(),"invalid profile location")?;
+            let text=sid_text(sid)?;
+            acl(&stage,&["/grant",&format!("*{text}:RX")])?;
+            acl(&exe,&["/grant",&format!("*{text}:RX")])?;
+            acl(&stage.join("approved.txt"),&["/grant",&format!("*{text}:R")])?;
+            launch(&stage,&exe,profile,&root.join("fixture-private.txt"),sid,&cancel)
+        }).unwrap_or_else(|_|Err(io::Error::other("fixture failed")));
+        unsafe{FreeSid(sid)};
+        let mut deleted=false;
+        for _ in 0..12 {
+            if unsafe{DeleteAppContainerProfile(w.as_ptr())}==0{deleted=true;break}
+            thread::sleep(Duration::from_millis(250));
+        }
+        require(deleted,"profile cleanup failed")?;
+        if let Some(p)=profile {require(!p.exists(),"profile directory remains")?;}
+        eprintln!("CS_OS_FIXTURE_PROFILE_REMOVED");
+        run
+    })();
+    let cleaned=remove_stage(&stage);
+    cleaned?;
+    result?;
+    require(!cancel.load(Ordering::SeqCst),"cancelled before receipt")?;
+    emit(r#"{"event":"result","result":{"status":"SUCCESS","response":"这是固定合成回答。没有调用真实模型。","usage":{"input_tokens":7,"output_tokens":3}}}"#)
+}
+pub fn run(args:&[String],child:bool)->i32{
+    let result=if child&&args.len()==3 {
+        run_child(Path::new(&args[0]),Path::new(&args[1]),Path::new(&args[2]))
+    }else if !child&&args.len()==1 {
+        host(Path::new(&args[0]))
+    }else{Err(io::Error::other("invalid isolated fixture arguments"))};
+    if let Err(e)=result {eprintln!("Synthetic OS fixture failed: {e}");2}else{0}
+}
