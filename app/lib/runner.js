@@ -9,6 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { resolveLocalRunnerWorkspace } from './native-http-boundary.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { db, DATA_DIR, getSetting, setSetting } from './db.js';
 import { resolveConfig as resolveLlmConfig } from './llm.js';
@@ -24,7 +25,8 @@ function resolveDefaultStudioRoot() {
   if (process.platform === 'win32' && fs.existsSync('D:\\AI\\creator-video-studio')) {
     return 'D:\\AI\\creator-video-studio';
   }
-  return path.join(os.homedir(), 'ContentStudioVault');
+  const legacyVault = path.join(os.homedir(), 'ContentStudioVault');
+  return fs.existsSync(legacyVault) ? legacyVault : path.join(DATA_DIR, 'workspace');
 }
 const DEFAULT_STUDIO_ROOT = resolveDefaultStudioRoot();
 const MAX_LOG_CHARS = 120000;
@@ -183,6 +185,21 @@ export function studioRoot() {
   return String(getSetting('runner.studio_root', DEFAULT_STUDIO_ROOT) || DEFAULT_STUDIO_ROOT).trim();
 }
 
+export function resolveRunnerWorkspace(requested = '') {
+  const configured = studioRoot();
+  const managed = path.join(DATA_DIR, 'workspace');
+  // Only the app's own default workspace may be created automatically. A
+  // configured but missing root must be corrected by the user, not guessed.
+  if (configured === managed && !getSetting('runner.studio_root', '') && !fs.existsSync(managed)) {
+    if (requested !== '' && requested !== managed) {
+      const err = Error('请使用设置中的本地工作目录'); err.status = 400; throw err;
+    }
+    resolveLocalRunnerWorkspace(DATA_DIR);
+    fs.mkdirSync(managed);
+  }
+  return resolveLocalRunnerWorkspace(configured, requested);
+}
+
 /** 探测本机可导入 qianzhi_harness SDK 的 Python 解释器（支持内嵌模式，零远端服务） */
 export function detectEmbeddedHarness(force = false) {
   if (!force && harnessCache && Date.now() - harnessCacheAt < 60000) return harnessCache;
@@ -336,7 +353,8 @@ export function deleteNativeCliSession(provider, id) {
 export function buildCliCommand(provider, cliBin, { prompt, workspace, model, effort = '', resumeSessionId = '' }) {
   if(provider==='codebuddy')return codebuddyCommand(cliBin,prompt,{model,effort});
   if (provider === 'agy') {
-    const args = ['--print', prompt, '--mode', 'auto', '--dangerously-skip-permissions', '--output-format', 'stream-json'];
+    // Do not suppress the vendor permission system. A blocked headless task must fail rather than bypass it.
+    const args = ['--print', prompt, '--output-format', 'stream-json'];
     if (resumeSessionId) args.push('--resume', resumeSessionId);
     if (workspace) args.push('--add-dir', workspace);
     args.push(...cliModelArgs(provider,model,effort));
@@ -356,15 +374,13 @@ export function buildCliCommand(provider, cliBin, { prompt, workspace, model, ef
 }
 
 export function startRunnerJob({ mode, provider, skill = '', title = '', prompt, workspace = '', resumeSessionId = '', onSessionId = null }) {
+  // Fail before config probes, DB writes, or native child dispatch.
+  const workDir = resolveRunnerWorkspace(workspace);
   const cfg = publicRunnerConfig();
   const useMode = mode || cfg.mode || 'local_cli';
   const useProvider = useMode === 'qianzhi_harness' ? 'qianzhi-harness' : (provider || cfg.cli_provider || 'agy');
   const cleanPrompt = String(prompt || '').trim();
   if (!cleanPrompt) throw new Error('请填写要派发的任务指令');
-
-  const workDir = workspace && fs.existsSync(workspace)
-    ? workspace
-    : (fs.existsSync(cfg.studio_root) ? cfg.studio_root : process.cwd());
 
   const fullPrompt = skill
     ? `请先读取并严格遵循技能 \`${skill}\` 的规范，在工作目录 \`${workDir}\` 完成以下任务：\n\n${cleanPrompt}`

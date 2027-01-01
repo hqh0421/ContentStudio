@@ -1,4 +1,5 @@
 import express from 'express';
+import { isLocalNativeRequest, nativeBindHost } from './lib/native-http-boundary.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { backup } from 'node:sqlite';
@@ -40,7 +41,7 @@ import { startRun, getRun, listRuns } from './lib/agent.js';
 import { startPipeline, getPipeline, listPipelines, ALL_STEPS, STEP_LABELS } from './lib/pipeline.js';
 import {
   publicRunnerConfig, startRunnerJob, getRunnerJob, listRunnerJobs, cancelRunnerJob,
-  installLocalCli, loginLocalCli, testRunnerConnection, bindJobToChatMessage, studioRoot
+  installLocalCli, loginLocalCli, testRunnerConnection, bindJobToChatMessage, studioRoot, resolveRunnerWorkspace
 } from './lib/runner.js';
 import { CLI_MODELS_KEY, normalizeCliProfiles, readCliProfiles } from './lib/cli-model-options.js';
 import {
@@ -666,7 +667,7 @@ app.get('/api/intel/search', wrap(async (req, res) => {
   res.json(await searchIntel({ keyword, sources, limit }));
 }));
 
-function connections() {
+function connections(req) {
   return {
     version: APP_VERSION,
     model: publicConfig(),
@@ -681,7 +682,8 @@ function connections() {
     pipeline: { steps: ALL_STEPS.map(k => ({ key: k, label: STEP_LABELS[k] })) },
     gate: publicGateConfig(),
     discover: publicDiscover(),
-    runner: publicRunnerConfig()
+    // Do not probe local executables or expose runner paths from remote/cross-origin requests.
+    runner: isLocalNativeRequest(req) ? publicRunnerConfig() : { mode: "unavailable", ready: false, clis: {}, harness: {}, cli_model_profiles: {}, studio_root: "" }
   };
 }
 
@@ -701,9 +703,9 @@ function publicDiscover() {
   };
 }
 
-app.get('/api/connections', (req, res) => res.json(connections()));
+app.get('/api/connections', (req, res) => res.json(connections(req)));
 
-app.post('/api/settings', (req,res,next) => Object.hasOwn(req.body||{},CLI_MODELS_KEY) ? localNativeRequest(req,res,next) : next(), (req, res) => {
+app.post('/api/settings', (req,res,next) => Object.keys(req.body||{}).some(k => k.startsWith('runner.') || k === CLI_MODELS_KEY) ? localNativeRequest(req,res,next) : next(), (req, res) => {
   const body = req.body || {};
   if (Object.hasOwn(body,CLI_MODELS_KEY)) {
     try {body[CLI_MODELS_KEY]=JSON.stringify(normalizeCliProfiles(body[CLI_MODELS_KEY]));}
@@ -718,7 +720,7 @@ app.post('/api/settings', (req,res,next) => Object.hasOwn(req.body||{},CLI_MODEL
   }
   // 赛道词表（关键词 / 噪音词）改了：已有条目的赛道相关度按新词表重算（同步，几百条，瞬间完成）
   if (Object.keys(body).some(k => k === 'discover.track_keywords' || k === 'discover.noise_keywords')) backfillTrack();
-  res.json({ ok: true, changed, connections: connections() });
+  res.json({ ok: true, changed, connections: connections(req) });
 });
 
 app.post('/api/connections/test', wrap(async (req, res) => {
@@ -1432,14 +1434,7 @@ app.post('/api/brain/conversations', (req, res) => {
   res.json({ ok: true, id: createConversation(title || null) });
 });
 app.delete('/api/brain/conversations/:id', wrap(async (req, res) => {
-  const remote = req.socket.remoteAddress || '';
-  let hostIsLocal = false, originIsLocal = false;
-  try {
-    const host = new URL('http://' + req.headers.host);
-    hostIsLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname);
-    originIsLocal = !req.headers.origin || new URL(req.headers.origin).host === host.host;
-  } catch { /* reject native cleanup on invalid host/origin */ }
-  const allowNativeCleanup = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote) && hostIsLocal && originIsLocal;
+  const allowNativeCleanup = isLocalNativeRequest(req);
   const result = deleteConversation(req.params.id, { allowNativeCleanup });
   res.json({ ok: true, ...result });
 }));
@@ -1699,13 +1694,7 @@ app.delete('/api/benchmark/articles/:id', (req, res) => {
 
 /* ---------- 双模执行引擎（本地 CLI: agy/codex/claude ↔ 商业化 qianzhi-harness）---------- */
 
-function codebuddyLocalOnly(req,res,next){
-  const explicit=req.body?.provider;
-  const provider=explicit||publicRunnerConfig().cli_provider;
-  if(provider!=='codebuddy')return next();
-  return localNativeRequest(req,res,next);
-}
-app.get('/api/runner/config', (req, res) => {
+app.get('/api/runner/config', localNativeRequest, (req, res) => {
   res.json(publicRunnerConfig(req.query.refresh === '1'));
 });
 
@@ -1721,21 +1710,22 @@ app.post('/api/runner/model-selection', localNativeRequest, (req,res) => {
   } catch(err){res.status(400).json({error:err.message});}
 });
 
-app.get('/api/runner/jobs', (req, res) => {
+app.get('/api/runner/jobs', localNativeRequest, (req, res) => {
   res.json({ items: listRunnerJobs(req.query.limit) });
 });
 
-app.get('/api/runner/jobs/:id', (req, res) => {
+app.get('/api/runner/jobs/:id', localNativeRequest, (req, res) => {
   const job = getRunnerJob(req.params.id);
   if (!job) return res.status(404).json({ error: '执行任务不存在' });
   res.json(job);
 });
 
-app.post('/api/brain/cli-chat', codebuddyLocalOnly, wrap(async (req, res) => {
+app.post('/api/brain/cli-chat', localNativeRequest, wrap(async (req, res) => {
   const b = req.body || {};
   const text = String(b.text || '').trim();
   const attIds = Array.isArray(b.attachment_ids) ? b.attachment_ids.map(Number).filter(Boolean) : [];
   if (!text && !attIds.length) return res.status(400).json({ error: '消息不能为空' });
+  const approvedWorkspace = resolveRunnerWorkspace(b.workspace ?? '');
 
   let cid = Number(b.conversation_id) || null;
   if (!cid || !conversationExists(cid)) cid = ensureConversation();
@@ -1793,7 +1783,7 @@ app.post('/api/brain/cli-chat', codebuddyLocalOnly, wrap(async (req, res) => {
     skill: useSkill,
     title: (text || '对话任务').slice(0, 36),
     prompt: cliPrompt,
-    workspace: b.workspace || '',
+    workspace: approvedWorkspace,
     resumeSessionId: savedSessionId,
     onSessionId: saveSession
   });
@@ -1827,7 +1817,7 @@ app.post('/api/brain/cli-chat', codebuddyLocalOnly, wrap(async (req, res) => {
   });
 }));
 
-app.post('/api/runner/dispatch', codebuddyLocalOnly, wrap(async (req, res) => {
+app.post('/api/runner/dispatch', localNativeRequest, wrap(async (req, res) => {
   const b = req.body || {};
   const job = startRunnerJob({
     mode: b.mode,
@@ -1835,30 +1825,30 @@ app.post('/api/runner/dispatch', codebuddyLocalOnly, wrap(async (req, res) => {
     skill: String(b.skill || '').trim(),
     title: String(b.title || '').trim(),
     prompt: String(b.prompt || '').trim(),
-    workspace: String(b.workspace || '').trim()
+    workspace: b.workspace ?? ''
   });
   res.status(202).json(job);
 }));
 
-app.post('/api/runner/jobs/:id/cancel', (req, res) => {
+app.post('/api/runner/jobs/:id/cancel', localNativeRequest, (req, res) => {
   const job = cancelRunnerJob(req.params.id);
   if (!job) return res.status(404).json({ error: '执行任务不存在' });
   res.json(job);
 });
 
-app.post('/api/runner/install', codebuddyLocalOnly, wrap(async (req, res) => {
+app.post('/api/runner/install', localNativeRequest, wrap(async (req, res) => {
   const provider = String((req.body || {}).provider || '').trim();
   const job = installLocalCli(provider);
   res.status(202).json(job);
 }));
 
-app.post('/api/runner/login', codebuddyLocalOnly, wrap(async (req, res) => {
+app.post('/api/runner/login', localNativeRequest, wrap(async (req, res) => {
   const provider = String((req.body || {}).provider || '').trim();
   const job = loginLocalCli(provider);
   res.status(202).json(job);
 }));
 
-app.post('/api/runner/test', codebuddyLocalOnly, wrap(async (req, res) => {
+app.post('/api/runner/test', localNativeRequest, wrap(async (req, res) => {
   const b = req.body || {};
   res.json(await testRunnerConnection({ mode: b.mode, provider: b.provider }));
 }));
@@ -2024,15 +2014,7 @@ app.post('/api/video-assets/tts/cloud-synthesize', wrap(async (req, res) => {
 
 // Native OAuth can only be invoked from the actual local ContentStudio origin.
 function localNativeRequest(req, res, next) {
-  let allowed=false;
-  try{
-    const host=new URL('http://'+req.headers.host);
-    allowed=['127.0.0.1','localhost','[::1]'].includes(host.hostname)
-      && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
-      && (!req.headers.origin || req.headers.origin===host.origin)
-      && (req.method!=='POST' || (req.headers.origin===host.origin && Boolean(req.is('application/json'))));
-  }catch{}
-  if(!allowed)return res.status(403).json({error:'请在本机 ContentStudio 操作'});
+  if(!isLocalNativeRequest(req))return res.status(403).json({error:'请在本机 ContentStudio 操作'});
   res.setHeader('Cache-Control','no-store');next();
 }
 app.post('/api/browser/open',localNativeRequest,wrap(async(req,res)=>{
@@ -2184,8 +2166,9 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: err.message || '服务器错误', ...(err.gate ? { gate: err.gate } : {}) });
 });
 
-const server = app.listen(PORT, () => {
-  log.info('server started', { version: APP_VERSION, port: PORT, data_dir: DATA_DIR, auth: AUTH_PASS ? 'on' : 'off' });
+const BIND_HOST = nativeBindHost();
+const server = app.listen(PORT, BIND_HOST, () => {
+  log.info('server started', { version: APP_VERSION, port: PORT, host: BIND_HOST, data_dir: DATA_DIR, auth: AUTH_PASS ? 'on' : 'off' });
   // 启动即扫一遍：待拍板选题命中站内已发文章的，自动退役到 E 区（免登录）
   try {
     const n = retirePublishedDupTopics();

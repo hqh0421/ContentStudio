@@ -61,6 +61,7 @@ fn locate_python(install_root: &Path) -> Option<PathBuf> {
 fn build_runtime_envs(install_root: &Path, data_dir: &Path, port: u16) -> Vec<(&'static str, String)> {
     let mut envs = vec![
         ("PORT", port.to_string()),
+        ("CS_DESKTOP_LOCAL_ONLY", "1".to_string()),
         ("DATA_DIR", data_dir.to_string_lossy().to_string()),
     ];
     if let Some(py) = locate_python(install_root) {
