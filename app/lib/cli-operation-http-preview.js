@@ -140,6 +140,7 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
           spec.request.jobId===request.jobId&&store.status(binding).status==='claimed'){
         lookupIdentity('agy');
         if(selected){if(!selection||!spec.request.prompt.endsWith(selection.digest))throw Error('Selection binding missing');selected.verify(selection);}
+        if(exchange)exchange.recordLaunch({jobId:binding.jobId,manifestSha256:selected?selection.digest:approvedDigest});
         const child=spawn(binary,selected?['--run-cli-os-import-fixture',root,...(exchange?['--output-nonce',exchange.nonce]:[]),...selection.proofs]:osMode?['--run-cli-os-operation-fixture',root,...(exchange?[exchange.nonce]:[])]:['-e',fixtureScript],
           {cwd:root,env,shell:false,windowsHide:true,stdio:[osMode?'pipe':'ignore','pipe','pipe']});
         child.stdin?.on('error',()=>{});

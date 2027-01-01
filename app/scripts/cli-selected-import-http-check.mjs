@@ -79,7 +79,7 @@ try{
  await js('document.querySelector("#prepare").click();true');
  await until(()=>js('!document.querySelector("#confirm").disabled'));
  assert(await js('[...document.querySelectorAll("#selection-list input")].every(x=>x.checked&&x.disabled)'));
- assert.equal(op,0);assert.equal(imp,0);assert.equal(count(),0);
+ assert.equal(op,0);assert.equal(imp,0);assert.equal(count(),0);assert(!fs.readdirSync(app.root).some(x=>x.startsWith('cs-host-receipt-')||x.startsWith('cs-run-receipt-')));
  await js('document.querySelector("#confirm").click();true');
  const terminal=await until(async()=>{const s=(await app.call('state')).json;return s.snapshot?.status==='done'&&s.snapshot});
  assert.equal(op,1);assert.equal(imp,1);assert.equal(count(),1);
@@ -88,6 +88,9 @@ try{
  assert.equal(output.binding.manifestSha256,approvedDigest);
  assert.equal(exp,0);const outPath=path.join(app.root,output.filename),qPath=outPath.replace('cs-export-','cs-output-');
  assert(!fs.existsSync(outPath));assert(fs.existsSync(qPath));
+ const nonce=output.filename.slice(10,-4),receipt=JSON.parse(fs.readFileSync(path.join(app.root,'cs-host-receipt-'+nonce+'.json'),'utf8'));
+ assert.equal(receipt.jobId,output.binding.jobId);assert.equal(receipt.manifestSha256,approvedDigest);assert.equal(receipt.nonce,nonce);
+ const nativeReceipt=fs.readFileSync(path.join(app.root,'cs-run-receipt-'+nonce+'.txt'),'utf8');assert(nativeReceipt.includes('|'+nonce+'|'));assert(nativeReceipt.includes('\nstage|'));assert(nativeReceipt.includes('\nprofile|'));assert(nativeReceipt.includes('\nretired\noutput|'));
  assert.equal((await app.call('export-confirm',{challenge:'bad'})).status,409);
  await until(()=>js('!document.querySelector("#export-prepare").disabled'));
  assert(await js('document.querySelector("#export-spec").textContent.includes("'+approvedDigest+'")'));

@@ -37,9 +37,9 @@ export function nativeExportPreviewPrompt(helper,spec,{signal}={}){
 }
 export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>performance.now(),currentBinding=null}){
  const nonce=randomBytes(16).toString('hex'), source=path.join(root,'cs-output-'+nonce+'.txt'),target=path.join(root,'cs-export-'+nonce+'.txt');
- const pin=fingerprintNativeBinary(helper);
+ const pin=fingerprintNativeBinary(helper),rootPin=fs.lstatSync(root,{bigint:true});
  const verifyScope=()=>{if(!same(fs.realpathSync.native(root),root)||!same(fs.realpathSync.native(helper),helper))throw Error('Scope changed');
-  const fresh=fingerprintNativeBinary(helper);if(fresh.sha256!==pin.sha256||fresh.size!==pin.size)throw Error('Helper changed');};
+  const fresh=fingerprintNativeBinary(helper);if(fresh.sha256!==pin.sha256||fresh.size!==pin.size)throw Error('Helper changed'); const r=fs.lstatSync(root,{bigint:true});if(!r.isDirectory()||r.isSymbolicLink()||r.dev!==rootPin.dev||r.ino!==rootPin.ino)throw Error('Scope identity changed');};
  const verify=()=>{verifyScope();verifyBinding();exactFile(source);if(!absent(target))throw Error('Destination conflict');};
  let phase='idle',challenge=null,expires=0,abort=null,bound=null;
  function verifyBinding(){
@@ -66,7 +66,19 @@ export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>p
   else if(phase==='revoked')phase='revoked_cleanup_pending';
   return false;
  }
- return Object.freeze({nonce,
+ // Persist the trusted host's job/manifest binding before the native launch.
+ // This is a custody/audit receipt only, not a capability, resume or export token.
+ function recordLaunch(job){
+  verifyScope();
+  if(!job||!/^fixture-[a-f0-9-]{36}$/.test(job.jobId)||!(/^[a-f0-9]{64}$/).test(job.manifestSha256))throw Error('Invalid launch receipt');
+  const info=fs.lstatSync(root,{bigint:true});
+  if(!info.isDirectory()||info.isSymbolicLink())throw Error('Receipt root changed');
+  const receipt=JSON.stringify({schema:1,jobId:job.jobId,manifestSha256:job.manifestSha256,nonce,
+   rootDevice:String(info.dev),rootInode:String(info.ino),helperSha256:pin.sha256,helperSize:pin.size})+'\n';
+  const fd=fs.openSync(path.join(root,'cs-host-receipt-'+nonce+'.json'),'wx');
+  try{fs.writeFileSync(fd,receipt,'utf8');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+ }
+ return Object.freeze({nonce,recordLaunch,
   state(done){
    expire();
    if(done&&phase==='idle'){try{verify();phase='ready'}catch{if(currentBinding)phase='blocked'}}

@@ -314,6 +314,87 @@ fn remove_stage(stage:&Path,count:usize)->io::Result<()>{
     }
     fs::remove_dir(stage)
 }
+
+// Synthetic-only durable custody receipt. Exclusive while native helper is live.
+// A torn record cannot approve another run or authorize cleanup.
+fn file_pin(f:&fs::File)->io::Result<String>{
+    let mut i:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(f.as_raw_handle().cast(),&mut i),"receipt identity")?;}
+    Ok(format!("{:08x}{:08x}{:08x}{:08x}{:08x}",i.volume,i.index_hi,i.index_lo,i.times[0],i.times[1]))
+}
+fn run_receipt_head(root:&Path,n:&str,run:&str,manifest:&str)->io::Result<String>{
+    let locks=lock_directory_chain(root)?;
+    let root_pin=sha256(format!("{}|{}",root.display(),file_pin(locks.last().ok_or_else(||io::Error::other("missing root pin"))?)?).as_bytes())?;
+    let helper=sha256(&exact_file(&std::env::current_exe()?,64*1024*1024)?)?;
+    Ok(format!("CSQA_RECEIPT_V1|{root_pin}|{helper}|{n}|{run}|{manifest}\n"))
+}
+fn receipt_path(root:&Path,n:&str)->PathBuf{root.join(format!("cs-run-receipt-{n}.txt"))}
+fn receipt_append(mut f:&fs::File,line:&str)->io::Result<()>{
+    f.write_all(line.as_bytes())?;f.sync_all()
+}
+fn receipt_start(root:&Path,n:&str,run:&str,selected:&[Selected])->io::Result<fs::File>{
+    let digest=sha256(selected.iter().map(|s|s.proof.as_str()).collect::<Vec<_>>().join("\n").as_bytes())?;
+    let head=run_receipt_head(root,n,run,&digest)?;
+    let f=fs::OpenOptions::new().read(true).write(true).share_mode(0).create_new(true).open(receipt_path(root,n))?;
+    receipt_append(&f,&head)?;Ok(f)
+}
+// Never enumerate or delete unconfirmed profile/stage objects. Only a retired
+// run may remove the exact single-link output object recorded by its helper.
+fn recover_receipt(root:&Path,n:&str)->io::Result<&'static str>{
+    root_shape(root)?;let _locks=lock_directory_chain(root)?;validate_root(root)?;
+    require(token_flag(20)?==0&&token_flag(29)?==0&&valid_nonce(n),"invalid receipt scope")?;
+    let f=fs::OpenOptions::new().read(true).share_mode(0).custom_flags(0x00200000).open(receipt_path(root,n))?;
+    let mut i:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(f.as_raw_handle().cast(),&mut i),"receipt file identity")?;}
+    require(i.attrs&(BAD_ATTR|0x10|0x40)==0&&i.links==1&&i.size_hi==0&&i.size_lo<=1024,"receipt file rejected")?;
+    let mut body=String::new();(&f).take(1025).read_to_string(&mut body)?;
+    require(body.ends_with('\n')&&body.len()==i.size_lo as usize,"receipt torn")?;
+    let lines:Vec<_>=body.lines().collect();
+    let fields:Vec<_>=lines.first().ok_or_else(||io::Error::other("receipt absent"))?.split('|').collect();
+    require(fields.len()==6&&fields[0]=="CSQA_RECEIPT_V1"&&fields[3]==n&&valid_nonce(fields[4])&&
+        fields[5].len()==64&&fields[5].bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()),"receipt header rejected")?;
+    require(format!("{}\n",lines[0])==run_receipt_head(root,n,fields[4],fields[5])?,"receipt scope changed")?;
+    if lines.len()==1{return Ok("cleanup_pending_unknown")}
+    fn hex(x:&str,n:usize)->bool{x.len()==n&&x.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())}
+    let mut pos=1;
+    if let Some(stage)=lines.get(pos).and_then(|l|l.strip_prefix("stage|")){
+        require(hex(stage,40),"stage receipt rejected")?;pos+=1;
+        if let Some(profile)=lines.get(pos).and_then(|l|l.strip_prefix("profile|")){
+            let v:Vec<_>=profile.split('|').collect();
+            require(v.len()==2&&v[0].starts_with("S-1-15-2-")&&v[0].len()<=256&&v[0][2..].bytes().all(|b|b.is_ascii_digit()||b==b'-')&&hex(v[1],64),"profile receipt rejected")?;
+            pos+=1;
+        }
+    }
+    if lines.len()==pos{return Ok("cleanup_pending_unknown")}
+    require(lines[pos]=="retired"&&(lines.len()==pos+1||lines.len()==pos+2),"receipt phase rejected")?;
+    let target=quarantine(root,n);
+    if lines.len()==pos+1 {
+        return match fs::symlink_metadata(&target){
+            Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok("retired_no_output"),
+            _=>Ok("cleanup_pending_unknown"),
+        }
+    }
+    let pin=lines[pos+1].strip_prefix("output|").ok_or_else(||io::Error::other("receipt output rejected"))?;
+    require(pin.len()==40&&pin.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()),"receipt output identity rejected")?;
+    let output=match fs::OpenOptions::new().read(true).access_mode(0x80010000).share_mode(0).custom_flags(0x00200000).open(&target){
+        Ok(f)=>f,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok("retired_output_absent"),Err(e)=>return Err(e)
+    };
+    let mut o:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(output.as_raw_handle().cast(),&mut o),"recovery output identity")?;}
+    require(o.attrs&(BAD_ATTR|0x10|0x40)==0&&o.links==1&&o.size_hi==0&&o.size_lo as usize==RESULT.len()&&file_pin(&output)?==pin,"recovery output object changed")?;
+    let mut raw=Vec::new();(&output).take(4097).read_to_end(&mut raw)?;
+    require(raw==RESULT,"recovery output bytes changed")?;
+    mark_delete(&output)?;drop(output);
+    require(matches!(fs::symlink_metadata(&target),Err(e) if e.kind()==io::ErrorKind::NotFound),"recovery cleanup unconfirmed")?;
+    Ok("retired_output_cleaned")
+}
+pub fn recover(args:&[String])->i32{
+    if args.len()!=2{return 2}
+    match recover_receipt(Path::new(&args[0]),&args[1]){
+        Ok(state)=>{println!("{state}");0},Err(_)=>{eprintln!("Synthetic recovery unavailable; retain receipt and objects");2}
+    }
+}
+
 fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
     require(token_flag(20)?==0&&token_flag(29)?==0,"nonordinary host refused")?;
     root_shape(root)?;
@@ -322,10 +403,13 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
     if let Some(n)=nonce {require(valid_nonce(n)&& !quarantine(root,n).exists(),"invalid output scope")?;}
     let random=crate::bridge_token()?;
     let name=format!("CSQA-{}",&random[..32]);let stage=root.join(format!("cs-os-job-{}",&random[..32]));
+    let receipt=nonce.map(|n|receipt_start(root,n,&random[..32],selected)).transpose()?;
+    let mut profile_pending=false;
     // Accept cancellation or EOF from the trusted Node host; no command strings.
     let cancel=Arc::new(AtomicBool::new(false));let flag=cancel.clone();
     thread::spawn(move||{let mut buf=[0u8;1];let _=io::stdin().read(&mut buf);flag.store(true,Ordering::SeqCst);});
     fs::create_dir(&stage)?;
+    if let Some(r)=receipt.as_ref(){let l=lock_directory_chain(&stage)?;receipt_append(r,&format!("stage|{}\n",file_pin(l.last().ok_or_else(||io::Error::other("missing stage pin"))?)?))?;}
     let result=(||{
         let exe=stage.join("ContentStudio.exe");
         let own=std::env::current_exe()?;
@@ -337,6 +421,7 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
         for (i,s) in selected.iter().enumerate(){let p=stage.join(format!("selected-{i}.input"));create_new(&p,&s.bytes)?;require(sha256(&exact_file(&p,65536)?)?==s.hash,"selected snapshot drifted")?;}
         require(!cancel.load(Ordering::SeqCst),"cancelled before profile")?;
         let w=wide(&name);let mut sid=null_mut();
+        profile_pending=true;
         let hr=unsafe{CreateAppContainerProfile(w.as_ptr(),w.as_ptr(),w.as_ptr(),null_mut(),0,&mut sid)};
         if hr!=0{return Err(io::Error::other(format!("profile HRESULT {hr:#x}")))}
         let profile=sid_text(sid).and_then(|s|profile_path(&s)).ok();
@@ -344,6 +429,7 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
             let profile=profile.as_ref().ok_or_else(||io::Error::other("profile location unavailable"))?;
             require(profile.is_absolute()&&profile.is_dir(),"invalid profile location")?;
             let text=sid_text(sid)?;
+            if let Some(r)=receipt.as_ref(){let l=lock_directory_chain(profile)?;let pin=sha256(format!("{}|{}",profile.display(),file_pin(l.last().ok_or_else(||io::Error::other("missing profile pin"))?)?).as_bytes())?;receipt_append(r,&format!("profile|{text}|{pin}\n"))?;}
             acl(&stage,&["/grant",&format!("*{text}:RX")])?;
             acl(&exe,&["/grant",&format!("*{text}:RX")])?;
             acl(&stage.join("approved.txt"),&["/grant",&format!("*{text}:R")])?;
@@ -357,17 +443,21 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
             thread::sleep(Duration::from_millis(250));
         }
         require(deleted,"profile cleanup failed")?;
-        if let Some(p)=profile {require(!p.exists(),"profile directory remains")?;}
+        if let Some(ref p)=profile {require(!p.exists(),"profile directory remains")?;}
+        profile_pending=profile.is_none();
         eprintln!("CS_OS_FIXTURE_PROFILE_REMOVED");
         run
     })();
     let cleaned=remove_stage(&stage,selected.len());
     cleaned?;
+    if let Some(r)=receipt.as_ref(){if !profile_pending{receipt_append(r,"retired\n")?;}}
     let raw=result?;
     require(!cancel.load(Ordering::SeqCst),"cancelled before receipt")?;
     if let Some(n)=nonce {
         let q=quarantine(root,n);
-        create_new(&q,&raw)?;
+        let mut pin=String::new();
+        create_new_with(&q,|file|{file.write_all(&raw)?;pin=file_pin(file)?;Ok(())})?;
+        if let Some(r)=receipt.as_ref(){receipt_append(r,&format!("output|{pin}\n"))?;}
         if cancel.load(Ordering::SeqCst){
             cleanup_quarantine(root,n)?;
             return Err(io::Error::other("cancelled before receipt"))
