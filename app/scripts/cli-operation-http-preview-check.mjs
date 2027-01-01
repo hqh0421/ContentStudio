@@ -10,9 +10,9 @@ const {db}=await import('../lib/db.js');
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f,ms=12000){const end=Date.now()+ms;let result;while(Date.now()<end){try{result=await f();if(result)return result;}catch{}await delay(80);}throw Error('Timed out waiting for fixture');}
 let chrome,ws;const servers=[];
-async function host(confirmNative){
+async function host(confirmNative,confirmExportNative=null){
  const helper=process.env.CS_PREVIEW_OS_HELPER||null;
- const preview=createSyntheticOperationHttp({db,workspace,confirmNative,sandboxHelper:helper});
+ const preview=createSyntheticOperationHttp({db,workspace,confirmNative,confirmExportNative,sandboxHelper:helper});
  servers.push(preview);await new Promise((r,j)=>preview.server.once('error',j).listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+preview.server.address().port;
  async function call(route,body,origin=base){const r=await fetch(base+route,body===undefined?{}:{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:r.status,json:await r.json()}}
@@ -47,7 +47,9 @@ try{
  }
 
  // Synthetic host-injected approval, not the Windows native approval dialog.
- const app=await host(async spec=>{assert.equal(spec.request.model,'fixture-model');return true});
+ const app=await host(async spec=>{assert.equal(spec.request.model,'fixture-model');return true},async spec=>{
+  assert.equal(spec.sha256,'fdf8bc44feb0dbf9f5c461d716580e810a184ab843eeb4059ec5134554986593');return true;
+ });
  const chromePath=process.env.CS_PREVIEW_CHROME;assert(chromePath&&fs.existsSync(chromePath));
  const profile=path.join(box,'chrome');fs.mkdirSync(profile);
  const portProbe=net.createServer();await new Promise((r,j)=>portProbe.once('error',j).listen(0,'127.0.0.1',r));
@@ -76,6 +78,21 @@ try{
  assert(!JSON.stringify(terminal).includes('SYNTHETIC_PRIVATE_STDERR_CANARY'));
  await until(()=>evalJs('document.querySelector(".cli-public-state")?.dataset.state==="done"'));
  const dom=await evalJs('document.body.innerText');assert(dom.includes(terminal.answer)&&!dom.includes('SYNTHETIC_PRIVATE_STDERR_CANARY'));
+ if(process.env.CS_PREVIEW_OS_HELPER){
+  const output=await until(async()=>{const x=(await app.call(endpoint+'state')).json.export;return x?.phase==='ready'&&x});
+  const target=path.join(workspace,output.filename);
+  assert(!fs.existsSync(target));assert.equal((await app.call(endpoint+'export-confirm',{challenge:'bad'})).status,409);
+  await until(()=>evalJs('!document.querySelector("#export-prepare").disabled'));
+  await evalJs('document.querySelector("#export-prepare").click();true');
+  await until(()=>evalJs('!document.querySelector("#export-confirm").disabled'));
+  assert(!fs.existsSync(target));
+  await evalJs('document.querySelector("#export-confirm").click();true');
+  await until(async()=> (await app.call(endpoint+'state')).json.export.phase==='exported');
+  assert.equal(fs.readFileSync(target,'utf8'),'SYNTHETIC_PRIVATE_PROFILE_RESULT_V1\n');
+  assert((await evalJs('document.querySelector("#export-status").innerText')).length>0);
+  assert.equal((await app.call(endpoint+'export-prepare',{})).status,409);
+  assert(!fs.existsSync(path.join(workspace,output.filename.replace('cs-export-','cs-output-'))));
+ }
  await evalJs('document.querySelector("#revoke").click();true');
  await until(()=>evalJs('document.querySelector("#status").textContent.includes("已撤销")'));
  assert.equal(await evalJs('document.querySelector("#timeline").innerText'),'');
@@ -85,6 +102,31 @@ try{
  if(process.env.CS_PREVIEW_OS_HELPER)await until(async()=>{const s=(await stop.call(endpoint+'state')).json;return s.snapshot?.status==='running'&&s.snapshot.events.some(x=>x.kind==='tool'&&x.state==='start')});
  const cancelled=await stop.call(endpoint+'cancel',{});assert.equal(cancelled.json.snapshot.status,'cancelled_local');
  assert.equal(count(),2);
+ if(process.env.CS_PREVIEW_OS_HELPER){
+  async function finished(exportApproval){
+   const h=await host(async()=>true,exportApproval);
+   const p=await h.call(endpoint+'prepare',{});
+   assert.equal((await h.call(endpoint+'confirm',{challenge:p.json.challenge})).status,200);
+   const info=await until(async()=>{const x=(await h.call(endpoint+'state')).json.export;return x?.phase==='ready'&&x});
+   const target=path.join(workspace,info.filename);
+   assert(!fs.existsSync(target));
+   const prepared=await h.call(endpoint+'export-prepare',{});
+   assert.equal(prepared.status,200);
+   return {h,target,challenge:prepared.json.challenge};
+  }
+  const no=await finished(async()=>false);
+  assert.equal((await no.h.call(endpoint+'export-confirm',{challenge:no.challenge})).status,409);
+  assert(!fs.existsSync(no.target));
+  const conflict=await finished(async spec=>{fs.writeFileSync(path.join(workspace,spec.filename),'EXISTING synthetic file',{flag:'wx'});return true});
+  assert.equal((await conflict.h.call(endpoint+'export-confirm',{challenge:conflict.challenge})).status,409);
+  assert.equal(fs.readFileSync(conflict.target,'utf8'),'EXISTING synthetic file');
+  const revoked=await finished(async(_spec,{signal})=>new Promise(r=>signal.addEventListener('abort',()=>r(true),{once:true})));
+  const waiting=revoked.h.call(endpoint+'export-confirm',{challenge:revoked.challenge});
+  await until(async()=> (await revoked.h.call(endpoint+'state')).json.export.phase==='confirming');
+  await revoked.h.call(endpoint+'revoke',{});
+  assert.equal((await waiting).status,409);assert(!fs.existsSync(revoked.target));
+  console.log('PASS synthetic private output quarantine, independent export confirmation, no overwrite, deny/revoke and actual Chrome export');
+ }
  console.log('PASS actual narrow Chrome page, synthetic approved/rejected/revoked/cancelled, real public events + SQLite, zero real human/model/CLI');
 }finally{
  if(ws)ws.close();

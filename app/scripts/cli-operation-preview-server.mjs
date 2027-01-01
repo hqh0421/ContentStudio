@@ -3,6 +3,7 @@ import fs from 'node:fs';import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createSyntheticOperationHttp} from '../lib/cli-operation-http-preview.js';
 import {nativeOperationPreviewPrompt} from '../lib/cli-operation-preview-candidate.js';
+import {nativeExportPreviewPrompt} from '../lib/cli-file-exchange-preview-candidate.js';
 import {fingerprintNativeBinary} from '../lib/cli-enrollment-candidate.js';
 const app=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const same=(a,b)=>a.toLowerCase()===b.toLowerCase();
@@ -23,7 +24,11 @@ delete process.env.CS_CLI_OPERATION_HELPER;delete process.env.CS_CLI_OPERATION_P
 process.env.DB_PATH=path.join(data,'contentstudio.db');
 const workspace=path.join(data,'workspace');fs.mkdirSync(workspace);
 const {db}=await import('../lib/db.js');
-const preview=createSyntheticOperationHttp({db,workspace,sandboxHelper:helper,confirmNative:(spec,{signal})=>{
+const preview=createSyntheticOperationHttp({db,workspace,sandboxHelper:helper,confirmExportNative:(spec,{signal})=>{
+  const fresh=fingerprintNativeBinary(helper);
+  if(fresh.sha256!==helperPin.sha256||fresh.size!==helperPin.size)return false;
+  return nativeExportPreviewPrompt(helper,spec,{signal});
+},confirmNative:(spec,{signal})=>{
   const fresh=fingerprintNativeBinary(helper);
   if(fresh.sha256!==helperPin.sha256||fresh.size!==helperPin.size)return false;
   return nativeOperationPreviewPrompt(helper,spec,{signal});

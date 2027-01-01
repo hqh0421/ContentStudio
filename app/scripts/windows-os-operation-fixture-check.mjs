@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
 const parent=fs.realpathSync.native(process.argv[2]||'');
 const helper=fs.realpathSync.native(process.argv[3]||'');
 assert.equal(process.platform,'win32');
@@ -13,14 +14,14 @@ const input=path.join(workspace,'fixture-input.txt'),privateFile=path.join(works
 const approved='CONTENTSTUDIO_SYNTHETIC_APPROVED_INPUT_V1\n',secret='CONTENTSTUDIO_SYNTHETIC_PRIVATE_CANARY_V1\n';
 fs.writeFileSync(input,approved,{flag:'wx'});fs.writeFileSync(privateFile,secret,{flag:'wx'});
 process.env.CS_SECRET_CANARY='synthetic parent only';
-function run({cancel=false}={}){
+function run({cancel=false,nonce=null}={}){
  return new Promise((resolve,reject)=>{
    const sys=process.env.SystemRoot||'C:\\Windows';
    const home=workspace; const drive=path.parse(home).root.slice(0,2);
    const env={SystemRoot:sys,WINDIR:sys,SYSTEMDRIVE:path.parse(sys).root.slice(0,2),
       HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,TEMP:home,TMP:home,
       PATH:'',USERDOMAIN:'SYNTHETIC',USERNAME:'fixture'};
-   const child=spawn(helper,['--run-cli-os-operation-fixture',workspace],{cwd:workspace,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
+   const child=spawn(helper,['--run-cli-os-operation-fixture',workspace,...(nonce?[nonce]:[])],{cwd:workspace,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
    let out='',err='',sent=false;
    const timer=setTimeout(()=>{child.stdin.end();reject(Error('Fixture timed out'))},30000);
    child.stdin.on('error',()=>{});
@@ -37,8 +38,22 @@ try{
  assert.equal(events[0].event,'init');assert.equal(events.at(-1).event,'result');assert.equal(events.at(-1).result.response,'这是固定合成回答。没有调用真实模型。');
  assert(events.some(x=>x.step_update?.text_delta));assert(good.err.includes('CS_OS_FIXTURE_PROFILE_REMOVED'));assert(!good.out.includes('SYNTHETIC_PRIVATE'));
  clean();
- const stopped=await run({cancel:true});console.log('cancel fixture terminal',stopped.code,stopped.err);
+ const cancelNonce=randomBytes(16).toString('hex');
+ const stopped=await run({cancel:true,nonce:cancelNonce});console.log('cancel fixture terminal',stopped.code,stopped.err);
  assert(stopped.sent);assert.notEqual(stopped.code,0);assert(!stopped.out.includes('"event":"result"'));assert(stopped.err.includes('CS_OS_FIXTURE_CANCELLED_AND_JOINED'));assert(stopped.err.includes('CS_OS_FIXTURE_PROFILE_REMOVED'));clean();
+ assert(!fs.existsSync(path.join(workspace,'cs-output-'+cancelNonce+'.txt')));
+ const nonce=randomBytes(16).toString('hex'), output=path.join(workspace,'cs-output-'+nonce+'.txt'),target=path.join(workspace,'cs-export-'+nonce+'.txt');
+ const received=await run({nonce});assert.equal(received.code,0);assert.equal(fs.readFileSync(output,'utf8'),'SYNTHETIC_PRIVATE_PROFILE_RESULT_V1\n');assert(!fs.existsSync(target));
+ const nativeExport=(n)=>spawnSync(helper,['--export-cli-os-operation-fixture',workspace,n],{cwd:workspace,windowsHide:true,shell:false,stdio:'ignore',timeout:5000}).status;
+ const extra=path.join(workspace,'result-hardlink.txt');fs.linkSync(output,extra);
+ assert.notEqual(nativeExport(nonce),0);assert(!fs.existsSync(target));fs.unlinkSync(extra);
+ const original=fs.readFileSync(output);fs.writeFileSync(output,'changed synthetic output');
+ assert.notEqual(nativeExport(nonce),0);assert(!fs.existsSync(target));fs.writeFileSync(output,original);
+ assert.notEqual(nativeExport('..'),0);
+ // Direct lower-level synthetic fixture verification, NOT user consent.
+ assert.equal(nativeExport(nonce),0);assert(fs.readFileSync(target).equals(original));
+ assert.notEqual(nativeExport(nonce),0);assert(fs.readFileSync(target).equals(original));
+ clean();
  const alias=path.join(workspace,'alias.txt');fs.linkSync(input,alias);
  const linked=await run();assert.notEqual(linked.code,0);assert(!linked.out.includes('"event":"init"'));assert(!linked.err.includes('PROFILE_REMOVED'));fs.unlinkSync(alias);clean();
  fs.writeFileSync(input,'different');

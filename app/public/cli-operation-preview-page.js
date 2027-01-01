@@ -1,6 +1,6 @@
 import {mountPublicCliChatCandidate} from './cli-public-chat-candidate.js';
 const $=id=>document.getElementById(id);
-let challenge=null,view=null,epoch=null,loading=false;
+let challenge=null,exportChallenge=null,view=null,epoch=null,loading=false;
 const labels={idle:'可准备固定合成任务。',prepared:'请核对范围，再主动申请原生确认。',confirming:'等待 Windows 原生确认。默认拒绝。',running:'合成任务执行中。',done:'合成任务已完成，真实模型调用为零。',denied:'未获批准，未派发任务。',revoked:'预览已撤销，不会再次派发。',cancelled_local:'已提交本地取消。',failed:'合成任务失败。',unknown:'任务结果未确认，不自动重试。'};
 async function call(action,body){
  const r=await fetch('/api/operation/'+action,{...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),cache:'no-store',credentials:'same-origin'});
@@ -8,6 +8,16 @@ async function call(action,body){
 }
 function draw(state){
  const x=state.summary;if(!x?.synthetic)throw Error('Not a synthetic preview');
+ const output=state.export;
+ $('export-card').hidden=!output;
+ if(output){
+   const detail=[['固定目标',output.filename],['字节数',output.size],['SHA-256',output.sha256]];
+   $('export-spec').replaceChildren(...detail.flatMap(([k,v])=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=k;b.textContent=String(v);return[a,b]}));
+   $('export-prepare').disabled=output.phase!=='ready';
+   $('export-confirm').disabled=output.phase!=='prepared'||!exportChallenge;
+   $('export-status').textContent=({idle:'等待执行完成和隔离结果认证。',ready:'结果在隔离区，尚未导出。',prepared:'待独立原生确认，尚未导出。',confirming:'等待 Windows 确认（默认拒绝）。',exported:'合成结果已导出，未覆盖既有文件。',blocked:'未批准或导出结果未确认，不自动重试。',revoked:'导出授权已撤销。'})[output.phase]||'导出不可用。';
+ }
+
  const fields=[['协议示例','AGY 合成事件'],['模型',x.model],['推理档位',x.effort],['工作目录',x.workspace],
     ['合成运行时',x.fixturePath],['文件 SHA-256',x.sha256],['执行边界',x.executionBoundary==='windows-appcontainer'?'Windows AppContainer':'合成 Node（非 OS 隔离）'],
     x.inputSha256?['输入 SHA-256',x.inputSha256]:['脚本 SHA-256',x.scriptSha256]];
@@ -22,8 +32,10 @@ function draw(state){
    view.update(state.snapshot);
  }else if(view){view.dispose();view=null;epoch=null;}
 }
-async function refresh(){if(loading)return;loading=true;try{draw(await call('state'))}catch{$('status').textContent='预览服务已结束或不可用。';for(const id of ['prepare','confirm','revoke'])$(id).disabled=true;view?.dispose();view=null;}finally{loading=false}}
+async function refresh(){if(loading)return;loading=true;try{draw(await call('state'))}catch{$('status').textContent='预览服务已结束或不可用。';for(const id of ['prepare','confirm','revoke','export-prepare','export-confirm'])$(id).disabled=true;view?.dispose();view=null;}finally{loading=false}}
 $('prepare').addEventListener('click',async()=>{$('prepare').disabled=true;try{const prepared=await call('prepare',{});challenge=prepared.challenge;await refresh()}catch{await refresh()}});
 $('confirm').addEventListener('click',async()=>{const once=challenge;challenge=null;$('confirm').disabled=true;try{draw(await call('confirm',{challenge:once}))}catch{await refresh()}});
-$('revoke').addEventListener('click',async()=>{challenge=null;try{draw(await call('revoke',{}))}catch{await refresh()}});
+$('revoke').addEventListener('click',async()=>{challenge=null;exportChallenge=null;try{draw(await call('revoke',{}))}catch{await refresh()}});
+$('export-prepare').addEventListener('click',async()=>{$('export-prepare').disabled=true;try{const p=await call('export-prepare',{});exportChallenge=p.challenge;await refresh()}catch{await refresh()}});
+$('export-confirm').addEventListener('click',async()=>{const once=exportChallenge;exportChallenge=null;$('export-confirm').disabled=true;try{draw(await call('export-confirm',{challenge:once}))}catch{await refresh()}});
 refresh();setInterval(refresh,500);

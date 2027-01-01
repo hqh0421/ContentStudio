@@ -138,6 +138,23 @@ fn plain_components(path:&Path)->io::Result<()>{
     }
     Ok(())
 }
+// Pin the directory chain from the drive root downward, denying both reparse
+// attributes and rename/delete sharing while the fixture performs native I/O.
+fn lock_directory_chain(path:&Path)->io::Result<Vec<fs::File>>{
+    use std::path::{Component,Prefix};
+    require(matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_))),"local drive path required")?;
+    let mut chain:Vec<&Path>=path.ancestors().collect();chain.reverse();
+    let mut locks=Vec::new();
+    for p in chain{
+        if p.parent().is_none()&&!p.has_root(){continue}
+        let f=fs::OpenOptions::new().access_mode(0x80).share_mode(3).custom_flags(0x02200000).open(p)?;
+        let mut info:FileInfo=unsafe{zeroed()};
+        unsafe{check(GetFileInformationByHandle(f.as_raw_handle().cast(),&mut info),"directory identity")?;}
+        require(info.attrs&0x10!=0&&info.attrs&BAD_ATTR==0,"directory reparse denied")?;
+        locks.push(f);
+    }
+    Ok(locks)
+}
 fn exact_file(path:&Path,max:u64)->io::Result<Vec<u8>>{
     plain_components(path)?;
     let f=fs::OpenOptions::new().read(true).share_mode(1).custom_flags(0x00200000).open(path)?;
@@ -153,11 +170,17 @@ fn create_new(path:&Path,bytes:&[u8])->io::Result<()>{
     let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path)?;
     f.write_all(bytes)?;f.sync_all()
 }
-fn validate_root(root:&Path)->io::Result<()>{
-    plain_components(root)?;
-    require(root.is_dir()&&root.file_name().and_then(|x|x.to_str())==Some("workspace"),"invalid fixture workspace")?;
+fn root_shape(root:&Path)->io::Result<()>{
+    require(root.is_absolute()&&root.file_name().and_then(|x|x.to_str())==Some("workspace"),"invalid fixture workspace")?;
     let parent=root.parent().ok_or_else(||io::Error::other("missing preview root"))?;
     require(parent.file_name().and_then(|x|x.to_str()).map(|n|n.starts_with("cs-operation-preview-")||n.starts_with("cs-operation-http-")).unwrap_or(false),"outside isolated preview")?;
+    require(!root.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir)),"invalid fixture path")?;
+    Ok(())
+}
+fn validate_root(root:&Path)->io::Result<()>{
+    root_shape(root)?;
+    plain_components(root)?;
+    require(root.is_dir(),"invalid fixture workspace")?;
     require(exact_file(&root.join("fixture-input.txt"),4096)?==APPROVED,"input scope mismatch")?;
     require(exact_file(&root.join("fixture-private.txt"),4096)?==PRIVATE,"private canary mismatch")?;
     Ok(())
@@ -214,7 +237,7 @@ fn child_environment(profile:&Path)->io::Result<Vec<u16>>{
     vars.sort_by_key(|v|v.to_ascii_uppercase());
     Ok(vars.iter().flat_map(|s|wide(s)).chain(Some(0)).collect())
 }
-fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&AtomicBool)->io::Result<()>{
+fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&AtomicBool)->io::Result<Vec<u8>>{
     let child_ws=profile.join("cs-operation-workspace");
     require(!child_ws.exists(),"private output already exists")?;
     let job=handle(unsafe{CreateJobObjectW(null_mut(),null())},"job")?;
@@ -259,9 +282,11 @@ fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&Atomic
     let mut code=1;unsafe{check(GetExitCodeProcess(child.0,&mut code),"exit status")?;}
     drop(job);
     require(code==0,"AppContainer fixture failed")?;
-    require(exact_file(&child_ws.join("result.txt"),4096)?==RESULT,"private fixture output missing")?;
+    let _output_locks=lock_directory_chain(&child_ws)?;
+    let raw=exact_file(&child_ws.join("result.txt"),4096)?;
+    require(raw==RESULT,"private fixture output missing")?;
     require(exact_file(private,4096)?==PRIVATE,"private canary modified")?;
-    Ok(())
+    Ok(raw)
 }
 fn remove_stage(stage:&Path)->io::Result<()>{
     // No recursive removal; only these two files in the new owned stage.
@@ -272,9 +297,12 @@ fn remove_stage(stage:&Path)->io::Result<()>{
     }
     fs::remove_dir(stage)
 }
-fn host(root:&Path)->io::Result<()> {
-    require(token_flag(20)?==0,"elevated host refused")?;
+fn host(root:&Path,nonce:Option<&str>)->io::Result<()> {
+    require(token_flag(20)?==0&&token_flag(29)?==0,"nonordinary host refused")?;
+    root_shape(root)?;
+    let _root_locks=lock_directory_chain(root)?;
     validate_root(root)?;
+    if let Some(n)=nonce {require(valid_nonce(n)&& !quarantine(root,n).exists(),"invalid output scope")?;}
     let random=crate::bridge_token()?;
     let name=format!("CSQA-{}",&random[..32]);let stage=root.join(format!("cs-os-job-{}",&random[..32]));
     // Accept cancellation or EOF from the trusted Node host; no command strings.
@@ -294,7 +322,7 @@ fn host(root:&Path)->io::Result<()> {
         let hr=unsafe{CreateAppContainerProfile(w.as_ptr(),w.as_ptr(),w.as_ptr(),null_mut(),0,&mut sid)};
         if hr!=0{return Err(io::Error::other(format!("profile HRESULT {hr:#x}")))}
         let profile=sid_text(sid).and_then(|s|profile_path(&s)).ok();
-        let run=std::panic::catch_unwind(||->io::Result<()>{
+        let run=std::panic::catch_unwind(||->io::Result<Vec<u8>>{
             let profile=profile.as_ref().ok_or_else(||io::Error::other("profile location unavailable"))?;
             require(profile.is_absolute()&&profile.is_dir(),"invalid profile location")?;
             let text=sid_text(sid)?;
@@ -316,15 +344,65 @@ fn host(root:&Path)->io::Result<()> {
     })();
     let cleaned=remove_stage(&stage);
     cleaned?;
-    result?;
+    let raw=result?;
     require(!cancel.load(Ordering::SeqCst),"cancelled before receipt")?;
+    if let Some(n)=nonce {
+        let q=quarantine(root,n);
+        create_new(&q,&raw)?;
+        if cancel.load(Ordering::SeqCst){
+            require(exact_file(&q,4096)?==RESULT,"quarantine changed")?;
+            fs::remove_file(&q)?;
+            return Err(io::Error::other("cancelled before receipt"))
+        }
+    }
     emit(r#"{"event":"result","result":{"status":"SUCCESS","response":"这是固定合成回答。没有调用真实模型。","usage":{"input_tokens":7,"output_tokens":3}}}"#)
 }
 pub fn run(args:&[String],child:bool)->i32{
     let result=if child&&args.len()==3 {
         run_child(Path::new(&args[0]),Path::new(&args[1]),Path::new(&args[2]))
-    }else if !child&&args.len()==1 {
-        host(Path::new(&args[0]))
+    }else if !child&&(args.len()==1||args.len()==2) {
+        host(Path::new(&args[0]),args.get(1).map(String::as_str))
     }else{Err(io::Error::other("invalid isolated fixture arguments"))};
     if let Err(e)=result {eprintln!("Synthetic OS fixture failed: {e}");2}else{0}
+}
+
+
+// The first file exchange slice handles only the fixed synthetic result under
+// the owned preview workspace. No user-selected arbitrary path or vendor output.
+fn valid_nonce(n:&str)->bool{n.len()==32&&n.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
+fn quarantine(root:&Path,n:&str)->PathBuf{root.join(format!("cs-output-{n}.txt"))}
+fn destination(root:&Path,n:&str)->PathBuf{root.join(format!("cs-export-{n}.txt"))}
+fn validate_exchange(root:&Path,n:&str)->io::Result<Vec<u8>>{
+    require(token_flag(20)?==0&&token_flag(29)?==0,"nonordinary host refused")?;
+    require(valid_nonce(n),"invalid output scope")?;
+    validate_root(root)?;
+    let raw=exact_file(&quarantine(root,n),4096)?;
+    require(raw==RESULT,"quarantine bytes invalid")?;
+    require(!destination(root,n).exists(),"destination conflict")?;
+    Ok(raw)
+}
+fn export_fixture(root:&Path,n:&str)->io::Result<()>{
+    root_shape(root)?;
+    let _locks=lock_directory_chain(root)?;
+    let raw=validate_exchange(root,n)?;
+    create_new(&destination(root,n),&raw)?;
+    require(exact_file(&destination(root,n),4096)?==raw,"export verification failed")
+}
+fn confirm_export(root:&Path,n:&str)->io::Result<bool>{
+    root_shape(root)?;
+    let _locks=lock_directory_chain(root)?;
+    let raw=validate_exchange(root,n)?;
+    require(!root.display().to_string().chars().any(|c|c.is_control()),"invalid display path")?;
+    #[link(name="user32")]
+    extern "system" {fn MessageBoxW(hwnd:H,text:*const u16,caption:*const u16,kind:D)->i32;}
+    let title=wide("ContentStudio - 合成文件导出确认");
+    let text=wide(format!("仅导出本次合成预览结果？\n\n目标：{}\n大小：{} 字节\nSHA-256：fdf8bc44feb0dbf9f5c461d716580e810a184ab843eeb4059ec5134554986593\n不会覆盖既有文件。这是独立于执行授权的导出确认。\n不涉及真实用户或厂商文件。",destination(root,n).display(),raw.len()));
+    // MB_YESNO + question + default No + foreground.
+    Ok(unsafe{MessageBoxW(null_mut(),text.as_ptr(),title.as_ptr(),0x00000004|0x00000020|0x00000100|0x00010000)}==6)
+}
+pub fn exchange(args:&[String],confirm:bool)->i32{
+    if args.len()!=2{return 2}
+    let root=Path::new(&args[0]);let n=&args[1];
+    if confirm {match confirm_export(root,n){Ok(true)=>0,_=>2}}
+    else {match export_fixture(root,n){Ok(())=>0,Err(e)=>{eprintln!("Synthetic export unavailable: {e}");2}}}
 }

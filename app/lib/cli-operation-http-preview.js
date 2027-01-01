@@ -12,6 +12,7 @@ import {createCliOperationPreview} from './cli-operation-preview-candidate.js';
 import {createCliChatBindingCandidate} from './cli-chat-durable-binding-candidate.js';
 import {createPublicCliJobRegistry} from './cli-public-job-registry-candidate.js';
 import {isDesktopHttpRequest,resolveLocalRunnerWorkspace} from './native-http-boundary.js';
+import {createSyntheticFileExchange} from './cli-file-exchange-preview-candidate.js';
 
 const FIXTURE_PROMPT='演示公开回答、模拟工具事件及本地任务回执；不调用真实 CLI、模型或网络。';
 const ANSWER='这是固定合成回答。没有调用真实模型。';
@@ -57,7 +58,7 @@ async function jsonBody(req){
   return body;
 }
 
-export function createSyntheticOperationHttp({db,workspace,confirmNative,fixtureBinary=process.execPath,sandboxHelper=null}={}){
+export function createSyntheticOperationHttp({db,workspace,confirmNative,confirmExportNative=null,fixtureBinary=process.execPath,sandboxHelper=null}={}){
   if(!db||typeof confirmNative!=='function')throw Error('Trusted synthetic host required');
   const root=resolveLocalRunnerWorkspace(workspace);
   const osMode=sandboxHelper!==null;
@@ -104,6 +105,7 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,fixture
     executionBoundary:osMode?'windows-appcontainer':'synthetic-node-only',inputSha256:osMode?approvedDigest:null});
   let phase='idle',challenge=null,ref=null,handle=null,disposed=false;
   const children=new Set();
+  const exchange=osMode&&typeof confirmExportNative==='function'?createSyntheticFileExchange({root,helper:binary,confirmNative:confirmExportNative}):null;
   let closing=null;
   function stopChild(child){
     if(!children.has(child))return;
@@ -117,7 +119,7 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,fixture
           spec.request.workspace===root&&spec.request.model==='fixture-model'&&spec.request.effort==='medium'&&
           spec.request.jobId===request.jobId&&store.status(binding).status==='claimed'){
         lookupIdentity('agy');
-        const child=spawn(binary,osMode?['--run-cli-os-operation-fixture',root]:['-e',fixtureScript],
+        const child=spawn(binary,osMode?['--run-cli-os-operation-fixture',root,...(exchange?[exchange.nonce]:[])]:['-e',fixtureScript],
           {cwd:root,env,shell:false,windowsHide:true,stdio:[osMode?'pipe':'ignore','pipe','pipe']});
         child.stdin?.on('error',()=>{});
         children.add(child);child.once('close',()=>children.delete(child));return child;
@@ -130,9 +132,10 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,fixture
       try{snapshot=handle.read();if(snapshot.status!=='running')phase=snapshot.status;}
       catch{handle=null;phase='revoked';}
     }
-    return {phase,summary,snapshot};
+    return {phase,summary,snapshot,export:exchange?.state(phase==='done'&&children.size===0)??null};
   }
-  function revoke(){challenge=null;ref=null;flow.revoke();handle=null;phase='revoked';}
+  function done(){return state().phase==='done'&&children.size===0;}
+  function revoke(){challenge=null;ref=null;exchange?.revoke();flow.revoke();handle=null;phase='revoked';}
   const server=createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','same-origin');
@@ -148,9 +151,17 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,fixture
       return res.end(fs.readFileSync(path.join(publicDir,file)));
     }
     if(req.method==='GET'&&req.url==='/api/operation/state')return send(res,200,state());
-    if(req.method!=='POST'||!['/api/operation/prepare','/api/operation/confirm','/api/operation/revoke','/api/operation/cancel'].includes(req.url))return denied(res);
+    if(req.method!=='POST'||!['/api/operation/prepare','/api/operation/confirm','/api/operation/revoke','/api/operation/cancel','/api/operation/export-prepare','/api/operation/export-confirm'].includes(req.url))return denied(res);
     try{
       const body=await jsonBody(req);
+      if(req.url==='/api/operation/export-prepare'){
+        if(!exchange||Object.keys(body).length)return denied(res);
+        return send(res,200,exchange.prepare(done()));
+      }
+      if(req.url==='/api/operation/export-confirm'){
+        if(!exchange||Object.keys(body).join(',')!=='challenge')return denied(res);
+        await exchange.confirm(body.challenge,done);return send(res,200,state());
+      }
       if(req.url==='/api/operation/prepare'){
         if(phase!=='idle'||Object.keys(body).length)return denied(res);
         ref=flow.prepare(scope,request);challenge=token();phase='prepared';
@@ -181,7 +192,7 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,fixture
         child.once('close',resolve);stopChild(child);
       }));
       server.close();server.closeIdleConnections();
-      closing=Promise.all(waits);return closing;
+      closing=Promise.all(waits).then(()=>exchange?.cleanup());return closing;
     },
   });
 }
