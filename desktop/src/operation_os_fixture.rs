@@ -189,8 +189,10 @@ fn emit(line:&str)->io::Result<()>{
     let out=io::stdout();let mut w=out.lock();
     writeln!(w,"{line}")?;w.flush()
 }
-fn run_child(stage:&Path,profile:&Path,private:&Path)->io::Result<()>{
+fn run_child(stage:&Path,profile:&Path,private:&Path,selected:&[String])->io::Result<()>{
+
     require(token_flag(29)?==1&&capability_count()?==0,"child is not zero-capability AppContainer")?;
+    child_selected(stage,selected)?;
     require(std::env::var_os("CS_SECRET_CANARY").is_none(),"inherited parent variable")?;
     require(fs::read(stage.join("approved.txt"))?==APPROVED,"staged input mismatch")?;
     require(fs::read(private).is_err_and(|e|e.kind()==io::ErrorKind::PermissionDenied),"private read not denied")?;
@@ -237,7 +239,7 @@ fn child_environment(profile:&Path)->io::Result<Vec<u16>>{
     vars.sort_by_key(|v|v.to_ascii_uppercase());
     Ok(vars.iter().flat_map(|s|wide(s)).chain(Some(0)).collect())
 }
-fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&AtomicBool)->io::Result<Vec<u8>>{
+fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&AtomicBool,selected:&[Selected])->io::Result<Vec<u8>>{
     let child_ws=profile.join("cs-operation-workspace");
     require(!child_ws.exists(),"private output already exists")?;
     let job=handle(unsafe{CreateJobObjectW(null_mut(),null())},"job")?;
@@ -255,7 +257,9 @@ fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&Atomic
     si.startup.size=size_of::<StartupEx>() as D;si.list=attr.raw;
     si.startup.flags=0x100;si.startup.stdin=input.0;si.startup.stdout=out.0;si.startup.stderr=err.0;
     let mut pi:ProcessInfo=unsafe{zeroed()};
-    let mut line=wide(format!("{} --cli-os-operation-fixture-child {} {} {}",quoted(exe),quoted(stage),quoted(&child_ws),quoted(private)));
+    let mut command=format!("{} --cli-os-operation-fixture-child {} {} {}",quoted(exe),quoted(stage),quoted(&child_ws),quoted(private));
+    for (i,s) in selected.iter().enumerate(){command.push_str(&format!(" selected-{i}.input {} {}",quoted(&s.source),s.hash));}
+    let mut line=wide(command);
     let cwd=wide(stage);let app=wide(exe);let mut env=child_environment(profile)?;
     require(!cancel.load(Ordering::SeqCst),"cancelled before launch")?;
     unsafe{check(CreateProcessW(app.as_ptr(),line.as_mut_ptr(),null_mut(),null_mut(),1,
@@ -288,7 +292,8 @@ fn launch(stage:&Path,exe:&Path,profile:&Path,private:&Path,sid:H,cancel:&Atomic
     require(exact_file(private,4096)?==PRIVATE,"private canary modified")?;
     Ok(raw)
 }
-fn remove_stage(stage:&Path)->io::Result<()>{
+fn remove_stage(stage:&Path,count:usize)->io::Result<()>{
+    for i in 0..count {let p=stage.join(format!("selected-{i}.input"));if p.exists(){plain_components(&p)?;fs::remove_file(p)?;}}
     // No recursive removal; only these two files in the new owned stage.
     plain_components(stage)?;
     for f in ["ContentStudio.exe","approved.txt"] {
@@ -297,7 +302,7 @@ fn remove_stage(stage:&Path)->io::Result<()>{
     }
     fs::remove_dir(stage)
 }
-fn host(root:&Path,nonce:Option<&str>)->io::Result<()> {
+fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
     require(token_flag(20)?==0&&token_flag(29)?==0,"nonordinary host refused")?;
     root_shape(root)?;
     let _root_locks=lock_directory_chain(root)?;
@@ -317,6 +322,7 @@ fn host(root:&Path,nonce:Option<&str>)->io::Result<()> {
         // Copy only the exact bound fixture, no directory scan or user file export.
         create_new(&stage.join("approved.txt"),&exact_file(&root.join("fixture-input.txt"),4096)?)?;
         require(exact_file(&stage.join("approved.txt"),4096)?==APPROVED,"staged bytes drifted")?;
+        for (i,s) in selected.iter().enumerate(){let p=stage.join(format!("selected-{i}.input"));create_new(&p,&s.bytes)?;require(sha256(&exact_file(&p,65536)?)?==s.hash,"selected snapshot drifted")?;}
         require(!cancel.load(Ordering::SeqCst),"cancelled before profile")?;
         let w=wide(&name);let mut sid=null_mut();
         let hr=unsafe{CreateAppContainerProfile(w.as_ptr(),w.as_ptr(),w.as_ptr(),null_mut(),0,&mut sid)};
@@ -329,7 +335,8 @@ fn host(root:&Path,nonce:Option<&str>)->io::Result<()> {
             acl(&stage,&["/grant",&format!("*{text}:RX")])?;
             acl(&exe,&["/grant",&format!("*{text}:RX")])?;
             acl(&stage.join("approved.txt"),&["/grant",&format!("*{text}:R")])?;
-            launch(&stage,&exe,profile,&root.join("fixture-private.txt"),sid,&cancel)
+            for i in 0..selected.len(){acl(&stage.join(format!("selected-{i}.input")),&["/grant",&format!("*{text}:R")])?;}
+            launch(&stage,&exe,profile,&root.join("fixture-private.txt"),sid,&cancel,selected)
         }).unwrap_or_else(|_|Err(io::Error::other("fixture failed")));
         unsafe{FreeSid(sid)};
         let mut deleted=false;
@@ -342,7 +349,7 @@ fn host(root:&Path,nonce:Option<&str>)->io::Result<()> {
         eprintln!("CS_OS_FIXTURE_PROFILE_REMOVED");
         run
     })();
-    let cleaned=remove_stage(&stage);
+    let cleaned=remove_stage(&stage,selected.len());
     cleaned?;
     let raw=result?;
     require(!cancel.load(Ordering::SeqCst),"cancelled before receipt")?;
@@ -358,10 +365,10 @@ fn host(root:&Path,nonce:Option<&str>)->io::Result<()> {
     emit(r#"{"event":"result","result":{"status":"SUCCESS","response":"这是固定合成回答。没有调用真实模型。","usage":{"input_tokens":7,"output_tokens":3}}}"#)
 }
 pub fn run(args:&[String],child:bool)->i32{
-    let result=if child&&args.len()==3 {
-        run_child(Path::new(&args[0]),Path::new(&args[1]),Path::new(&args[2]))
+    let result=if child&&args.len()>=3 {
+        run_child(Path::new(&args[0]),Path::new(&args[1]),Path::new(&args[2]),&args[3..])
     }else if !child&&(args.len()==1||args.len()==2) {
-        host(Path::new(&args[0]),args.get(1).map(String::as_str))
+        host(Path::new(&args[0]),args.get(1).map(String::as_str),&[])
     }else{Err(io::Error::other("invalid isolated fixture arguments"))};
     if let Err(e)=result {eprintln!("Synthetic OS fixture failed: {e}");2}else{0}
 }
@@ -405,4 +412,116 @@ pub fn exchange(args:&[String],confirm:bool)->i32{
     let root=Path::new(&args[0]);let n=&args[1];
     if confirm {match confirm_export(root,n){Ok(true)=>0,_=>2}}
     else {match export_fixture(root,n){Ok(())=>0,Err(e)=>{eprintln!("Synthetic export unavailable: {e}");2}}}
+}
+
+// Separate synthetic import proof, never reachable from normal desktop/agent dispatch.
+#[link(name="bcrypt")]
+extern "system" {
+    fn BCryptOpenAlgorithmProvider(h:*mut H,alg:*const u16,implementation:*const u16,flags:D)->i32;
+    fn BCryptCloseAlgorithmProvider(h:H,flags:D)->i32;
+    fn BCryptHash(h:H,secret:*const u8,secret_len:D,input:*const u8,input_len:D,output:*mut u8,output_len:D)->i32;
+}
+fn sha256(bytes:&[u8])->io::Result<String>{
+    let mut h=null_mut();let mut digest=[0u8;32];
+    let status=unsafe{BCryptOpenAlgorithmProvider(&mut h,wide("SHA256").as_ptr(),wide("Microsoft Primitive Provider").as_ptr(),0)};
+    require(status==0&&!h.is_null(),"SHA256 provider unavailable")?;
+    let status=unsafe{BCryptHash(h,null(),0,bytes.as_ptr(),bytes.len() as D,digest.as_mut_ptr(),32)};
+    unsafe{BCryptCloseAlgorithmProvider(h,0);}
+    require(status==0,"SHA256 unavailable")?;
+    Ok(digest.iter().map(|x|format!("{x:02x}")).collect())
+}
+struct Selected {source:PathBuf,proof:String,hash:String,bytes:Vec<u8>}
+fn selected_name(name:&str)->io::Result<()>{
+    require(!name.is_empty()&&name.len()<=160,"invalid selection length")?;
+    let parts:Vec<&str>=name.split('/').collect();
+    require(parts.len()<=4,"selection depth exceeded")?;
+    for part in &parts {
+        require(!part.is_empty()&&part.len()<=64&&part.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'|b'.'))&&!part.starts_with('.')&&!part.ends_with('.'),"invalid selection component")?;
+        let base=part.split('.').next().unwrap().to_ascii_uppercase();
+        require(!matches!(base.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CLOCK$")&&!(base.len()==4&&(base.starts_with("COM")||base.starts_with("LPT"))&&base.as_bytes()[3].is_ascii_digit()),"device path denied")?;
+    }
+    let last=parts.last().unwrap();
+    require(last.starts_with("sample-")&&(last.ends_with(".txt")||last.ends_with(".md")),"only synthetic TXT/MD samples allowed")
+}
+fn selected_file(root:&Path,name:&str)->io::Result<Selected>{
+    selected_name(name)?;
+    let source=root.join("selected").join(name);
+    let _locks=lock_directory_chain(source.parent().ok_or_else(||io::Error::other("selection parent"))?)?;
+    let f=fs::OpenOptions::new().read(true).share_mode(1).custom_flags(0x00200000).open(&source)?;
+    let mut info:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(f.as_raw_handle().cast(),&mut info),"selection identity")?;}
+    let size=(u64::from(info.size_hi)<<32)|u64::from(info.size_lo);
+    require(info.attrs&(BAD_ATTR|0x10|0x40)==0&&info.links==1&&size>0&&size<=65536,"selection file identity rejected")?;
+    let mut bytes=Vec::with_capacity(size as usize);
+    (&f).take(65537).read_to_end(&mut bytes)?;
+    require(bytes.len() as u64==size&&bytes.starts_with(b"CS_SYNTHETIC_IMPORT_V1\n")&&std::str::from_utf8(&bytes).is_ok(),"invalid synthetic sample bytes")?;
+    let hash=sha256(&bytes)?;
+    // Bind the exact absolute selection and root object as well as the file handle.
+    let root_locks=lock_directory_chain(root)?;
+    let root_handle=root_locks.last().ok_or_else(||io::Error::other("root identity unavailable"))?;
+    let mut root_info:FileInfo=unsafe{zeroed()};
+    unsafe{check(GetFileInformationByHandle(root_handle.as_raw_handle().cast(),&mut root_info),"root identity")?;}
+    let root_pin=sha256(format!("{}|{:08x}|{:08x}{:08x}",root.display(),root_info.volume,root_info.index_hi,root_info.index_lo).as_bytes())?;
+    let proof=format!("{name}|{:08x}|{:08x}{:08x}|{size}|{hash}|{root_pin}",info.volume,info.index_hi,info.index_lo);
+    Ok(Selected{source,proof,hash,bytes})
+}
+fn selected_list(root:&Path,args:&[String],verify:bool)->io::Result<Vec<Selected>>{
+    require((1..=4).contains(&args.len()),"select one to four samples")?;
+    let mut all=Vec::new();let mut names=std::collections::HashSet::new();
+    for arg in args {
+        let name=if verify {arg.split('|').next().unwrap_or("")}else{arg};
+        require(names.insert(name.to_ascii_lowercase()),"duplicate selection")?;
+        let selected=selected_file(root,name)?;
+        require(!verify||selected.proof==*arg,"approved file identity or digest changed")?;
+        all.push(selected);
+    }
+    Ok(all)
+}
+fn import_root(root:&Path)->io::Result<()>{
+    root_shape(root)?;
+    require(root.parent().and_then(Path::file_name).and_then(OsStr::to_str).is_some_and(|n|n.starts_with("cs-operation-preview-import-")),"isolated synthetic import root required")?;
+    require(!root.display().to_string().chars().any(|c|c.is_control()||c=='"'),"invalid root display")?;
+    require(token_flag(20)?==0&&token_flag(29)?==0,"nonordinary host refused")
+}
+pub fn import_selection(args:&[String],mode:&str)->i32{
+    let result=(||->io::Result<()>{
+        require(args.len()>=2,"missing explicit selection")?;
+        let root=Path::new(&args[0]);
+        import_root(root)?;
+        let _locks=lock_directory_chain(root)?;
+        validate_root(root)?;
+        let selections=selected_list(root,&args[1..],mode!="--inspect-cli-os-import-fixture")?;
+        match mode {
+            "--inspect-cli-os-import-fixture"=>{
+                for s in selections{emit(&s.proof)?;} Ok(())
+            },
+            "--confirm-cli-os-import-preview"=>{
+                #[link(name="user32")]
+                extern "system" {fn MessageBoxW(hwnd:H,text:*const u16,caption:*const u16,kind:D)->i32;}
+                let mut prompt=String::from("确认选定的合成测试文件导入，不涉及真实用户文件。\n\n");
+                for s in &selections{
+                    prompt.push_str(&format!("{}\n{} bytes\nSHA256 {}\nIdentity {}\n\n",s.source.display(),s.bytes.len(),s.hash,s.proof));
+                }
+                prompt.push_str("只读暂存经确认的文件快照，不授予原目录访问权限。");
+                require(unsafe{MessageBoxW(null_mut(),wide(prompt).as_ptr(),wide("ContentStudio - 合成文件导入确认").as_ptr(),0x00000004|0x00000020|0x00000100|0x00010000)}==6,"import not confirmed")
+            },
+            // This low-level test primitive is not human consent. No normal app route invokes it.
+            "--run-cli-os-import-fixture"=>host(root,None,&selections),
+            _=>Err(io::Error::other("unsupported import mode"))
+        }
+    })();
+    match result{Ok(())=>0,Err(e)=>{eprintln!("Synthetic import unavailable: {e}");2}}
+}
+fn child_selected(stage:&Path,args:&[String])->io::Result<()>{
+    require(args.len()%3==0&&args.len()<=12,"invalid child selected list")?;
+    for (i,chunk) in args.chunks(3).enumerate(){
+        let file=stage.join(format!("selected-{i}.input"));
+        require(chunk[0]==format!("selected-{i}.input"),"invalid staged filename")?;
+        let bytes=fs::read(&file)?;
+        require(bytes.len()<=65536&&sha256(&bytes)?==chunk[2],"staged selected SHA mismatch")?;
+        require(fs::OpenOptions::new().write(true).open(&file).is_err_and(|e|e.kind()==io::ErrorKind::PermissionDenied),"selected stage not readonly")?;
+        require(fs::read(Path::new(&chunk[1])).is_err_and(|e|e.kind()==io::ErrorKind::PermissionDenied),"selected original access not denied")?;
+    }
+    if !args.is_empty(){eprintln!("CS_OS_IMPORT_VERIFIED {}",args.len()/3);}
+    Ok(())
 }

@@ -273,6 +273,10 @@ fn main() {
         #[cfg(windows)] {std::process::exit(operation_os_fixture::exchange(&args[2..],args[1]=="--confirm-cli-os-export-preview"));}
         #[cfg(not(windows))] {std::process::exit(2);}
     }
+    if matches!(args.get(1).map(String::as_str),Some("--inspect-cli-os-import-fixture")|Some("--confirm-cli-os-import-preview")|Some("--run-cli-os-import-fixture")){
+        #[cfg(windows)] {std::process::exit(operation_os_fixture::import_selection(&args[2..],&args[1]));}
+        #[cfg(not(windows))] {std::process::exit(2);}
+    }
     if args.get(1).map(String::as_str) == Some("--cli-operation-preview") {
         std::process::exit(run_cli_operation_preview(&args[2..]));
     }
