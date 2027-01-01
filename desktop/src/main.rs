@@ -195,10 +195,14 @@ fn open_desktop_window(url: &str, data_dir: &Path) -> Option<Child> {
 }
 
 mod enrollment_confirmation;
+mod operation_confirmation;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     // Dedicated mode never starts the workbench, bridge, CLI, or a browser.
+    if args.get(1).map(String::as_str) == Some("--confirm-cli-operation-preview") {
+        std::process::exit(operation_confirmation::run(&args[2..]));
+    }
     if args.get(1).map(String::as_str) == Some("--confirm-cli-enrollment") {
         std::process::exit(enrollment_confirmation::run(&args[2..]));
     }
