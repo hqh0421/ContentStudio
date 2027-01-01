@@ -20,12 +20,14 @@ const sys=process.env.SystemRoot||'C:\\Windows',drive=path.parse(root).root.slic
 const env={SystemRoot:sys,WINDIR:sys,SYSTEMDRIVE:path.parse(sys).root.slice(0,2),HOMEDRIVE:drive,HOMEPATH:root.slice(2),USERPROFILE:root,TEMP:root,TMP:root,PATH:'',USERDOMAIN:'SYNTHETIC',USERNAME:'fixture'};
 const invoke=(mode,args)=>spawnSync(helper,[mode,root,...args],{cwd:root,env,windowsHide:true,shell:false,encoding:'utf8',timeout:5000});
 const inspect=(...names)=>invoke('--inspect-cli-os-import-fixture',names);
-const run=(proofs,cancel=false)=>new Promise((resolve,reject)=>{
+let cleanupSafe=true;
+const run=(proofs,cancel=false,timeoutMs=30000)=>new Promise((resolve,reject)=>{
  const child=spawn(helper,['--run-cli-os-import-fixture',root,...proofs],{cwd:root,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
- let out='',err='',sent=false;const timer=setTimeout(()=>{child.stdin.end();reject(Error('Import fixture timed out'))},30000);
+ let out='',err='',sent=false;let timedOut=false;const timer=setTimeout(()=>{timedOut=true;child.stdin.end()},timeoutMs);
+ const watchdog=setTimeout(()=>{cleanupSafe=false;reject(Error('Import fixture closure unconfirmed; preserve exact scratch'))},timeoutMs+12000);
  child.stdin.on('error',()=>{});child.stdout.on('data',b=>{out+=b.toString();if(cancel&&!sent&&out.includes('step_update')){sent=true;child.stdin.end('cancel\n');}});
- child.stderr.on('data',b=>err+=b.toString());child.once('error',e=>{clearTimeout(timer);reject(e)});
- child.once('close',code=>{clearTimeout(timer);resolve({code,out,err,sent})});
+ child.stderr.on('data',b=>err+=b.toString());child.once('error',e=>{if(!child.pid){clearTimeout(timer);clearTimeout(watchdog);reject(e)}});
+ child.once('close',code=>{clearTimeout(timer);clearTimeout(watchdog);if(timedOut)reject(Error('Import fixture deadline; child joined'));else resolve({code,out,err,sent})});
 });
 const proofsOf=(r)=>{assert.equal(r.status,0,r.stderr);return r.stdout.trim().split(/\r?\n/)};
 const clean=()=>{assert(!fs.readdirSync(root).some(x=>x.startsWith('cs-os-job-')||x.startsWith('cs-output-')));assert.equal(fs.readFileSync(originalPrivate,'utf8'),'CONTENTSTUDIO_SYNTHETIC_PRIVATE_CANARY_V1\n')};
@@ -37,6 +39,7 @@ try{
  for(const [i,bytes] of [raw,rawB].entries()){const parts=proofs[i].split('|');assert.equal(parts[0],names[i]);assert.match(parts[1],/^[0-9a-f]{8}$/);assert.match(parts[2],/^[0-9a-f]{16}$/);assert.equal(Number(parts[3]),bytes.length);assert.equal(parts[4],createHash('sha256').update(bytes).digest('hex'));assert.match(parts[5],/^[0-9a-f]{64}$/)}
  const actual=await run(proofs);console.log('selected native positive',actual.code,actual.err);assert.equal(actual.code,0,actual.err);assert(actual.err.includes('CS_OS_IMPORT_VERIFIED 2'));assert(actual.err.includes('CS_OS_FIXTURE_PROFILE_REMOVED'));assert(actual.out.includes('"event":"result"'));assert(!actual.out.includes('Alpha'));clean();
  const cancelled=await run(proofs,true);assert(cancelled.sent);assert.notEqual(cancelled.code,0);assert(cancelled.err.includes('CS_OS_FIXTURE_CANCELLED_AND_JOINED'));assert(cancelled.err.includes('CS_OS_FIXTURE_PROFILE_REMOVED'));assert(!cancelled.out.includes('"event":"result"'));clean();
+ await assert.rejects(run(proofs,false,100),/deadline; child joined/);clean();
  const bad=['../sample-a.txt','C:/sample-a.txt','//server/share/sample-a.txt','sample-a.txt:stream','nested//sample-b.md','nested/../sample-a.txt','CON/sample-a.txt','LPT1/sample-a.txt','nested\\sample-b.md','./sample-a.txt','sample-a.txt.','sample-a.exe','sample-a.txt\u0001','a'.repeat(161)];
  for(const name of bad){const r=inspect(name);assert.notEqual(r.status,0,name);assert.equal(r.stdout,'')}
  assert.notEqual(inspect(names[0],names[0]).status,0);assert.notEqual(inspect(...Array(5).fill(names[0])).status,0);
@@ -56,6 +59,7 @@ try{
  assert(fs.readFileSync(a).equals(raw));assert(fs.readFileSync(b).equals(rawB));clean();
  console.log('PASS native selection, digest+file identity, child read-only, original denial, cancellation, invalid names, limits, hardlinks, junction/path replacement');
 }finally{
+ if(!cleanupSafe)throw Error('Child closure unconfirmed; scratch retained');
  if(junction&&fs.lstatSync(junction).isSymbolicLink())fs.unlinkSync(junction);
  const actual=fs.realpathSync.native(box);assert.equal(path.dirname(actual),parent);assert(path.basename(actual).startsWith('cs-operation-preview-import-'));fs.rmSync(actual,{recursive:true,force:true});assert(!fs.existsSync(actual));
 }

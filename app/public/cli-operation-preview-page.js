@@ -15,7 +15,7 @@ function draw(state){
    $('export-spec').replaceChildren(...detail.flatMap(([k,v])=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=k;b.textContent=String(v);return[a,b]}));
    $('export-prepare').disabled=output.phase!=='ready';
    $('export-confirm').disabled=output.phase!=='prepared'||!exportChallenge;
-   $('export-status').textContent=({idle:'等待执行完成和隔离结果认证。',ready:'结果在隔离区，尚未导出。',prepared:'待独立原生确认，尚未导出。',confirming:'等待 Windows 确认（默认拒绝）。',exported:'合成结果已导出，未覆盖既有文件。',blocked:'未批准或导出结果未确认，不自动重试。',revoked:'导出授权已撤销。'})[output.phase]||'导出不可用。';
+   $('export-status').textContent=({idle:'等待执行完成和隔离结果认证。',ready:'结果在隔离区，尚未导出。',prepared:'待独立原生确认，尚未导出。',confirming:'等待 Windows 确认（默认拒绝）。',exported:'合成结果已导出，未覆盖既有文件。',blocked:'未批准或导出结果未确认，不自动重试。',revoked:'导出授权已撤销。'})[output.phase]||({exported_cleanup_pending:'合成文件已导出，但隔离区清理未确认；不会重复导出。',revoked_cleanup_pending:'授权已撤销，但隔离区清理未确认。'})[output.phase]||'导出不可用。';
  }
 
  const fields=[['协议示例','AGY 合成事件'],['模型',x.model],['推理档位',x.effort],['工作目录',x.workspace],

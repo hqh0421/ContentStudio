@@ -38,6 +38,7 @@ extern "system" {
     fn DuplicateHandle(from:H,handle:H,to:H,dup:*mut H,access:D,inherit:i32,options:D)->i32;
     fn CreatePipe(read:*mut H,write:*mut H,attrs:*mut SecurityAttrs,size:D)->i32;
     fn GetFileInformationByHandle(file:H,info:*mut FileInfo)->i32;
+    fn SetFileInformationByHandle(file:H,kind:D,info:H,size:D)->i32;
     fn TerminateProcess(h:H,code:D)->i32;
     fn LocalFree(h:H)->H;
     fn CloseHandle(h:H)->i32;
@@ -166,10 +167,21 @@ fn exact_file(path:&Path,max:u64)->io::Result<Vec<u8>>{
     f.take(max+1).read_to_end(&mut data)?;
     require(data.len() as u64==size,"file changed while reading")?;Ok(data)
 }
-fn create_new(path:&Path,bytes:&[u8])->io::Result<()>{
-    let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-    f.write_all(bytes)?;f.sync_all()
+fn mark_delete(file:&fs::File)->io::Result<()>{
+    let mut disposition:i32=1;
+    unsafe{check(SetFileInformationByHandle(file.as_raw_handle().cast(),4,(&mut disposition as *mut i32).cast(),4),"owned file deletion")}
 }
+// Open the newly created object with DELETE access and no sharing. If writing or
+// syncing fails, mark that exact handle for deletion before close, never unlink
+// by a path that may now point at somebody else's file.
+fn create_new_with(path:&Path,write:impl FnOnce(&mut fs::File)->io::Result<()>)->io::Result<()>{
+    let mut file=fs::OpenOptions::new().write(true).access_mode(0x40010000).share_mode(0).create_new(true).open(path)?;
+    match write(&mut file).and_then(|()|file.sync_all()){
+        Ok(())=>Ok(()),
+        Err(e)=>{mark_delete(&file).map_err(|_|io::Error::other("write failed; owned file cleanup unconfirmed"))?;drop(file);Err(e)}
+    }
+}
+fn create_new(path:&Path,bytes:&[u8])->io::Result<()>{create_new_with(path,|file|file.write_all(bytes))}
 fn root_shape(root:&Path)->io::Result<()>{
     require(root.is_absolute()&&root.file_name().and_then(|x|x.to_str())==Some("workspace"),"invalid fixture workspace")?;
     let parent=root.parent().ok_or_else(||io::Error::other("missing preview root"))?;
@@ -357,8 +369,7 @@ fn host(root:&Path,nonce:Option<&str>,selected:&[Selected])->io::Result<()> {
         let q=quarantine(root,n);
         create_new(&q,&raw)?;
         if cancel.load(Ordering::SeqCst){
-            require(exact_file(&q,4096)?==RESULT,"quarantine changed")?;
-            fs::remove_file(&q)?;
+            cleanup_quarantine(root,n)?;
             return Err(io::Error::other("cancelled before receipt"))
         }
     }
@@ -379,6 +390,25 @@ pub fn run(args:&[String],child:bool)->i32{
 fn valid_nonce(n:&str)->bool{n.len()==32&&n.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn quarantine(root:&Path,n:&str)->PathBuf{root.join(format!("cs-output-{n}.txt"))}
 fn destination(root:&Path,n:&str)->PathBuf{root.join(format!("cs-export-{n}.txt"))}
+fn cleanup_quarantine(root:&Path,n:&str)->io::Result<()>{
+    root_shape(root)?;let _locks=lock_directory_chain(root)?;
+    require(token_flag(20)?==0&&token_flag(29)?==0&&valid_nonce(n),"invalid cleanup scope")?;
+    validate_root(root)?;
+    let path=quarantine(root,n);
+    let file=match fs::OpenOptions::new().read(true).access_mode(0x80010000).share_mode(0).custom_flags(0x00200000).open(&path){
+        Ok(file)=>file,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)
+    };
+    let mut info:FileInfo=unsafe{zeroed()};unsafe{check(GetFileInformationByHandle(file.as_raw_handle().cast(),&mut info),"quarantine cleanup identity")?;}
+    let size=(u64::from(info.size_hi)<<32)|u64::from(info.size_lo);
+    require(info.attrs&(BAD_ATTR|0x10|0x40)==0&&info.links==1&&size==RESULT.len() as u64,"quarantine cleanup identity rejected")?;
+    let mut raw=Vec::new();(&file).take(4097).read_to_end(&mut raw)?;require(raw==RESULT,"quarantine cleanup bytes changed")?;
+    mark_delete(&file)?;drop(file);
+    require(matches!(fs::symlink_metadata(&path),Err(e) if e.kind()==io::ErrorKind::NotFound),"quarantine cleanup unconfirmed")
+}
+pub fn cleanup(args:&[String])->i32{
+    if args.len()!=2{return 2}
+    match cleanup_quarantine(Path::new(&args[0]),&args[1]){Ok(())=>0,Err(_)=>2}
+}
 fn validate_exchange(root:&Path,n:&str)->io::Result<Vec<u8>>{
     require(token_flag(20)?==0&&token_flag(29)?==0,"nonordinary host refused")?;
     require(valid_nonce(n),"invalid output scope")?;
@@ -524,4 +554,21 @@ fn child_selected(stage:&Path,args:&[String])->io::Result<()>{
     }
     if !args.is_empty(){eprintln!("CS_OS_IMPORT_VERIFIED {}",args.len()/3);}
     Ok(())
+}
+
+#[cfg(test)]
+mod file_cleanup_tests{
+    use super::*;
+    #[test]
+    fn failed_write_rolls_back_exact_new_handle_without_overwriting(){
+        let root=std::env::temp_dir().join(format!("cs-native-write-test-{}",crate::bridge_token().unwrap()));
+        fs::create_dir(&root).unwrap();
+        let path=root.join("partial.txt");
+        let failed=create_new_with(&path,|file|{file.write_all(b"synthetic partial")?;Err(io::Error::other("injected write failure"))});
+        assert!(failed.is_err());assert!(!path.exists());
+        create_new(&path,b"original").unwrap();
+        assert!(create_new_with(&path,|file|file.write_all(b"overwrite")).is_err());
+        assert_eq!(fs::read(&path).unwrap(),b"original");
+        fs::remove_file(&path).unwrap();fs::remove_dir(&root).unwrap();
+    }
 }

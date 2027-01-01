@@ -35,43 +35,60 @@ export function nativeExportPreviewPrompt(helper,spec,{signal}={}){
   });
  }catch{return Promise.resolve(false)}
 }
-export function createSyntheticFileExchange({root,helper,confirmNative}){
+export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>performance.now()}){
  const nonce=randomBytes(16).toString('hex'), source=path.join(root,'cs-output-'+nonce+'.txt'),target=path.join(root,'cs-export-'+nonce+'.txt');
  const pin=fingerprintNativeBinary(helper);
- const verify=()=>{if(!same(fs.realpathSync.native(root),root)||!same(fs.realpathSync.native(helper),helper))throw Error('Scope changed');
-  const fresh=fingerprintNativeBinary(helper);if(fresh.sha256!==pin.sha256||fresh.size!==pin.size)throw Error('Helper changed');
-  exactFile(source);if(!absent(target))throw Error('Destination conflict');};
+ const verifyScope=()=>{if(!same(fs.realpathSync.native(root),root)||!same(fs.realpathSync.native(helper),helper))throw Error('Scope changed');
+  const fresh=fingerprintNativeBinary(helper);if(fresh.sha256!==pin.sha256||fresh.size!==pin.size)throw Error('Helper changed');};
+ const verify=()=>{verifyScope();exactFile(source);if(!absent(target))throw Error('Destination conflict');};
  let phase='idle',challenge=null,expires=0,abort=null;
  const spec=Object.freeze({root,nonce,filename:path.basename(target),sha256:resultSha,size:resultBytes.length});
  const publicInfo=()=>({phase,filename:spec.filename,sha256:spec.sha256,size:spec.size});
- function drop(){try{exactFile(source);fs.unlinkSync(source)}catch{}}
+ function drop(){try{
+   verifyScope();
+   const r=spawnSync(helper,['--cleanup-cli-os-quarantine-fixture',root,nonce],{cwd:root,env:env(root),shell:false,windowsHide:true,stdio:'ignore',timeout:5000});
+   return r.status===0&&!r.error&&absent(source);
+  }catch{return false}}
+ function expire(){if(phase==='prepared'&&now()>=expires){challenge=null;expires=0;try{verify();phase='ready'}catch{phase='blocked'}}}
+ function cleanupPhase(){if(drop()){
+   if(phase==='exported_cleanup_pending')phase='exported';
+   if(phase==='revoked_cleanup_pending')phase='revoked';
+   return true;
+  }
+  if(phase==='exported')phase='exported_cleanup_pending';
+  else if(phase==='revoked')phase='revoked_cleanup_pending';
+  return false;
+ }
  return Object.freeze({nonce,
   state(done){
+   expire();
    if(done&&phase==='idle'){try{verify();phase='ready'}catch{}}
    return publicInfo();
   },
   prepare(done){
+   expire();
    if(!done||phase!=='ready')throw Error('Export unavailable');
-   verify();challenge=randomBytes(32).toString('hex');expires=performance.now()+120000;phase='prepared';
+   verify();challenge=randomBytes(32).toString('hex');expires=now()+120000;phase='prepared';
    return {challenge,...publicInfo()};
   },
   async confirm(once,done){
-   if(!done()||phase!=='prepared'||once!==challenge||performance.now()>=expires)throw Error('Export unavailable');
+   expire();
+   if(!done()||phase!=='prepared'||once!==challenge||now()>=expires)throw Error('Export unavailable');
    challenge=null;phase='confirming';abort=new AbortController();
    try{
     verify();
     const allowed=await confirmNative(spec,{signal:abort.signal});
-    if(phase!=='confirming'||abort.signal.aborted||allowed!==true||!done()||performance.now()>=expires)throw Error('Export denied');
+    if(phase!=='confirming'||abort.signal.aborted||allowed!==true||!done()||now()>=expires)throw Error('Export denied');
     verify();
     // Synchronously linearize current consent and the bounded native CREATE_NEW
     // call. A concurrent revoke cannot interleave after this point; no overwrite.
     const r=spawnSync(helper,['--export-cli-os-operation-fixture',root,nonce],{cwd:root,env:env(root),shell:false,windowsHide:true,stdio:'ignore',timeout:5000});
     if(r.status!==0||r.error)throw Error('Export outcome unavailable');
-    exactFile(target);phase='exported';drop();return publicInfo();
+    exactFile(target);phase='exported';cleanupPhase();return publicInfo();
    }catch(e){if(phase==='confirming')phase='blocked';throw e}
    finally{abort=null}
   },
-  revoke(){challenge=null;abort?.abort();phase='revoked';drop()},
-  cleanup(){drop()},
+  revoke(){challenge=null;abort?.abort();phase='revoked';cleanupPhase()},
+  cleanup(){if(!cleanupPhase())throw Error('Synthetic quarantine cleanup unconfirmed')},
  });
 }

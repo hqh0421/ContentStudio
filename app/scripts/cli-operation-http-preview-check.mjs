@@ -96,7 +96,7 @@ try{
  await evalJs('document.querySelector("#revoke").click();true');
  await until(()=>evalJs('document.querySelector("#status").textContent.includes("已撤销")'));
  assert.equal(await evalJs('document.querySelector("#timeline").innerText'),'');
- await Promise.race([send('Browser.close').catch(()=>{}),delay(300)]);ws.close();ws=null;
+
  const stop=await host(async()=>true);
  const sp=await stop.call(endpoint+'prepare',{});assert.equal((await stop.call(endpoint+'confirm',{challenge:sp.json.challenge})).status,200);
  if(process.env.CS_PREVIEW_OS_HELPER)await until(async()=>{const s=(await stop.call(endpoint+'state')).json;return s.snapshot?.status==='running'&&s.snapshot.events.some(x=>x.kind==='tool'&&x.state==='start')});
@@ -125,8 +125,23 @@ try{
   await until(async()=> (await revoked.h.call(endpoint+'state')).json.export.phase==='confirming');
   await revoked.h.call(endpoint+'revoke',{});
   assert.equal((await waiting).status,409);assert(!fs.existsSync(revoked.target));
+
+  let locked=null;
+  const pending=await finished(async spec=>{locked=fs.openSync(path.join(workspace,spec.filename.replace('cs-export-','cs-output-')),'r');return true});
+  try{
+   const result=await pending.h.call(endpoint+'export-confirm',{challenge:pending.challenge});
+   assert.equal(result.status,200);assert.equal(result.json.export.phase,'exported_cleanup_pending');
+   assert.equal(fs.readFileSync(pending.target,'utf8'),'SYNTHETIC_PRIVATE_PROFILE_RESULT_V1\n');
+   await send('Page.navigate',{url:pending.h.base+'/cli-operation-preview.html'});
+   await until(()=>evalJs('document.querySelector("#export-status")?.textContent.includes("隔离区清理未确认")'));
+   assert(await evalJs('document.querySelector("#export-prepare").disabled'));
+  }finally{if(locked!==null)fs.closeSync(locked)}
+  const cleaned=await pending.h.call(endpoint+'revoke',{});
+  assert.equal(cleaned.json.export.phase,'revoked');assert(!fs.existsSync(pending.target.replace('cs-export-','cs-output-')));
+  assert.equal(fs.readFileSync(pending.target,'utf8'),'SYNTHETIC_PRIVATE_PROFILE_RESULT_V1\n');
   console.log('PASS synthetic private output quarantine, independent export confirmation, no overwrite, deny/revoke and actual Chrome export');
  }
+ await Promise.race([send('Browser.close').catch(()=>{}),delay(300)]);ws.close();ws=null;
  console.log('PASS actual narrow Chrome page, synthetic approved/rejected/revoked/cancelled, real public events + SQLite, zero real human/model/CLI');
 }finally{
  if(ws)ws.close();

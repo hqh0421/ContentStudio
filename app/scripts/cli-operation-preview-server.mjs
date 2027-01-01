@@ -34,7 +34,7 @@ const preview=createSyntheticOperationHttp({db,workspace,sandboxHelper:helper,co
   return nativeOperationPreviewPrompt(helper,spec,{signal});
 }});
 let stopped=false;
-function shutdown(){if(stopped)return;stopped=true;void preview.close().then(()=>{try{db.close()}catch{};process.exit(0)});setTimeout(()=>process.exit(2),26000).unref();}
+function shutdown(){if(stopped)return;stopped=true;void preview.close().then(()=>{try{db.close()}catch{};process.exit(0)},()=>{try{db.close()}catch{};process.exit(2)});setTimeout(()=>process.exit(2),26000).unref();}
 preview.server.on('error',()=>{preview.close();try{db.close()}catch{};process.exit(2)});
 preview.server.listen(port,'127.0.0.1');
 setTimeout(shutdown,5*60*1000).unref();
