@@ -1,0 +1,11 @@
+import {verifyInstalledStageArchives} from '../lib/cli-npm-locked-stage-candidate.js';
+import {verifyPinnedNpmTree} from '../lib/cli-npm-tree-candidate.js';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const root=path.resolve(process.argv[2]),cache=path.resolve(process.argv[3]);
+const pin=Object.freeze({name:'@tencent-ai/codebuddy-code',version:'2.192.0',lockSha256:'d1e8b22c36e986a1bed52deb654b461338036acf8d734969fbcf4c5524cbad84',integrity:'sha512-g/GugRRQ5u0SDVGOO+GR9G0zhPO59FUcXChho+27Rd0/Q9MuWNhyR3Z2iXv0py96wmOGlFAmavvZUzXPxJ3Hpw=='});
+const spec={root,provider:'codebuddy',version:pin.version};
+const archives=await verifyInstalledStageArchives({root,pin,cache});
+const tree=verifyPinnedNpmTree({...spec,pin:{provider:spec.provider,version:spec.version,digest:"585276e265ef8bf354b78b3170618d2e71de9b23c1c533db84905f6329913731",files:14981,total:427949188}});
+assert.equal(tree.files,14981);
+console.log(JSON.stringify({archives,tree:{digest:tree.digest,files:tree.files,total:tree.total}}));
