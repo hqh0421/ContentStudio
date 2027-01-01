@@ -40,6 +40,16 @@ try{
  const actual=await run(proofs);console.log('selected native positive',actual.code,actual.err);assert.equal(actual.code,0,actual.err);assert(actual.err.includes('CS_OS_IMPORT_VERIFIED 2'));assert(actual.err.includes('CS_OS_FIXTURE_PROFILE_REMOVED'));assert(actual.out.includes('"event":"result"'));assert(!actual.out.includes('Alpha'));clean();
  const cancelled=await run(proofs,true);assert(cancelled.sent);assert.notEqual(cancelled.code,0);assert(cancelled.err.includes('CS_OS_FIXTURE_CANCELLED_AND_JOINED'));assert(cancelled.err.includes('CS_OS_FIXTURE_PROFILE_REMOVED'));assert(!cancelled.out.includes('"event":"result"'));clean();
  await assert.rejects(run(proofs,false,100),/deadline; child joined/);clean();
+ // Selected output nonce is accepted only by the run primitive, never inspect
+ // or consent. Cancellation and invalid proofs leave no quarantine.
+ const nonce='a'.repeat(32);
+ assert.notEqual(inspect('--output-nonce',nonce,...names).status,0);
+ await denied(['--output-nonce','bad',...proofs]);
+ await denied(['--output-nonce',nonce,proofs[0]+'bad']);
+ const cancelledOutput=await run(['--output-nonce',nonce,...proofs],true);
+ assert(cancelledOutput.sent);assert.notEqual(cancelledOutput.code,0);
+ assert(cancelledOutput.err.includes('CS_OS_FIXTURE_CANCELLED_AND_JOINED'));assert(!cancelledOutput.out.includes('"event":"result"'));clean();
+
  const bad=['../sample-a.txt','C:/sample-a.txt','//server/share/sample-a.txt','sample-a.txt:stream','nested//sample-b.md','nested/../sample-a.txt','CON/sample-a.txt','LPT1/sample-a.txt','nested\\sample-b.md','./sample-a.txt','sample-a.txt.','sample-a.exe','sample-a.txt\u0001','a'.repeat(161)];
  for(const name of bad){const r=inspect(name);assert.notEqual(r.status,0,name);assert.equal(r.stdout,'')}
  assert.notEqual(inspect(names[0],names[0]).status,0);assert.notEqual(inspect(...Array(5).fill(names[0])).status,0);

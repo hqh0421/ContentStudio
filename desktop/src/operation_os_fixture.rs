@@ -520,7 +520,13 @@ pub fn import_selection(args:&[String],mode:&str)->i32{
         import_root(root)?;
         let _locks=lock_directory_chain(root)?;
         validate_root(root)?;
-        let selections=selected_list(root,&args[1..],mode!="--inspect-cli-os-import-fixture")?;
+        // The host allocates the optional quarantine nonce for this one selected
+        // operation. Neither inspection nor consent accepts output arguments.
+        let (nonce,proofs)=if mode=="--run-cli-os-import-fixture"&&args.get(1).is_some_and(|x|x=="--output-nonce"){
+            require(args.len()>=4&&valid_nonce(&args[2]),"invalid selected output nonce")?;
+            (Some(args[2].as_str()),&args[3..])
+        }else{(None,&args[1..])};
+        let selections=selected_list(root,proofs,mode!="--inspect-cli-os-import-fixture")?;
         match mode {
             "--inspect-cli-os-import-fixture"=>{
                 for s in selections{emit(&s.proof)?;} Ok(())
@@ -536,7 +542,7 @@ pub fn import_selection(args:&[String],mode:&str)->i32{
                 require(unsafe{MessageBoxW(null_mut(),wide(prompt).as_ptr(),wide("ContentStudio - 合成文件导入确认").as_ptr(),0x00000004|0x00000020|0x00000100|0x00010000)}==6,"import not confirmed")
             },
             // This low-level test primitive is not human consent. No normal app route invokes it.
-            "--run-cli-os-import-fixture"=>host(root,None,&selections),
+            "--run-cli-os-import-fixture"=>host(root,nonce,&selections),
             _=>Err(io::Error::other("unsupported import mode"))
         }
     })();

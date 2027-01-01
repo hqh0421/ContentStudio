@@ -109,8 +109,14 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
     executionBoundary:osMode?'windows-appcontainer':'synthetic-node-only',inputSha256:osMode?approvedDigest:null});
   const baseSummary=summary;
   let phase='idle',challenge=null,ref=null,handle=null,disposed=false,selection=null,expires=0;
-  const children=new Set();
-  const exchange=osMode&&!selected&&typeof confirmExportNative==='function'?createSyntheticFileExchange({root,helper:binary,confirmNative:confirmExportNative}):null;
+  const children=new Set();let selectedCompletion=null;
+  function exportBinding(){
+    if(!selected||!selection||!selectedCompletion||!handle||phase!=='done'||children.size!==0||
+       selectedCompletion.jobId!==handle.binding.jobId||selectedCompletion.jobId!==request.jobId||
+       selectedCompletion.manifestSha256!==selection.digest||store.status(handle.binding).status!=='done')throw Error('Selected result not settled');
+    selected.verify(selection);return selectedCompletion;
+  }
+  const exchange=osMode&&typeof confirmExportNative==='function'?createSyntheticFileExchange({root,helper:binary,confirmNative:confirmExportNative,now,currentBinding:selected?exportBinding:null}):null;
   let closing=null;
   function stopChild(child){
     if(!children.has(child))return;
@@ -134,10 +140,15 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
           spec.request.jobId===request.jobId&&store.status(binding).status==='claimed'){
         lookupIdentity('agy');
         if(selected){if(!selection||!spec.request.prompt.endsWith(selection.digest))throw Error('Selection binding missing');selected.verify(selection);}
-        const child=spawn(binary,selected?['--run-cli-os-import-fixture',root,...selection.proofs]:osMode?['--run-cli-os-operation-fixture',root,...(exchange?[exchange.nonce]:[])]:['-e',fixtureScript],
+        const child=spawn(binary,selected?['--run-cli-os-import-fixture',root,...(exchange?['--output-nonce',exchange.nonce]:[]),...selection.proofs]:osMode?['--run-cli-os-operation-fixture',root,...(exchange?[exchange.nonce]:[])]:['-e',fixtureScript],
           {cwd:root,env,shell:false,windowsHide:true,stdio:[osMode?'pipe':'ignore','pipe','pipe']});
         child.stdin?.on('error',()=>{});
-        children.add(child);child.once('close',()=>children.delete(child));return child;
+        const launched=selected?Object.freeze({jobId:binding.jobId,manifestSha256:selection.digest}):null;
+        children.add(child);child.once('close',(code,signal)=>{
+          children.delete(child);
+          if(launched&&code===0&&!signal)selectedCompletion=launched;
+          if(launched&&exchange&&(['revoked','cancelled_local','failed','unknown'].includes(phase)||code!==0||signal))exchange.revoke();
+        });return child;
       }
       throw Error('Synthetic fixture scope mismatch');
     },requestStop:stopChild});
@@ -148,9 +159,10 @@ export function createSyntheticOperationHttp({db,workspace,confirmNative,confirm
       try{snapshot=handle.read();if(snapshot.status!=='running')phase=snapshot.status;}
       catch{handle=null;phase='revoked';}
     }
-    return {phase,summary,snapshot,selection:selected?{available:selected.available,approved:selection?.manifest??null}:null,export:exchange?.state(phase==='done'&&children.size===0)??null};
+    const settled=phase==='done'&&children.size===0&&(!selected||!!selectedCompletion);
+    return {phase,summary,snapshot,selection:selected?{available:selected.available,approved:selection?.manifest??null}:null,export:exchange?.state(settled)??null};
   }
-  function done(){return state().phase==='done'&&children.size===0;}
+  function done(){return state().phase==='done'&&children.size===0&&(!selected||!!selectedCompletion);}
   function revoke(){challenge=null;ref=null;exchange?.revoke();flow.revoke();handle=null;phase='revoked';}
   const server=createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');

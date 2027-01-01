@@ -19,7 +19,7 @@ function draw(state){
  const output=state.export;
  $('export-card').hidden=!output;
  if(output){
-   const detail=[['固定目标',output.filename],['字节数',output.size],['SHA-256',output.sha256]];
+   const detail=[['固定目标',output.filename],['字节数',output.size],['SHA-256',output.sha256],...(output.binding?[['任务',output.binding.jobId],['输入清单 SHA-256',output.binding.manifestSha256]]:[])];
    $('export-spec').replaceChildren(...detail.flatMap(([k,v])=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=k;b.textContent=String(v);return[a,b]}));
    $('export-prepare').disabled=output.phase!=='ready';
    $('export-confirm').disabled=output.phase!=='prepared'||!exportChallenge;

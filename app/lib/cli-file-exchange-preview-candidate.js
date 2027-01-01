@@ -35,15 +35,22 @@ export function nativeExportPreviewPrompt(helper,spec,{signal}={}){
   });
  }catch{return Promise.resolve(false)}
 }
-export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>performance.now()}){
+export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>performance.now(),currentBinding=null}){
  const nonce=randomBytes(16).toString('hex'), source=path.join(root,'cs-output-'+nonce+'.txt'),target=path.join(root,'cs-export-'+nonce+'.txt');
  const pin=fingerprintNativeBinary(helper);
  const verifyScope=()=>{if(!same(fs.realpathSync.native(root),root)||!same(fs.realpathSync.native(helper),helper))throw Error('Scope changed');
   const fresh=fingerprintNativeBinary(helper);if(fresh.sha256!==pin.sha256||fresh.size!==pin.size)throw Error('Helper changed');};
- const verify=()=>{verifyScope();exactFile(source);if(!absent(target))throw Error('Destination conflict');};
- let phase='idle',challenge=null,expires=0,abort=null;
+ const verify=()=>{verifyScope();verifyBinding();exactFile(source);if(!absent(target))throw Error('Destination conflict');};
+ let phase='idle',challenge=null,expires=0,abort=null,bound=null;
+ function verifyBinding(){
+  if(!currentBinding)return;
+  const x=currentBinding();
+  if(!x||typeof x.jobId!=='string'||!/^fixture-[a-f0-9-]{36}$/.test(x.jobId)||!(/^[a-f0-9]{64}$/).test(x.manifestSha256))throw Error('Operation binding unavailable');
+  if(bound&&(bound.jobId!==x.jobId||bound.manifestSha256!==x.manifestSha256))throw Error('Operation binding changed');
+  if(!bound)bound=Object.freeze({jobId:x.jobId,manifestSha256:x.manifestSha256});
+ }
  const spec=Object.freeze({root,nonce,filename:path.basename(target),sha256:resultSha,size:resultBytes.length});
- const publicInfo=()=>({phase,filename:spec.filename,sha256:spec.sha256,size:spec.size});
+ const publicInfo=()=>({phase,filename:spec.filename,sha256:spec.sha256,size:spec.size,...(bound?{binding:bound}:{})});
  function drop(){try{
    verifyScope();
    const r=spawnSync(helper,['--cleanup-cli-os-quarantine-fixture',root,nonce],{cwd:root,env:env(root),shell:false,windowsHide:true,stdio:'ignore',timeout:5000});
@@ -62,13 +69,13 @@ export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>p
  return Object.freeze({nonce,
   state(done){
    expire();
-   if(done&&phase==='idle'){try{verify();phase='ready'}catch{}}
+   if(done&&phase==='idle'){try{verify();phase='ready'}catch{if(currentBinding)phase='blocked'}}
    return publicInfo();
   },
   prepare(done){
    expire();
    if(!done||phase!=='ready')throw Error('Export unavailable');
-   verify();challenge=randomBytes(32).toString('hex');expires=now()+120000;phase='prepared';
+   try{verify()}catch(e){if(currentBinding)phase='blocked';throw e}challenge=randomBytes(32).toString('hex');expires=now()+120000;phase='prepared';
    return {challenge,...publicInfo()};
   },
   async confirm(once,done){
@@ -77,7 +84,7 @@ export function createSyntheticFileExchange({root,helper,confirmNative,now=()=>p
    challenge=null;phase='confirming';abort=new AbortController();
    try{
     verify();
-    const allowed=await confirmNative(spec,{signal:abort.signal});
+    const allowed=await confirmNative(bound?Object.freeze({...spec,binding:bound}):spec,{signal:abort.signal});
     if(phase!=='confirming'||abort.signal.aborted||allowed!==true||!done()||now()>=expires)throw Error('Export denied');
     verify();
     // Synchronously linearize current consent and the bounded native CREATE_NEW
