@@ -94,10 +94,10 @@ export async function listenOpsReadBroker(broker,{sync=null,pairing=null}={}){
       if(route==='/ops/external-pair'){
         // The ticket only permits asking for a native one-shot scope. No data
         // or grant before consent; a lost caller cannot complete pairing.
-        let lost=false;const disconnected=()=>{if(!res.writableFinished)lost=true;};
+        let lost=false;const controller=new AbortController();const disconnected=()=>{if(!res.writableFinished){lost=true;controller.abort();}};
         res.once('close',disconnected);
         const live=()=>!lost&&!res.destroyed&&!res.writableEnded;
-        const grant=await pairing.pair(auth[1],live);
+        const grant=await pairing.pair(auth[1],live,{signal:controller.signal});
         if(!grant||!live()){if(grant)pairing.revoke();return send(403,{error:'Pairing denied'});}
         res.once('close',()=>{if(!res.writableFinished)pairing.revoke();});
         return send(200,{ok:true,grant});

@@ -20,7 +20,7 @@ const active=[],clients=[];
 const broker=()=>{const b=createOpsReadBroker({clock:()=>now,readOverview:()=>{reads++;return getMultiOverview();}});return {...b,issue:scope=>{issued++;return b.issue(scope);}};};
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const start=async(confirm,extra={})=>{
- const b=broker();const pairing=createExternalMcpPairing({broker:b,confirm:async scope=>{prompts++;return confirm(scope);},platforms:['wechat'],ttlMs:1000,maxCalls:2,clock:()=>now,...extra});
+ const b=broker();const pairing=createExternalMcpPairing({broker:b,confirm:async (scope,opts)=>{prompts++;return confirm(scope,opts);},platforms:['wechat'],ttlMs:1000,maxCalls:2,clock:()=>now,...extra});
  const listener=await listenOpsReadBroker(b,{pairing});active.push(listener);return {...listener,pairing};
 };
 const connect=async(h,modern=false)=>{
@@ -65,9 +65,9 @@ try{
  const expiry=await start(()=>true);const ec=await connect(expiry);assert(!((await tool(ec)).isError));now+=1001;assert((await tool(ec)).isError);assert.equal(reads,4);
  const lateIn=deferred(),lateOk=deferred();const late=await start(()=>{lateIn.resolve();return lateOk.promise;},{pairWindowMs:1});
  const pending=post(late,'/ops/external-pair',late.pairing.ticket);await lateIn.promise;now+=2;lateOk.resolve(true);assert.equal((await pending).status,403);
- const abortIn=deferred(),abortOk=deferred();const lost=await start(()=>{abortIn.resolve();return abortOk.promise;});
+ const abortIn=deferred(),abortOk=deferred();let lossSignal=null;const lost=await start((_scope,{signal}={})=>{lossSignal=signal;abortIn.resolve();return abortOk.promise;});
  const lostReq=request(lost,'/ops/external-pair',lost.pairing.ticket,{abort:true});await abortIn.promise;lostReq.cancel();await lostReq.promise;
- await new Promise(r=>setTimeout(r,100));abortOk.resolve(true);
+ await new Promise(r=>setTimeout(r,100));assert(lossSignal?.aborted,'disconnect must abort pending native confirmation');abortOk.resolve(true);
  assert.equal((await post(lost,'/ops/external-pair',lost.pairing.ticket)).status,403);
  const revokeIn=deferred(),revokeOk=deferred();const cancelled=await start(()=>{revokeIn.resolve();return revokeOk.promise;});
  const cr=post(cancelled,'/ops/external-pair',cancelled.pairing.ticket);await revokeIn.promise;cancelled.pairing.revoke();revokeOk.resolve(true);assert.equal((await cr).status,403);
