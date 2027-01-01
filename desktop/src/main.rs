@@ -194,8 +194,14 @@ fn open_desktop_window(url: &str, data_dir: &Path) -> Option<Child> {
     None
 }
 
+mod enrollment_confirmation;
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    // Dedicated mode never starts the workbench, bridge, CLI, or a browser.
+    if args.get(1).map(String::as_str) == Some("--confirm-cli-enrollment") {
+        std::process::exit(enrollment_confirmation::run(&args[2..]));
+    }
     if args.iter().any(|a| a == "--version" || a == "-v") {
         println!("ContentStudio Desktop Launcher v{}", env!("CARGO_PKG_VERSION"));
         return;
