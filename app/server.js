@@ -2,6 +2,8 @@ import express from 'express';
 import { isLocalNativeRequest, isDesktopHttpRequest, nativeBindHost } from './lib/native-http-boundary.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createEnrollmentPreview} from './lib/cli-enrollment-preview.js';
 import { backup } from 'node:sqlite';
 import { log, traceMiddleware, withTrace, newTrace } from './lib/logger.js';
 import { db, DATA_DIR, transaction, getSetting, setSetting } from './lib/db.js';
@@ -65,6 +67,9 @@ const SOURCES = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 's
 const SECTIONS = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'sections.json'), 'utf8'));
 const GATE = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'gate.json'), 'utf8'));
 
+const enrollmentPreview=createEnrollmentPreview({env:process.env,appDir:fileURLToPath(new URL('.',import.meta.url)),dataDir:DATA_DIR,workspace:studioRoot});
+// Do not pass the native preview helper path or preview flag to vendor children.
+delete process.env.CS_CLI_ENROLLMENT_PREVIEW;delete process.env.CS_CLI_ENROLLMENT_HELPER;
 const app = express();
 app.disable('x-powered-by');
 
@@ -91,6 +96,10 @@ app.use((req, res, next) => {
 });
 app.use('/api', (req, res, next) => {
   if (process.env.CS_DESKTOP_LOCAL_ONLY === '1' && !isDesktopHttpRequest(req)) return res.status(403).json({ error: 'Desktop request rejected' });
+  if(enrollmentPreview.requested){
+    const allowed=(req.method==='GET'&&['/health','/runner/config','/runner/enrollment'].includes(req.path))||(req.method==='POST'&&['/runner/enrollment/preview','/runner/enrollment/confirm','/runner/enrollment/revoke'].includes(req.path));
+    if(!allowed)return res.status(409).json({error:'身份登记预览：其他工作台操作已禁用'});
+  }
   next();
 });
 app.use(express.json({ limit: '8mb' }));
@@ -1243,7 +1252,7 @@ async function autoDailySync() {
     autoSyncBusy = false;
   }
 }
-setInterval(() => {
+if(!enrollmentPreview.requested) setInterval(() => {
   const hm = nowStamp().slice(11, 16);
   if (hm < getSetting('sync.auto_time', '09:30')) return;
   if (getSetting('sync.auto_last_date', '') === nowStamp().slice(0, 10)) return;
@@ -1251,7 +1260,7 @@ setInterval(() => {
 }, 60_000);
 
 /** 媒体保留期清理（C1-② 0.4.33 增补）：每天 media.sweep_time（默认 04:30）清过期音视频与孤儿上传目录。 */
-setInterval(() => {
+if(!enrollmentPreview.requested) setInterval(() => {
   const today = nowStamp().slice(0, 10);
   if (nowStamp().slice(11, 16) < getSetting('media.sweep_time', '04:30')) return;
   if (getSetting('media.sweep_last_date', '') === today) return;
@@ -1282,7 +1291,7 @@ async function autoDailyDiscover() {
     discoverBusy = false;
   }
 }
-setInterval(() => {
+if(!enrollmentPreview.requested) setInterval(() => {
   if (nowStamp().slice(11, 16) < getSetting('discover.auto_time', '08:50')) return;
   if (getSetting('discover.auto_last_date', '') === nowStamp().slice(0, 10)) return;
   autoDailyDiscover();
@@ -1700,8 +1709,22 @@ app.delete('/api/benchmark/articles/:id', (req, res) => {
 /* ---------- 双模执行引擎（本地 CLI: agy/codex/claude ↔ 商业化 qianzhi-harness）---------- */
 
 app.get('/api/runner/config', localNativeRequest, (req, res) => {
-  res.json(publicRunnerConfig(req.query.refresh === '1'));
+  res.json({...publicRunnerConfig(req.query.refresh === '1'),enrollmentPreview:enrollmentPreview.requested});
 });
+app.get('/api/runner/enrollment',localNativeRequest,(req,res)=>res.json(enrollmentPreview.state()));
+app.post('/api/runner/enrollment/preview',localNativeRequest,wrap(async(req,res)=>{
+  try{res.json(enrollmentPreview.preview(req.body));}catch(e){res.status(e.status||400).json({error:'无法登记此文件身份'});}
+}));
+app.post('/api/runner/enrollment/confirm',localNativeRequest,wrap(async(req,res)=>{
+  try{res.json(await enrollmentPreview.confirm(req.body));}catch(e){res.status(e.status||400).json({error:'无法确认文件身份'});}
+}));
+app.post('/api/runner/enrollment/revoke',localNativeRequest,wrap(async(req,res)=>{
+  try{res.json(enrollmentPreview.revoke(req.body));}catch(e){res.status(e.status||400).json({error:'无法撤销登记'});}
+}));
+function enrollmentPreviewOnly(req,res,next){
+  if(enrollmentPreview.requested)return res.status(409).json({error:'此预览仅登记文件身份，未授权模型、登录、安装或执行'});
+  next();
+}
 
 app.post('/api/runner/model-selection', localNativeRequest, (req,res) => {
   const {provider,model,effort}=req.body||{};
@@ -1725,7 +1748,7 @@ app.get('/api/runner/jobs/:id', localNativeRequest, (req, res) => {
   res.json(job);
 });
 
-app.post('/api/brain/cli-chat', localNativeRequest, wrap(async (req, res) => {
+app.post('/api/brain/cli-chat', localNativeRequest, enrollmentPreviewOnly, wrap(async (req, res) => {
   const b = req.body || {};
   const text = String(b.text || '').trim();
   const attIds = Array.isArray(b.attachment_ids) ? b.attachment_ids.map(Number).filter(Boolean) : [];
@@ -1822,7 +1845,7 @@ app.post('/api/brain/cli-chat', localNativeRequest, wrap(async (req, res) => {
   });
 }));
 
-app.post('/api/runner/dispatch', localNativeRequest, wrap(async (req, res) => {
+app.post('/api/runner/dispatch', localNativeRequest, enrollmentPreviewOnly, wrap(async (req, res) => {
   const b = req.body || {};
   const job = startRunnerJob({
     mode: b.mode,
@@ -1841,19 +1864,19 @@ app.post('/api/runner/jobs/:id/cancel', localNativeRequest, (req, res) => {
   res.json(job);
 });
 
-app.post('/api/runner/install', localNativeRequest, wrap(async (req, res) => {
+app.post('/api/runner/install', localNativeRequest, enrollmentPreviewOnly, wrap(async (req, res) => {
   const provider = String((req.body || {}).provider || '').trim();
   const job = installLocalCli(provider);
   res.status(202).json(job);
 }));
 
-app.post('/api/runner/login', localNativeRequest, wrap(async (req, res) => {
+app.post('/api/runner/login', localNativeRequest, enrollmentPreviewOnly, wrap(async (req, res) => {
   const provider = String((req.body || {}).provider || '').trim();
   const job = loginLocalCli(provider);
   res.status(202).json(job);
 }));
 
-app.post('/api/runner/test', localNativeRequest, wrap(async (req, res) => {
+app.post('/api/runner/test', localNativeRequest, enrollmentPreviewOnly, wrap(async (req, res) => {
   const b = req.body || {};
   res.json(await testRunnerConnection({ mode: b.mode, provider: b.provider }));
 }));
@@ -2176,7 +2199,7 @@ const server = app.listen(PORT, BIND_HOST, () => {
   log.info('server started', { version: APP_VERSION, port: PORT, host: BIND_HOST, data_dir: DATA_DIR, auth: AUTH_PASS ? 'on' : 'off' });
   // 启动即扫一遍：待拍板选题命中站内已发文章的，自动退役到 E 区（免登录）
   try {
-    const n = retirePublishedDupTopics();
+    const n = enrollmentPreview.requested ? 0 : retirePublishedDupTopics();
     if (n) log.info('已发对账', { retired: n });
   } catch (err) { log.error('已发对账退役扫描失败', { error: err.message }); }
 });

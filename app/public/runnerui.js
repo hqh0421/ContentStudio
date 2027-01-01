@@ -177,6 +177,7 @@ export async function openRunnerCenter(afterChange) {
         <button class="btn btn-sm" id="rc-rescan">重新扫描本机 CLI</button>
       </div>
       <div class="cli-grid">${cliCards}</div>
+      ${cfg.enrollmentPreview ? '<div class="rc-box" style="margin-top:12px" id="rc-enrollment"><b>本地 CLI 文件身份登记</b><p class="muted">仅登记文件身份，未授权登录、模型、安装或执行。确认后需在 Windows 原生窗口亲自选择。</p><div id="rc-enrollment-list"></div></div>' : ''}
 
       <div class="rc-box" style="margin-top:14px">
         <div class="rc-sec-head" style="margin-bottom:8px">
@@ -190,6 +191,35 @@ export async function openRunnerCenter(afterChange) {
       </div>
     `;
 
+    if(cfg.enrollmentPreview){
+      // Disable legacy native action controls in explicit preview, in addition to the server gate.
+      container.querySelectorAll('[data-test-cli],[data-login-cli],[data-install-cli],#rc-h-test').forEach(el=>{el.disabled=true;el.title='身份登记预览，不允许执行';});
+      const box=container.querySelector('#rc-enrollment-list');
+      try {
+        const state=await api.get('/runner/enrollment');
+        if(!state.enabled){box.textContent='原生确认服务不可用，请使用独立桌面预览入口。';}
+        else if(!state.candidates.length){box.textContent='未发现可登记的原生可执行文件。npm 安装、客户端内部组件暂不支持此流程。';}
+        else for(const candidate of state.candidates){
+          const row=document.createElement('div');row.style.marginTop='8px';
+          const detail=document.createElement('p');detail.textContent=`${candidate.provider} · ${candidate.file}`;detail.style.overflowWrap='anywhere';row.append(detail);
+          const button=document.createElement('button');button.className='btn btn-sm';
+          const confirmed=state.confirmed?.[candidate.provider]?.path===candidate.file;
+          button.textContent=confirmed?'撤销身份登记':'登记此文件';row.append(button);
+          const status=document.createElement('div');status.className='muted';status.setAttribute('role','status');row.append(status);box.append(row);
+          button.addEventListener('click',async()=>{
+            button.disabled=true;
+            try {
+              if(confirmed){await api.post('/runner/enrollment/revoke',{provider:candidate.provider});status.textContent='已撤销';await paint(true);return;}
+              const preview=await api.post('/runner/enrollment/preview',{provider:candidate.provider,file:candidate.file});
+              status.textContent='等待 Windows 原生确认（默认拒绝）…';
+              const reply=await api.post('/runner/enrollment/confirm',{challenge:preview.challenge});
+              status.textContent=reply.accepted?'身份已登记，未授予执行权限。':'未登记：已拒绝、过期或文件变化。';
+              if(reply.accepted)await paint(true);
+            }catch{status.textContent='登记失败，未授予任何权限。';}finally{button.disabled=false;}
+          });
+        }
+      }catch{box.textContent='无法读取原生身份登记状态。';}
+    }
     const syncTop = () => {
       const pill = document.getElementById('runner-pill');
       if (pill) updateRunnerPill(pill);

@@ -207,6 +207,7 @@ fn main() {
         return;
     }
 
+    let enrollment_preview = args.iter().any(|a| a == "--cli-enrollment-preview");
     let port: u16 = args
         .windows(2)
         .find(|w| w[0] == "--port")
@@ -224,16 +225,34 @@ fn main() {
 
     let background_only = args.iter().any(|a| a == "--background");
     let install_root = app_dir.parent().unwrap_or(&app_dir).to_path_buf();
+    if enrollment_preview {
+        // Preview is deliberately isolated from the installed workbench. No bridge,
+        // account or native task will be started; an existing listener is not reused.
+        let explicit_port = args.windows(2).find(|w| w[0] == "--port").and_then(|w| w[1].parse::<u16>().ok());
+        let valid_data = env::var("DATA_DIR").ok().map(PathBuf::from).filter(|p| {
+            p.is_absolute() && p.file_name().and_then(|x| x.to_str()).map(|x| x.starts_with("cs-enrollment-preview-")).unwrap_or(false)
+              && std::fs::symlink_metadata(p).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false)
+              && std::fs::canonicalize(p).ok().zip(std::fs::canonicalize(p.parent().unwrap_or(p)).ok()).map(|(real, parent)| real.parent() == Some(parent.as_path()) && real.file_name() == p.file_name()).unwrap_or(false)
+              && std::fs::read_dir(p).map(|mut x| x.next().is_none()).unwrap_or(false)
+        });
+        if explicit_port != Some(port) || port == 0 || port == 8787 || is_port_open(port) || valid_data.is_none() {
+            std::process::exit(2);
+        }
+    }
     let data_dir = resolve_data_dir(&install_root, &app_dir);
     let node_bin = locate_node(&install_root);
     let mut shared_envs = build_runtime_envs(&install_root, &data_dir, port);
+    // Never inherit a preview flag/helper from an ambient launcher environment.
+    shared_envs.push(("CS_CLI_ENROLLMENT_PREVIEW", if enrollment_preview { "1" } else { "0" }.to_string()));
+    let helper = if enrollment_preview { env::current_exe().ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_default() } else { String::new() };
+    shared_envs.push(("CS_CLI_ENROLLMENT_HELPER", helper));
     let bridge_port = env::var("MP_BRIDGE_PORT").ok().and_then(|v| v.parse::<u16>().ok()).filter(|p| *p != 0).unwrap_or(19826);
     shared_envs.push(("MP_BRIDGE_PORT", bridge_port.to_string()));
     shared_envs.push(("MP_BRIDGE_URL", format!("http://127.0.0.1:{bridge_port}")));
     // Only pair a new server with a newly spawned bridge. Never contact or stop
     // an unrelated process occupying the bridge port, nor restart a live daemon.
     if !is_port_open(port) {
-        if bridge_port != port && !is_port_open(bridge_port) && app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
+        if !enrollment_preview && bridge_port != port && !is_port_open(bridge_port) && app_dir.join("scripts").join("mp-bridge.mjs").is_file() {
             let daemon_entry = install_root.join("runtime").join("opencli").join("dist").join("src").join("daemon.js");
             if !is_port_open(19825) && daemon_entry.is_file() {
                 let daemon_path = daemon_entry.to_string_lossy().to_string();
@@ -257,7 +276,8 @@ fn main() {
     // window remains open, so we intentionally keep server.js & mp-bridge.mjs alive in background
     // for instant re-opening and uninterrupted local API / browser-bridge availability.
     if !background_only {
-        let url = format!("http://127.0.0.1:{port}/#/chat");
+        let location=if enrollment_preview { "/cli-enrollment-preview.html" } else { "/#/chat" };
+        let url = format!("http://127.0.0.1:{port}{location}");
         let _ = open_desktop_window(&url, &data_dir);
     }
 }

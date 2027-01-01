@@ -12,6 +12,9 @@ import {discoverCliCandidates} from './cli-discovery.js';
 const PROVIDERS=new Set(['agy','codex','codebuddy']);
 const SOURCES=new Set(['app-managed','app-managed-user','path','npm-global','pnpm-global','desktop-internal']);
 const MAX_BYTES=512*1024*1024;
+export function nativeEnrollmentCandidateAllowed(candidate){
+  return Boolean(candidate&&candidate.kind==='native-executable'&&candidate.source!=='desktop-internal'&&SOURCES.has(candidate.source));
+}
 const BLOCK_BYTES=1024*1024;
 const SHA=/^[a-f0-9]{64}$/;
 
@@ -65,7 +68,7 @@ function fingerprint(file){
 export function previewNativeEnrollment({provider,file},discoveryOptions){
   if(!PROVIDERS.has(provider)||!absoluteLocal(file))throw Error('Invalid CLI selection');
   const match=discoverCliCandidates(discoveryOptions)[provider].find(c=>samePath(c.path,path.normalize(file)));
-  if(!match||match.kind!=='native-executable'||match.source==='desktop-internal'||!SOURCES.has(match.source))
+  if(!nativeEnrollmentCandidateAllowed(match))
     throw Error('Candidate requires separate verified installation');
   const hash=fingerprint(match.path);
   return Object.freeze({version:1,provider,path:match.path,source:match.source,kind:match.kind,...hash});
