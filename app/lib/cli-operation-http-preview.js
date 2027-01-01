@@ -1,0 +1,144 @@
+/** Standalone local synthetic preview: no product router, vendor CLI, login,
+ * network tool, user data or dispatch path. Only the fixed fixture below can run.
+ * Test injection is a host dependency, never an HTTP/env switch. */
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createServer} from 'node:http';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {fingerprintNativeBinary} from './cli-enrollment-candidate.js';
+import {createCliOperationPreview} from './cli-operation-preview-candidate.js';
+import {createCliChatBindingCandidate} from './cli-chat-durable-binding-candidate.js';
+import {createPublicCliJobRegistry} from './cli-public-job-registry-candidate.js';
+import {isDesktopHttpRequest,resolveLocalRunnerWorkspace} from './native-http-boundary.js';
+
+const FIXTURE_PROMPT='演示公开回答、模拟工具事件及本地任务回执；不调用真实 CLI、模型或网络。';
+const ANSWER='这是固定合成回答。没有调用真实模型。';
+const fixtureScript=`
+const assert=require('node:assert/strict');
+const allowed=['systemroot','windir','systemdrive','homedrive','homepath','userprofile','temp','tmp','path','userdomain','username'];
+for(const k of Object.keys(process.env)) assert(allowed.includes(k.toLowerCase()));
+if(process.platform==='win32'){
+ assert.equal(process.env.PATH,'');assert.equal(process.env.USERPROFILE,process.cwd());
+ assert.equal(process.env.TEMP,process.cwd());assert.equal(process.env.TMP,process.cwd());
+ assert.equal(process.env.USERNAME,'fixture');assert.equal(process.env.USERDOMAIN,'SYNTHETIC');
+}
+const emit=x=>process.stdout.write(JSON.stringify(x)+'\\n');
+emit({event:'init'});
+emit({event:'step_update',step_update:{step_type:'tool',state:'ACTIVE',step_index:1}});
+setTimeout(()=>emit({event:'step_update',step_update:{step_type:'agent_response',state:'ACTIVE',text_delta:'这是固定合成回答。'}}),350);
+setTimeout(()=>emit({event:'step_update',step_update:{step_type:'tool',state:'DONE',step_index:1}}),700);
+setTimeout(()=>emit({event:'step_update',step_update:{step_type:'agent_response',state:'ACTIVE',text_delta:'没有调用真实模型。'}}),1050);
+setTimeout(()=>{process.stderr.write('SYNTHETIC_PRIVATE_STDERR_CANARY');emit({event:'result',result:{status:'SUCCESS',response:${JSON.stringify(ANSWER)},usage:{input_tokens:7,output_tokens:3}}})},1800);
+`;
+const publicDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public');
+const publicFiles=new Map([
+  ['/','cli-operation-preview.html'],['/cli-operation-preview.html','cli-operation-preview.html'],
+  ['/cli-operation-preview-page.js','cli-operation-preview-page.js'],['/cli-operation-preview.css','cli-operation-preview.css'],
+  ['/cli-public-chat-candidate.js','cli-public-chat-candidate.js'],['/cli-public-chat-candidate.css','cli-public-chat-candidate.css']
+]);
+const token=()=>randomBytes(32).toString('hex');
+function send(res,status,body){
+  if(res.writableEnded)return;
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+  res.end(JSON.stringify(body));
+}
+const denied=res=>send(res,409,{error:'Synthetic operation preview unavailable'});
+async function jsonBody(req){
+  if(req.headers['content-type']?.split(';')[0]?.trim().toLowerCase()!=='application/json')throw Error('JSON required');
+  let size=0;const parts=[];
+  for await(const part of req){size+=part.length;if(size>1024)throw Error('Body too large');parts.push(part);}
+  const body=JSON.parse(Buffer.concat(parts).toString('utf8'));
+  if(!body||typeof body!=='object'||Array.isArray(body))throw Error('Object required');
+  return body;
+}
+
+export function createSyntheticOperationHttp({db,workspace,confirmNative,fixtureBinary=process.execPath}={}){
+  if(!db||typeof confirmNative!=='function')throw Error('Trusted synthetic host required');
+  const root=resolveLocalRunnerWorkspace(workspace);
+  const binary=fs.realpathSync.native(fixtureBinary);
+  if(binary!==fs.realpathSync.native(process.execPath))throw Error('Only this Node fixture runtime allowed');
+  const initial=fingerprintNativeBinary(binary);
+  // Recheck the exact fixture binary, not a user supplied CLI. No PATH scan.
+  function lookupIdentity(provider){
+    if(provider!=='agy')throw Error('Only synthetic AGY protocol fixture');
+    const now=fingerprintNativeBinary(binary);
+    if(now.sha256!==initial.sha256||now.size!==initial.size)throw Error('Fixture runtime changed');
+    return {provider:'agy',kind:'native-executable',source:'synthetic-node-fixture',path:binary,...now};
+  }
+  const store=createCliChatBindingCandidate({db});
+  const cid=Number(db.prepare("INSERT INTO conversations(account_id,title) VALUES('main','isolated synthetic operation')").run().lastInsertRowid);
+  const scope=store.enroll({accountId:'main',conversationId:cid});
+  const request=Object.freeze({jobId:'fixture-'+randomUUID(),provider:'agy',prompt:FIXTURE_PROMPT,
+    title:'Synthetic operation',workspace:root,model:'fixture-model',effort:'medium'});
+  const record=lookupIdentity(request.provider);
+  const summary=Object.freeze({synthetic:true,provider:'agy',model:request.model,effort:request.effort,
+    prompt:request.prompt,workspace:root,fixturePath:record.path,sha256:record.sha256,
+    scriptSha256:createHash('sha256').update(fixtureScript).digest('hex')});
+  let phase='idle',challenge=null,ref=null,handle=null,disposed=false;
+  const children=new Set();
+  const flow=createCliOperationPreview({store,registry:createPublicCliJobRegistry(),
+    lookupIdentity,configuredWorkspace:()=>root,confirmNative,
+    spawnChild:(spec,binding,env)=>{
+      if(spec.request!==undefined && spec.request.provider==='agy'&&spec.request.prompt===FIXTURE_PROMPT&&
+          spec.request.workspace===root&&spec.request.model==='fixture-model'&&spec.request.effort==='medium'&&
+          spec.request.jobId===request.jobId&&store.status(binding).status==='claimed'){
+        lookupIdentity('agy');
+        const child=spawn(binary,['-e',fixtureScript],{cwd:root,env,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
+        children.add(child);child.once('close',()=>children.delete(child));return child;
+      }
+      throw Error('Synthetic fixture scope mismatch');
+    },requestStop:child=>{if(children.has(child))child.kill('SIGTERM');}});
+  function state(){
+    let snapshot=null;
+    if(handle){
+      try{snapshot=handle.read();if(snapshot.status!=='running')phase=snapshot.status;}
+      catch{handle=null;phase='revoked';}
+    }
+    return {phase,summary,snapshot};
+  }
+  function revoke(){challenge=null;ref=null;flow.revoke();handle=null;phase='revoked';}
+  const server=createServer(async(req,res)=>{
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','same-origin');
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    res.setHeader('Cache-Control','no-store');
+    if(!isDesktopHttpRequest(req))return send(res,403,{error:'Local preview request rejected'});
+    if(disposed)return denied(res);
+    if(req.method==='GET'&&publicFiles.has(req.url)){
+      const file=publicFiles.get(req.url);
+      const type=file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript';
+      res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
+      return res.end(fs.readFileSync(path.join(publicDir,file)));
+    }
+    if(req.method==='GET'&&req.url==='/api/operation/state')return send(res,200,state());
+    if(req.method!=='POST'||!['/api/operation/prepare','/api/operation/confirm','/api/operation/revoke','/api/operation/cancel'].includes(req.url))return denied(res);
+    try{
+      const body=await jsonBody(req);
+      if(req.url==='/api/operation/prepare'){
+        if(phase!=='idle'||Object.keys(body).length)return denied(res);
+        ref=flow.prepare(scope,request);challenge=token();phase='prepared';
+        return send(res,200,{challenge,summary});
+      }
+      if(req.url==='/api/operation/confirm'){
+        if(phase!=='prepared'||Object.keys(body).join(',')!=='challenge'||body.challenge!==challenge)return denied(res);
+        const once=ref;challenge=null;ref=null;phase='confirming';
+        try{
+          const run=await flow.confirmAndStart(once);
+          if(phase!=='confirming'||disposed){run.revoke();return denied(res);}
+          handle=run;phase='running';return send(res,200,state());
+        }catch{if(phase==='confirming')phase='denied';return denied(res);}
+      }
+      if(Object.keys(body).length)return denied(res);
+      if(req.url==='/api/operation/revoke'){revoke();return send(res,200,state());}
+      if(!handle||phase!=='running')return denied(res);
+      handle.cancel();return send(res,200,state());
+    }catch{return denied(res);}
+  });
+  server.requestTimeout=5000;server.headersTimeout=5000;server.maxRequestsPerSocket=32;
+  return Object.freeze({server,
+    close(){disposed=true;revoke();for(const child of children)try{child.kill('SIGTERM')}catch{};server.close();},
+  });
+}

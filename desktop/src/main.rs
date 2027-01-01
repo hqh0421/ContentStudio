@@ -194,11 +194,77 @@ fn open_desktop_window(url: &str, data_dir: &Path) -> Option<Child> {
     None
 }
 
+
+// Dedicated synthetic preview entry. It never reaches normal server or bridge
+// startup, never uses PATH/CONTENTSTUDIO_APP_DIR, and clears ambient credentials.
+fn run_cli_operation_preview(args: &[String]) -> i32 {
+    let mut port:Option<u16>=None;
+    let mut background=false;
+    let mut i=0;
+    while i<args.len() {
+        match args[i].as_str() {
+            "--port" if port.is_none() => {
+                i+=1; port=args.get(i).and_then(|v|v.parse().ok());
+                if port.is_none(){return 2;}
+            },
+            "--background" if !background => background=true,
+            _=>return 2,
+        }
+        i+=1;
+    }
+    let port=match port {Some(v) if v>=1024&&v!=8787&&!is_port_open(v)=>v,_=>return 2};
+    #[cfg(not(windows))] {let _=(port,background);return 2;}
+    #[cfg(windows)] {
+        let exe=match env::current_exe(){Ok(p)=>p,Err(_)=>return 2};
+        let root=match exe.parent(){Some(p)=>p,None=>return 2};
+        if exe.file_name().and_then(|x|x.to_str()).map(|x|!x.eq_ignore_ascii_case("ContentStudio.exe")).unwrap_or(true){return 2;}
+        let app=root.join("app");let node=root.join("runtime").join("node.exe");
+        let entry=app.join("scripts").join("cli-operation-preview-server.mjs");
+        if !entry.is_file()||!node.is_file(){return 2;}
+        let direct=|p:&Path| -> bool {
+            std::fs::symlink_metadata(p).map(|m|!m.file_type().is_symlink()).unwrap_or(false)
+             && std::fs::canonicalize(p).ok().zip(std::fs::canonicalize(p.parent().unwrap_or(p)).ok())
+                .map(|(real,parent)|real.parent()==Some(parent.as_path())&&real.file_name()==p.file_name()).unwrap_or(false)
+        };
+        if !direct(&app)||!direct(&node)||!direct(&entry)||!direct(&exe){return 2;}
+        let data=match env::var("DATA_DIR").ok().map(PathBuf::from) {
+            Some(p) if p.is_absolute()&&p.file_name().and_then(|x|x.to_str()).map(|x|x.starts_with("cs-operation-preview-")).unwrap_or(false)
+                && direct(&p)&&std::fs::read_dir(&p).map(|mut x|x.next().is_none()).unwrap_or(false)=>p,
+            _=>return 2,
+        };
+        let mut cmd=Command::new(&node);
+        cmd.arg(&entry).current_dir(&app).env_clear()
+            .env("SystemRoot",env::var("SystemRoot").unwrap_or_else(|_|r"C:\Windows".into()))
+            .env("WINDIR",env::var("WINDIR").unwrap_or_else(|_|r"C:\Windows".into()))
+            .env("DATA_DIR",&data).env("PORT",port.to_string())
+            .env("CS_DESKTOP_LOCAL_ONLY","1").env("CS_CLI_OPERATION_PREVIEW","1")
+            .env("CS_CLI_OPERATION_HELPER",&exe)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW|DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP);
+        let mut child=match cmd.spawn(){Ok(p)=>p,Err(_)=>return 2};
+        let deadline=Instant::now()+Duration::from_secs(12);
+        while Instant::now()<deadline&&!is_port_open(port){
+            if child.try_wait().ok().flatten().is_some(){return 2;}
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !is_port_open(port){let _=child.kill();let _=child.wait();return 2;}
+        if !background {
+            if find_app_browser().is_none(){let _=child.kill();let _=child.wait();return 2;}
+            let url=format!("http://127.0.0.1:{port}/cli-operation-preview.html");
+            if open_desktop_window(&url,&data).is_none(){let _=child.kill();let _=child.wait();return 2;}
+        }
+        0
+    }
+}
+
 mod enrollment_confirmation;
 mod operation_confirmation;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--cli-operation-preview") {
+        std::process::exit(run_cli_operation_preview(&args[2..]));
+    }
     // Dedicated mode never starts the workbench, bridge, CLI, or a browser.
     if args.get(1).map(String::as_str) == Some("--confirm-cli-operation-preview") {
         std::process::exit(operation_confirmation::run(&args[2..]));

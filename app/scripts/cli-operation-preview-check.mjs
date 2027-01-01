@@ -30,7 +30,8 @@ try{
       dispatches++;assert.equal(store.status(binding).status,'claimed');
       assert.equal(spec.request.model,'test-model');assert.equal(spec.request.effort,'medium');
       assert.equal(spec.request.prompt,'fixture input');assert.equal(spec.request.workspace,box);
-      assert(!('PATH' in env)&&!('GITHUB_TOKEN' in env)&&!('HOME' in env)&&!('NODE_OPTIONS' in env));
+      assert(!('GITHUB_TOKEN' in env)&&!('HOME' in env)&&!('NODE_OPTIONS' in env));
+      if(process.platform==='win32'){assert.equal(env.PATH,'');assert.equal(env.USERPROFILE,box);assert.equal(env.TEMP,box);}
       const result=JSON.stringify({event:'result',result:{status:'SUCCESS',response:'fixture answer',usage:{input_tokens:7,output_tokens:3}}});
       const script=slow?'setTimeout(()=>{},10000)':'process.stdout.write(process.argv[1]);process.stderr.write("PRIVATE_STDERR_CANARY")';
       const child=spawn(process.execPath,['-e',script,result],{cwd:box,env,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});

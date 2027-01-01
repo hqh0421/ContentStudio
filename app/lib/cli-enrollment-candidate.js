@@ -29,7 +29,7 @@ function identity(st){
   return [st.dev,st.ino,st.mode,st.size,st.mtimeNs,st.ctimeNs].map(String).join(':');
 }
 
-function fingerprint(file){
+export function fingerprintNativeBinary(file){
   if(!absoluteLocal(file))throw Error('Invalid local candidate path');
   const real=fs.realpathSync.native(file);
   if(!samePath(real,path.normalize(file)))throw Error('Candidate path changed');
@@ -70,7 +70,7 @@ export function previewNativeEnrollment({provider,file},discoveryOptions){
   const match=discoverCliCandidates(discoveryOptions)[provider].find(c=>samePath(c.path,path.normalize(file)));
   if(!nativeEnrollmentCandidateAllowed(match))
     throw Error('Candidate requires separate verified installation');
-  const hash=fingerprint(match.path);
+  const hash=fingerprintNativeBinary(match.path);
   return Object.freeze({version:1,provider,path:match.path,source:match.source,kind:match.kind,...hash});
 }
 

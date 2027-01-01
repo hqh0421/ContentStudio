@@ -21,11 +21,24 @@ function identity(x,provider){
   return Object.freeze({provider,kind:x.kind,path:x.path,source:x.source,sha256:x.sha256,size:x.size});
 }
 const sameIdentity=(a,b)=>a.provider===b.provider&&a.kind===b.kind&&same(a.path,b.path)&&a.source===b.source&&a.sha256===b.sha256&&a.size===b.size;
-const envMinimal=()=>Object.freeze(process.platform==='win32'?{SystemRoot:process.env.SystemRoot||'C:\\Windows',WINDIR:process.env.WINDIR||'C:\\Windows'}:{});
+// On Windows libuv automatically fills missing required environment names
+// (including PATH and USERPROFILE) from the parent even with explicit env.
+// Set those names deliberately, using the isolated workspace for user paths.
+// This is still NOT an OS account, file, or network sandbox.
+const envMinimal=workspace=>{
+  if(process.platform!=='win32')return Object.freeze({});
+  const system=process.env.SystemRoot||'C:\\Windows';
+  const home=path.resolve(workspace);
+  const drive=path.parse(home).root.slice(0,2);
+  return Object.freeze({SystemRoot:system,WINDIR:system,SYSTEMDRIVE:path.parse(system).root.slice(0,2),
+    HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,TEMP:home,TMP:home,
+    PATH:'',USERDOMAIN:'SYNTHETIC',USERNAME:'fixture'});
+};
 /** Explicit helper mode only. No secrets or prompt in argv; bounded UTF-8 stdin.
  * A caller must independently establish launcher provenance. No shell or inherited
  * HOME/PATH/CLI token, and no native helper is started at application startup. */
-export function nativeOperationPreviewPrompt(launcher,spec){
+export function nativeOperationPreviewPrompt(launcher,spec,{signal}={}){
+  if(signal?.aborted)return Promise.resolve(false);
   try{
     if(process.platform!=='win32'||!path.isAbsolute(launcher)||!same(fs.realpathSync.native(launcher),path.normalize(launcher))||
        path.basename(launcher).toLowerCase()!=='contentstudio.exe'||!fs.statSync(launcher).isFile())return Promise.resolve(false);
@@ -36,12 +49,14 @@ export function nativeOperationPreviewPrompt(launcher,spec){
     const body=Buffer.from(header.join('\n')+'\n'+request.prompt,'utf8');
     if(body.length>16384)return Promise.resolve(false);
     return new Promise(resolve=>{
-      let child;try{child=spawn(launcher,['--confirm-cli-operation-preview'],{cwd:path.dirname(launcher),shell:false,windowsHide:false,stdio:['pipe','ignore','ignore'],env:envMinimal()});}catch{return resolve(false);}
+      let child;try{child=spawn(launcher,['--confirm-cli-operation-preview'],{cwd:path.dirname(launcher),shell:false,windowsHide:false,stdio:['pipe','ignore','ignore'],env:envMinimal(spec.request.workspace)});}catch{return resolve(false);}
       let done=false;
-      const settle=ok=>{if(done)return;done=true;clearTimeout(timer);resolve(ok);};
+      const settle=ok=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener("abort",abort);resolve(ok);};
+      const abort=()=>{try{child.kill();}catch{}settle(false);};
       const timer=setTimeout(()=>{try{child.kill();}catch{}settle(false);},90000);
       child.once('error',()=>settle(false));child.once('close',(code,signal)=>settle(code===0&&!signal));
       child.stdin.on('error',()=>{try{child.kill();}catch{}settle(false);});
+      signal?.addEventListener("abort",abort,{once:true});if(signal?.aborted){abort();return;}
       child.stdin.end(body);
     });
   }catch{return Promise.resolve(false);}
@@ -54,7 +69,7 @@ export function createCliOperationPreview({store,registry,lookupIdentity,configu
   const pinned=s=>sameIdentity(s.record,identity(lookupIdentity(s.record.provider),s.record.provider))&&
     same(resolveLocalRunnerWorkspace(configuredWorkspace(),s.request.workspace),s.request.workspace);
   function live(item){try{return !item.revoked&&time()<item.expires&&pinned(item.spec);}catch{return false;}}
-  function invalidate(item){if(!item)return;item.revoked=true;clearInterval(item.timer);item.handle?.revoke();if(active===item)active=null;}
+  function invalidate(item){if(!item)return;item.revoked=true;item.abort?.abort();clearInterval(item.timer);item.handle?.revoke();if(active===item)active=null;}
   return Object.freeze({
     prepare(scope,input){
       if(confirming||active)throw deny();
@@ -73,7 +88,7 @@ export function createCliOperationPreview({store,registry,lookupIdentity,configu
       const spec=Object.freeze({scope:owner,request,record,inputDigest:hash(request.prompt),operation:'chat-preview'});
       // Opaque process-local reference: no serializable grant is returned.
       const ref=Object.freeze(Object.create(null));
-      pending={ref,spec,expires:time()+120000,revoked:false};
+      pending={ref,spec,expires:time()+120000,revoked:false,abort:new AbortController()};
       return ref;
     },
     async confirmAndStart(ref){
@@ -82,7 +97,7 @@ export function createCliOperationPreview({store,registry,lookupIdentity,configu
       pending=null;confirming=item;
       try{
         if(!live(item))throw deny();
-        let consent=false;try{consent=(await confirmNative(item.spec))===true;}catch{}
+        let consent=false;try{consent=(await confirmNative(item.spec,{signal:item.abort.signal}))===true;}catch{}
         if(!consent||!live(item))throw deny();
         item.expires=time()+activeMs;
         active=item;
@@ -97,7 +112,7 @@ export function createCliOperationPreview({store,registry,lookupIdentity,configu
               actual.prompt!==request.prompt||actual.title!==request.title||actual.workspace!==request.workspace)throw deny();
             // Only the reviewed immutable spec reaches the trusted fixture child
             // factory; no request-controlled argv/env and never inherited tokens.
-            return spawnChild(item.spec,binding,envMinimal());
+            return spawnChild(item.spec,binding,envMinimal(request.workspace));
           },requestStop});
         item.handle=controller.start({authority,scope,request});
         item.timer=setInterval(()=>{if(!item.handle.check())invalidate(item);},1000);item.timer.unref?.();
